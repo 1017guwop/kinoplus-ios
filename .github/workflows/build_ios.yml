@@ -21,7 +21,7 @@ jobs:
 
       - name: Generate iOS platform files
         run: |
-          flutter create --platforms=ios --org cz.kinoplus --project-name kinoplus .
+          flutter create --platforms=ios --org cz.kinoplus --project-name kinoplus . && rm -rf test
           flutter pub get
           dart run flutter_launcher_icons || true
 
