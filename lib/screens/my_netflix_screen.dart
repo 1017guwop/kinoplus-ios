@@ -17,163 +17,166 @@ class MyNetflixScreen extends StatelessWidget {
     final appState = AppStateScope.of(context);
     final traktUser = appState.traktSession?.username ?? '';
 
-    return SafeArea(
-      bottom: false,
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.asset('assets/icon.png',
-                            width: 30, height: 30, fit: BoxFit.cover),
-                      ),
-                      const SizedBox(width: 10),
-                      const Text(
-                        'Můj Netflix',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      if (appState.traktSession != null)
-                        IconButton(
-                          tooltip: 'Synchronizovat Trakt.tv',
-                          icon: const Icon(Icons.sync_rounded,
-                              color: Colors.white),
-                          onPressed: () async {
-                            HapticFeedback.lightImpact();
-                            try {
-                              await appState.syncTrakt();
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text(
-                                          'Trakt.tv synchronizace dokončena')),
-                                );
-                              }
-                            } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(e.toString()),
-                                    backgroundColor: NetflixTheme.netflixRed,
-                                  ),
-                                );
-                              }
-                            }
-                          },
-                        ),
-                      IconButton(
-                        tooltip: 'Nastavení',
-                        icon: const Icon(Icons.settings_rounded,
-                            color: Colors.white, size: 25),
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                                builder: (_) => const SettingsScreen()),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          if (traktUser.isNotEmpty)
+    return ColoredBox(
+      color: const Color(0xFF000000),
+      child: SafeArea(
+        bottom: false,
+        child: CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: NetflixTheme.bgElevated,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: NetflixTheme.borderSubtle),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.check_circle_rounded,
-                          color: NetflixTheme.matchGreen, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Trakt.tv propojeno: $traktUser',
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.asset('assets/icon.png',
+                              width: 30, height: 30, fit: BoxFit.cover),
+                        ),
+                        const SizedBox(width: 10),
+                        const Text(
+                          'Můj Netflix',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        if (appState.traktSession != null)
+                          IconButton(
+                            tooltip: 'Synchronizovat Trakt.tv',
+                            icon: const Icon(Icons.sync_rounded,
+                                color: Colors.white),
+                            onPressed: () async {
+                              HapticFeedback.lightImpact();
+                              try {
+                                await appState.syncTrakt();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                        content: Text(
+                                            'Trakt.tv synchronizace dokončena')),
+                                  );
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(e.toString()),
+                                      backgroundColor: NetflixTheme.netflixRed,
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                        IconButton(
+                          tooltip: 'Nastavení',
+                          icon: const Icon(Icons.settings_rounded,
+                              color: Colors.white, size: 25),
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => const SettingsScreen()),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
 
-          SliverToBoxAdapter(
-            child: _sectionBlock(
-              context,
-              scopeKey: 'mn_hist',
-              title: 'Rozkoukané (${appState.history.length})',
-              items: appState.history,
-              emptyText: 'Zatím jste nic nepřehráli.',
-              portrait: false,
-              showProgress: true,
-              trailingAction: appState.history.isNotEmpty
-                  ? TextButton(
-                      onPressed: () => appState.clearHistory(),
-                      child: const Text('Vymazat',
-                          style: TextStyle(color: NetflixTheme.textSecondary)),
-                    )
-                  : null,
-              onCardTap: (it, _) =>
-                  showStreamPickerSheet(context, PlayContext.fromMediaItem(it)),
-            ),
-          ),
+            if (traktUser.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: NetflixTheme.bgElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: NetflixTheme.borderSubtle),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_rounded,
+                            color: NetflixTheme.matchGreen, size: 18),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Trakt.tv propojeno: $traktUser',
+                          style: const TextStyle(
+                              color: Colors.white, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
-          SliverToBoxAdapter(
-            child: _sectionBlock(
-              context,
-              scopeKey: 'mn_wl',
-              title: 'Chci vidět (${appState.watchlist.length})',
-              items: appState.watchlist,
-              emptyText:
-                  'Seznam Chci vidět je prázdný. Přidejte titul tlačítkem + Můj seznam.',
-              onCardTap: (it, heroTag) => showTitleDetailModal(
-                  context, it.mediaType, it.id,
-                  fallback: it, heroTag: heroTag),
+            SliverToBoxAdapter(
+              child: _sectionBlock(
+                context,
+                scopeKey: 'mn_hist',
+                title: 'Rozkoukané (${appState.history.length})',
+                items: appState.history,
+                emptyText: 'Zatím jste nic nepřehráli.',
+                portrait: false,
+                showProgress: true,
+                trailingAction: appState.history.isNotEmpty
+                    ? TextButton(
+                        onPressed: () => appState.clearHistory(),
+                        child: const Text('Vymazat',
+                            style: TextStyle(color: NetflixTheme.textSecondary)),
+                      )
+                    : null,
+                onCardTap: (it, _) =>
+                    showStreamPickerSheet(context, PlayContext.fromMediaItem(it)),
+              ),
             ),
-          ),
 
-          SliverToBoxAdapter(
-            child: _sectionBlock(
-              context,
-              scopeKey: 'mn_fav',
-              title: 'Oblíbené (${appState.favorites.length})',
-              items: appState.favorites,
-              emptyText: 'Seznam oblíbených je prázdný.',
-              onCardTap: (it, heroTag) => showTitleDetailModal(
-                  context, it.mediaType, it.id,
-                  fallback: it, heroTag: heroTag),
+            SliverToBoxAdapter(
+              child: _sectionBlock(
+                context,
+                scopeKey: 'mn_wl',
+                title: 'Chci vidět (${appState.watchlist.length})',
+                items: appState.watchlist,
+                emptyText:
+                    'Seznam Chci vidět je prázdný. Přidejte titul tlačítkem + Můj seznam.',
+                onCardTap: (it, heroTag) => showTitleDetailModal(
+                    context, it.mediaType, it.id,
+                    fallback: it, heroTag: heroTag),
+              ),
             ),
-          ),
 
-          const SliverToBoxAdapter(child: SizedBox(height: 114)),
-        ],
+            SliverToBoxAdapter(
+              child: _sectionBlock(
+                context,
+                scopeKey: 'mn_fav',
+                title: 'Oblíbené (${appState.favorites.length})',
+                items: appState.favorites,
+                emptyText: 'Seznam oblíbených je prázdný.',
+                onCardTap: (it, heroTag) => showTitleDetailModal(
+                    context, it.mediaType, it.id,
+                    fallback: it, heroTag: heroTag),
+              ),
+            ),
+
+            const SliverToBoxAdapter(child: SizedBox(height: 114)),
+          ],
+        ),
       ),
     );
   }

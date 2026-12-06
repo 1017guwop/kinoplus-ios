@@ -184,23 +184,6 @@ class _SearchScreenState extends State<SearchScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _staggerReveal(int idx, Widget child) {
-    final delayMs = 200 + (idx % 9) * 28;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: Duration(milliseconds: delayMs),
-      curve: Curves.easeOutQuart,
-      builder: (_, t, c) => Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset(0, (1.0 - t) * 12),
-          child: c,
-        ),
-      ),
-      child: child,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
@@ -211,237 +194,231 @@ class _SearchScreenState extends State<SearchScreen> {
     final hasResults =
         _mediaResults.isNotEmpty || _peopleResults.isNotEmpty;
 
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-            child: TextField(
-              controller: _ctrl,
-              textInputAction: TextInputAction.search,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Hledat filmy, seriály, herce...',
-                hintStyle: const TextStyle(color: NetflixTheme.textMuted),
-                prefixIcon:
-                    const Icon(Icons.search_rounded, color: Colors.white70),
-                suffixIcon: (_ctrl.text.isNotEmpty || _activeGenre != null)
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded,
-                            color: Colors.white70),
-                        onPressed: () {
-                          _ctrl.clear();
-                          setState(() {
-                            _activeGenre = null;
-                            _mediaResults = [];
-                            _peopleResults = [];
-                            _error = null;
-                          });
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: NetflixTheme.bgElevated,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 11),
-              ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _runSearch(append: false),
-            ),
-          ),
-          if (_activeGenre != null)
+    return ColoredBox(
+      color: const Color(0xFF000000),
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: ActionChip(
-                avatar: const Icon(Icons.arrow_back_rounded,
-                    color: Colors.white, size: 16),
-                label: Text(_activeGenre!.name,
-                    style: const TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w700)),
-                backgroundColor: NetflixTheme.netflixRed,
-                side: BorderSide.none,
-                onPressed: () => setState(() {
-                  _activeGenre = null;
-                  _mediaResults = [];
-                }),
-              ),
-            )
-          else
-            SizedBox(
-              height: 36,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  _modeChip('multi', 'Vše'),
-                  const SizedBox(width: 8),
-                  _modeChip('movie', 'Filmy'),
-                  const SizedBox(width: 8),
-                  _modeChip('tv', 'Seriály'),
-                  const SizedBox(width: 8),
-                  _modeChip('person', 'Herci / Režiséři'),
-                ],
-              ),
-            ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
-              switchInCurve: Curves.easeOutQuart,
-              child: _loading && !hasResults
-                  ? GridView.builder(
-                      key: const ValueKey('search_loading'),
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: posterCols,
-                        childAspectRatio: 0.66,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 12,
-                      ),
-                      itemCount: 12,
-                      itemBuilder: (_, __) => const ShimmerSkeleton(),
-                    )
-                  : _error != null && !hasResults
-                      ? Center(
-                          key: const ValueKey('search_error'),
-                          child: Text(_error!,
-                              style: const TextStyle(
-                                  color: NetflixTheme.textSecondary)),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+              child: TextField(
+                controller: _ctrl,
+                textInputAction: TextInputAction.search,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'Hledat filmy, seriály, herce...',
+                  hintStyle: const TextStyle(color: NetflixTheme.textMuted),
+                  prefixIcon:
+                      const Icon(Icons.search_rounded, color: Colors.white70),
+                  suffixIcon: (_ctrl.text.isNotEmpty || _activeGenre != null)
+                      ? IconButton(
+                          icon: const Icon(Icons.clear_rounded,
+                              color: Colors.white70),
+                          onPressed: () {
+                            _ctrl.clear();
+                            setState(() {
+                              _activeGenre = null;
+                              _mediaResults = [];
+                              _peopleResults = [];
+                              _error = null;
+                            });
+                          },
                         )
-                      : !hasResults
-                          ? KeyedSubtree(
-                              key: const ValueKey('search_genres_view'),
-                              child: _buildHistoryAndGenres(appState, genreCols),
-                            )
-                          : _mode == 'person'
-                              ? GridView.builder(
-                                  key: const ValueKey('search_people_grid'),
-                                  physics: const BouncingScrollPhysics(),
-                                  padding:
-                                      const EdgeInsets.fromLTRB(16, 4, 16, 114),
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: posterCols,
-                                    childAspectRatio: 0.72,
-                                    crossAxisSpacing: 12,
-                                    mainAxisSpacing: 16,
-                                  ),
-                                  itemCount: _peopleResults.length,
-                                  itemBuilder: (context, idx) {
-                                    final p = _peopleResults[idx];
-                                    return _staggerReveal(
-                                      idx,
-                                      GestureDetector(
-                                        onTap: () {
-                                          HapticFeedback.selectionClick();
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute(
-                                              builder: (_) => PersonScreen(
-                                                personId: p.id,
-                                                initialName: p.name,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        child: Column(
-                                          children: [
-                                            AspectRatio(
-                                              aspectRatio: 1,
-                                              child: ClipOval(
-                                                child: p.poster.isNotEmpty
-                                                    ? CachedNetworkImage(
-                                                        imageUrl: p.poster,
-                                                        memCacheWidth: 260,
-                                                        fit: BoxFit.cover,
-                                                      )
-                                                    : Container(
-                                                        color: NetflixTheme
-                                                            .bgElevated,
-                                                        child: const Icon(
-                                                            Icons.person,
-                                                            size: 40),
-                                                      ),
-                                              ),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              p.name,
-                                              textAlign: TextAlign.center,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                            Text(
-                                              p.department,
-                                              textAlign: TextAlign.center,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: NetflixTheme.textMuted,
-                                                fontSize: 10.5,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                )
-                              : GridView.builder(
-                                  key: ValueKey(
-                                      'search_media_grid_${_activeGenre?.id ?? _mode}'),
-                                  controller: _scroll,
-                                  physics: const BouncingScrollPhysics(),
-                                  padding:
-                                      const EdgeInsets.fromLTRB(16, 4, 16, 114),
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: posterCols,
-                                    childAspectRatio: 0.66,
-                                    crossAxisSpacing: 10,
-                                    mainAxisSpacing: 12,
-                                  ),
-                                  itemCount:
-                                      _mediaResults.length + (_loading ? 3 : 0),
-                                  itemBuilder: (context, idx) {
-                                    if (idx >= _mediaResults.length) {
-                                      return const ShimmerSkeleton();
-                                    }
-                                    final it = _mediaResults[idx];
-                                    final heroTag =
-                                        'search_${_activeGenre?.id ?? _mode}_${idx}_${it.uniqueKey}';
-                                    return _staggerReveal(
-                                      idx,
-                                      MediaCard(
-                                        item: it,
-                                        portrait: true,
-                                        heroTag: heroTag,
-                                        onTap: () => showTitleDetailModal(
-                                          context,
-                                          it.mediaType,
-                                          it.id,
-                                          fallback: it,
-                                          heroTag: heroTag,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
+                      : null,
+                  filled: true,
+                  fillColor: NetflixTheme.bgElevated,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _runSearch(append: false),
+              ),
             ),
-          ),
-        ],
+            if (_activeGenre != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: ActionChip(
+                  avatar: const Icon(Icons.arrow_back_rounded,
+                      color: Colors.white, size: 16),
+                  label: Text(_activeGenre!.name,
+                      style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w700)),
+                  backgroundColor: NetflixTheme.netflixRed,
+                  side: BorderSide.none,
+                  onPressed: () => setState(() {
+                    _activeGenre = null;
+                    _mediaResults = [];
+                  }),
+                ),
+              )
+            else
+              SizedBox(
+                height: 36,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    _modeChip('multi', 'Vše'),
+                    const SizedBox(width: 8),
+                    _modeChip('movie', 'Filmy'),
+                    const SizedBox(width: 8),
+                    _modeChip('tv', 'Seriály'),
+                    const SizedBox(width: 8),
+                    _modeChip('person', 'Herci / Režiséři'),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: _buildActiveSearchBody(
+                  appState, hasResults, posterCols, genreCols),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildActiveSearchBody(
+    AppState appState,
+    bool hasResults,
+    int posterCols,
+    int genreCols,
+  ) {
+    if (_loading && !hasResults) {
+      return GridView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: posterCols,
+          childAspectRatio: 0.66,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 12,
+        ),
+        itemCount: 12,
+        itemBuilder: (_, __) => const ShimmerSkeleton(),
+      );
+    }
+
+    if (_error != null && !hasResults) {
+      return Center(
+        child: Text(_error!,
+            style: const TextStyle(color: NetflixTheme.textSecondary)),
+      );
+    }
+
+    if (!hasResults) {
+      return _buildHistoryAndGenres(appState, genreCols);
+    }
+
+    if (_mode == 'person') {
+      return GridView.builder(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: posterCols,
+          childAspectRatio: 0.72,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 16,
+        ),
+        itemCount: _peopleResults.length,
+        itemBuilder: (context, idx) {
+          final p = _peopleResults[idx];
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => PersonScreen(
+                    personId: p.id,
+                    initialName: p.name,
+                  ),
+                ),
+              );
+            },
+            child: Column(
+              children: [
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: ClipOval(
+                    child: p.poster.isNotEmpty
+                        ? CachedNetworkImage(
+                            imageUrl: p.poster,
+                            memCacheWidth: 260,
+                            fit: BoxFit.cover,
+                          )
+                        : Container(
+                            color: NetflixTheme.bgElevated,
+                            child: const Icon(Icons.person, size: 40),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  p.name,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                ),
+                Text(
+                  p.department,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: NetflixTheme.textMuted,
+                    fontSize: 10.5,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+
+    return GridView.builder(
+      controller: _scroll,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: posterCols,
+        childAspectRatio: 0.66,
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 12,
+      ),
+      itemCount: _mediaResults.length + (_loading ? 3 : 0),
+      itemBuilder: (context, idx) {
+        if (idx >= _mediaResults.length) {
+          return const ShimmerSkeleton();
+        }
+        final it = _mediaResults[idx];
+        final heroTag =
+            'search_${_activeGenre?.id ?? _mode}_${idx}_${it.uniqueKey}';
+        return MediaCard(
+          item: it,
+          portrait: true,
+          heroTag: heroTag,
+          onTap: () => showTitleDetailModal(
+            context,
+            it.mediaType,
+            it.id,
+            fallback: it,
+            heroTag: heroTag,
+          ),
+        );
+      },
     );
   }
 

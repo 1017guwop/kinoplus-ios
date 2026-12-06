@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -70,7 +71,6 @@ class PipSession {
   });
 }
 
-/// Globální správce in-app Obraz v obraze (PiP) bez nutnosti externích iOS pluginů
 class PipController extends ChangeNotifier {
   static final PipController instance = PipController._();
   PipController._();
@@ -206,7 +206,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _doubleTapFeedbackTimer;
   Timer? _sleepTimer;
 
-  // 120Hz ValueNotifiers pro nulové zadrhávání při přetáčení
   final ValueNotifier<Duration> _positionNotifier =
       ValueNotifier(Duration.zero);
   final ValueNotifier<Duration?> _scrubTargetNotifier = ValueNotifier(null);
@@ -270,6 +269,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     'Žlutá (kino)',
     'Světle modrá',
   ];
+
+  bool get _isMkvStream {
+    final n = widget.stream.name.toLowerCase();
+    final u = widget.resolved.url.toLowerCase();
+    return n.endsWith('.mkv') || u.contains('.mkv');
+  }
 
   @override
   void initState() {
@@ -378,7 +383,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _subs.add(_player.stream.position.listen((pos) {
       if (!mounted) return;
-      // Během ručního tažení neposkakujeme – neaktualizujeme ValueNotifier z streamu
       if (_scrubTargetNotifier.value == null) {
         _positionNotifier.value = pos;
       }
@@ -561,7 +565,88 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  void _enterPictureInPicture() {
+  Future<void> _handlePipButton() async {
+    if (_isMkvStream) {
+      _hudTimer?.cancel();
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: NetflixTheme.bgDeep,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (sheetCtx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Obraz v obraze pro .MKV',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Systémový iOS AVPlayer nepodporuje soubory .mkv na ploše iPhonu. Můžete video zmenšit uvnitř KinoPlus nebo jej otevřít v Outplayeru s vlastním PiP dekodérem.',
+                  style: TextStyle(
+                    color: NetflixTheme.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.of(sheetCtx).pop();
+                      _enterInAppPip();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    child: const Text('Mini-přehrávač v KinoPlus',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: () async {
+                      Navigator.of(sheetCtx).pop();
+                      await _player.pause();
+                      final uri =
+                          Uri.parse('outplayer://${widget.resolved.url}');
+                      await launchUrl(uri,
+                          mode: LaunchMode.externalApplication);
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    child: const Text('Otevřít v Outplayeru (systémový PiP)'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (mounted && _showControls) _resetHudTimer();
+      return;
+    }
+    _enterInAppPip();
+  }
+
+  void _enterInAppPip() {
     if (_handedOffToPip) return;
     HapticFeedback.mediumImpact();
     _handedOffToPip = true;
@@ -730,7 +815,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     if (_dragAxis == _DragAxis.horizontal) {
-      // 120Hz aktualizace pouze přes ValueNotifier – bez setState()!
       final screenW = size.width.clamp(240.0, 2000.0);
       final deltaSec = (_dragAccumDx / screenW) * 90.0;
       final raw =
@@ -1387,7 +1471,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Video vrstva
           Positioned.fill(
             child: LayoutBuilder(
               builder: (_, constraints) => Video(
@@ -1401,7 +1484,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 2. Jas obrazovky
           if (_brightness < 0.99)
             Positioned.fill(
               child: IgnorePointer(
@@ -1412,7 +1494,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 3. Plnoplošný zachytávač gest
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -1443,7 +1524,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 4. Buffering
           if (_isBuffering && _dragAxis != _DragAxis.horizontal)
             const Center(
               child: IgnorePointer(
@@ -1452,7 +1532,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 5. Pilulka 2.0x
           if (_isSpeedBoostActive)
             Positioned(
               top: 26,
@@ -1481,7 +1560,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 6. Pulzující animovaná odezva dvojitého poklepání (-5 s / +5 s)
           if (_doubleTapFeedbackSec != null)
             Positioned(
               left: _doubleTapFeedbackSec! < 0 ? 54 : null,
@@ -1532,7 +1610,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 7. 120Hz skleněný ukazatel horizontálního tažení (ValueListenableBuilder)
           if (_dragAxis == _DragAxis.horizontal)
             Center(
               child: IgnorePointer(
@@ -1586,7 +1663,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 8. Vertikální ukazatel jasu / hlasitosti
           if (_dragAxis == _DragAxis.verticalLeft ||
               _dragAxis == _DragAxis.verticalRight)
             Center(
@@ -1645,7 +1721,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 9. Štítek poměru stran / časovače
           if (_centerToastLabel != null)
             Center(
               child: IgnorePointer(
@@ -1678,7 +1753,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 10. Dekorativní HUD gradient
           Positioned.fill(
             child: IgnorePointer(
               child: AnimatedOpacity(
@@ -1707,7 +1781,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 11. Horní ovládací lišta (včetně PiP tlačítka)
           Positioned(
             top: 0,
             left: 0,
@@ -1765,7 +1838,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           tooltip: 'Obraz v obraze (PiP)',
                           icon: const Icon(Icons.picture_in_picture_alt_rounded,
                               color: Colors.white, size: 21),
-                          onPressed: _enterPictureInPicture,
+                          onPressed: _handlePipButton,
                         ),
                         IconButton(
                           tooltip: 'Zamknout dotyky',
@@ -1827,7 +1900,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 12. Středová tlačítka (-5 s / Play-Pause / +5 s)
           Center(
             child: IgnorePointer(
               ignoring:
@@ -1874,7 +1946,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 13. Spodní lišta s 120Hz ValueListenableBuilder časovou osou
           Positioned(
             bottom: 0,
             left: 0,
@@ -1944,7 +2015,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                                     milliseconds: val.round());
                                           },
                                           onChanged: (val) {
-                                            // Okamžitá 120Hz aktualizace bez přepisování streamem a bez setState()
                                             _scrubTargetNotifier.value =
                                                 Duration(
                                                     milliseconds: val.round());
@@ -2018,7 +2088,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 14. Přeskočit znělku (+85 s)
           if (_showSkipIntroState &&
               !_isLocked &&
               _dragAxis == _DragAxis.none)
@@ -2057,7 +2126,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 15. Další díl (posledních 45 s)
           if (_showNextEpisodeState &&
               !_isLocked &&
               _dragAxis == _DragAxis.none)
@@ -2089,7 +2157,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 16. Odemykací tlačítko při zamčené obrazovce
           if (_isLocked && _showControls)
             Positioned(
               top: 22,

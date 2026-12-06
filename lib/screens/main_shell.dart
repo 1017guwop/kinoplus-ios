@@ -21,7 +21,6 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
 
-  // Stav plovoucího PiP okna (přesun do všech 4 rohů)
   bool _pipControlsVisible = true;
   bool _pipTop = false;
   bool _pipLeft = false;
@@ -88,51 +87,36 @@ class _MainShellState extends State<MainShell> {
 
     final double snapX = _pipLeft ? minX : maxX;
     final double snapY = _pipTop ? minY : maxY;
-    final double curX =
-        (_pipDragOffset?.dx ?? snapX).clamp(minX, maxX);
-    final double curY =
-        (_pipDragOffset?.dy ?? snapY).clamp(minY, maxY);
-
-    final tabs = [
-      HomeScreen(onOpenSearchTab: () => _switchTab(2)),
-      const NewsHotScreen(),
-      const SearchScreen(),
-      const MyNetflixScreen(),
-    ];
+    final double curX = (_pipDragOffset?.dx ?? snapX).clamp(minX, maxX);
+    final double curY = (_pipDragOffset?.dy ?? snapY).clamp(minY, maxY);
 
     return Scaffold(
-      backgroundColor: NetflixTheme.bgBlack,
+      backgroundColor: const Color(0xFF000000),
       extendBody: true,
       body: Stack(
         children: [
-          // 120Hz plynulý Fade + jemný Slide/Scale přechod mezi záložkami se zachováním scroll pozic
-          ...List.generate(tabs.length, (i) {
-            final active = i == _tabIndex;
-            return IgnorePointer(
-              ignoring: !active,
-              child: TickerMode(
-                enabled: active,
-                child: AnimatedOpacity(
-                  opacity: active ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutQuart,
-                  child: AnimatedSlide(
-                    offset: active ? Offset.zero : const Offset(0.0, 0.015),
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutQuart,
-                    child: AnimatedScale(
-                      scale: active ? 1.0 : 0.985,
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutQuart,
-                      child: tabs[i],
-                    ),
-                  ),
-                ),
+          IndexedStack(
+            index: _tabIndex,
+            children: [
+              ColoredBox(
+                color: const Color(0xFF000000),
+                child: HomeScreen(onOpenSearchTab: () => _switchTab(2)),
               ),
-            );
-          }),
+              const ColoredBox(
+                color: Color(0xFF000000),
+                child: NewsHotScreen(),
+              ),
+              const ColoredBox(
+                color: Color(0xFF000000),
+                child: SearchScreen(),
+              ),
+              const ColoredBox(
+                color: Color(0xFF000000),
+                child: MyNetflixScreen(),
+              ),
+            ],
+          ),
 
-          // Plovoucí přesouvatelné 16:9 mini-okno Obraz v obraze (PiP)
           if (pipSession != null)
             AnimatedPositioned(
               duration: _pipDragOffset == null
@@ -314,7 +298,7 @@ class _MainShellState extends State<MainShell> {
           children: [
             AnimatedScale(
               scale: active ? 1.12 : 1.0,
-              duration: const Duration(milliseconds: 220),
+              duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutQuart,
               child: Icon(
                 active ? activeIcon : icon,
