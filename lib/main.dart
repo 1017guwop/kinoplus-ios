@@ -4,15 +4,17 @@ import 'package:media_kit/media_kit.dart';
 
 import 'screens/main_shell.dart';
 import 'services/app_state.dart';
+import 'services/storage_service.dart';
 import 'theme/netflix_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-  ]);
+  final appState = AppState();
+  await appState.init();
+  await StorageService.applyPreferredOrientation();
+
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -22,9 +24,6 @@ Future<void> main() async {
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
-
-  final appState = AppState();
-  await appState.init();
 
   runApp(KinoPlusApp(appState: appState));
 }

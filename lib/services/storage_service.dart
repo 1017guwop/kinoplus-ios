@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 
@@ -11,6 +13,7 @@ class StorageService {
   static const _kTraktSession = 'kinoplus_trakt_session_v1';
   static const _kWatchedKeys = 'kinoplus_watched_keys_v1';
   static const _kWatchedEpisodes = 'kinoplus_watched_episodes_v1';
+  static const _kAllowLandscape = 'kinoplus_allow_landscape_v1';
 
   static const _kTmdbCache = 'kinoplus_tmdb_cache_v1';
   static const _kTmdbListCache = 'kinoplus_tmdb_list_cache_v1';
@@ -20,12 +23,47 @@ class StorageService {
   static const _kCsfdCookies = 'kinoplus_csfd_cookies_v1';
   static const _kPtSession = 'kinoplus_prehrajto_session_v1';
 
+  static final ValueNotifier<bool> allowLandscapeNotifier =
+      ValueNotifier<bool>(false);
+
   late final SharedPreferences _prefs;
 
   final Map<String, Map<String, dynamic>> _memCaches = {};
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
+    allowLandscapeNotifier.value = _prefs.getBool(_kAllowLandscape) ?? false;
+  }
+
+  bool loadAllowLandscape() {
+    final val = _prefs.getBool(_kAllowLandscape) ?? false;
+    allowLandscapeNotifier.value = val;
+    return val;
+  }
+
+  Future<void> saveAllowLandscape(bool allow) async {
+    allowLandscapeNotifier.value = allow;
+    await _prefs.setBool(_kAllowLandscape, allow);
+    await applyPreferredOrientation();
+  }
+
+  static Future<void> applyPreferredOrientation({bool forceLandscape = false}) {
+    if (forceLandscape) {
+      return SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+    if (allowLandscapeNotifier.value) {
+      return SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+    return SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+    ]);
   }
 
   AppSettings loadSettings() {
@@ -155,7 +193,8 @@ class StorageService {
     final pruned = <String, dynamic>{};
     cache.forEach((k, v) {
       if (v is Map<String, dynamic>) {
-        final exp = (v['expires_at'] is num) ? (v['expires_at'] as num).toInt() : 0;
+        final exp =
+            (v['expires_at'] is num) ? (v['expires_at'] as num).toInt() : 0;
         if (exp > nowSec) pruned[k] = v;
       }
     });

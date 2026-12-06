@@ -40,6 +40,9 @@ jobs:
           pl["CFBundleDisplayName"] = "KinoPlus"
           pl["CFBundleName"] = "KinoPlus"
           pl["NSAppTransportSecurity"] = {"NSAllowsArbitraryLoads": True}
+          pl["CADisableMinimumFrameDurationOnPhone"] = True
+          pl["UIBackgroundModes"] = ["audio"]
+          pl["UIBackgroundModes"] = ["audio"]
 
           schemes = list(pl.get("LSApplicationQueriesSchemes", []))
           for s in ["outplayer", "vlc", "infuse"]:

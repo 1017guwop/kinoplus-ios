@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
+import '../services/storage_service.dart';
 import '../theme/netflix_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -31,6 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late bool _preferCzSubs;
   late bool _autoBgSubs;
   late bool _traktScrobble;
+  late bool _allowLandscape;
 
   String _wsStatus = '';
   Color _wsColor = NetflixTheme.textSecondary;
@@ -47,7 +49,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didChangeDependencies();
     if (_initialized) return;
     _initialized = true;
-    final s = AppStateScope.of(context).settings;
+    final appState = AppStateScope.of(context);
+    final s = appState.settings;
     _tmdbCtrl = TextEditingController(text: s.tmdbApiKey);
     _wsUserCtrl = TextEditingController(text: s.webshareUsername);
     _wsPassCtrl = TextEditingController(text: s.websharePassword);
@@ -65,6 +68,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _preferCzSubs = s.preferCzSubs;
     _autoBgSubs = s.autoBgSubtitles;
     _traktScrobble = s.traktScrobble;
+    _allowLandscape = appState.storage.loadAllowLandscape();
   }
 
   @override
@@ -102,6 +106,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _saveAndClose() async {
     final appState = AppStateScope.of(context);
+    await appState.storage.saveAllowLandscape(_allowLandscape);
     final next = _buildSettingsFromForm(appState.settings);
     await appState.updateSettings(next);
     if (!mounted) return;
@@ -185,8 +190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _traktPollTimer =
           Timer.periodic(Duration(seconds: intervalSec), (t) async {
         try {
-          final sess =
-              await appState.trakt.pollDeviceToken(draft, deviceCode);
+          final sess = await appState.trakt.pollDeviceToken(draft, deviceCode);
           if (sess != null) {
             t.cancel();
             await appState.setTraktSession(sess);
@@ -242,9 +246,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
         children: [
           _sectionCard(
+            'Rozhraní aplikace',
+            [
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                    'Povolit otáčení celé aplikace na šířku (Landscape)'),
+                subtitle: const Text(
+                  'Kromě přehrávače se bude otáčet i celý katalog a detaily.',
+                  style: TextStyle(
+                      color: NetflixTheme.textMuted, fontSize: 12),
+                ),
+                value: _allowLandscape,
+                onChanged: (v) async {
+                  setState(() => _allowLandscape = v);
+                  await appState.storage.saveAllowLandscape(v);
+                },
+              ),
+            ],
+          ),
+          _sectionCard(
             'TMDB API (Katalog filmů a seriálů)',
             [
-              _textField(_tmdbCtrl, 'TMDB API klíč (v3 nebo Read Access Token)'),
+              _textField(
+                  _tmdbCtrl, 'TMDB API klíč (v3 nebo Read Access Token)'),
             ],
           ),
           _sectionCard(
@@ -460,12 +485,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           OutlinedButton(
             onPressed: () async {
               await appState.clearAllCaches();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                      content: Text('Mezipaměť aplikace byla vymazána')),
-                );
-              }
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                    content: Text('Mezipaměť aplikace byla vymazána')),
+              );
             },
             style: OutlinedButton.styleFrom(
               foregroundColor: Colors.white70,

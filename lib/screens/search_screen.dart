@@ -41,7 +41,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _ctrl = TextEditingController();
   final ScrollController _scroll = ScrollController();
 
-  String _mode = 'multi'; // multi | movie | tv | person
+  String _mode = 'multi';
   bool _loading = false;
   String? _error;
   List<MediaItem> _mediaResults = [];
@@ -127,6 +127,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (!append) {
       FocusScope.of(context).unfocus();
       await appState.addSearchHistory(_mode, q);
+      if (!mounted) return;
       setState(() {
         _activeGenre = null;
         _page = 1;
@@ -180,12 +181,33 @@ class _SearchScreenState extends State<SearchScreen> {
     HapticFeedback.selectionClick();
     appState.searchHistory.removeAt(idx);
     await appState.storage.saveSearchHistory(appState.searchHistory);
-    setState(() {});
+    if (mounted) setState(() {});
+  }
+
+  Widget _staggerReveal(int idx, Widget child) {
+    final delayMs = 200 + (idx % 9) * 28;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: delayMs),
+      curve: Curves.easeOutQuart,
+      builder: (_, t, c) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, (1.0 - t) * 12),
+          child: c,
+        ),
+      ),
+      child: child,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
+    final mq = MediaQuery.of(context);
+    final isLandscape = mq.size.width > mq.size.height;
+    final posterCols = isLandscape ? 5 : 3;
+    final genreCols = isLandscape ? 4 : 2;
     final hasResults =
         _mediaResults.isNotEmpty || _peopleResults.isNotEmpty;
 
@@ -235,22 +257,18 @@ class _SearchScreenState extends State<SearchScreen> {
           if (_activeGenre != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Row(
-                children: [
-                  ActionChip(
-                    avatar: const Icon(Icons.arrow_back_rounded,
-                        color: Colors.white, size: 16),
-                    label: Text(_activeGenre!.name,
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w700)),
-                    backgroundColor: NetflixTheme.netflixRed,
-                    side: BorderSide.none,
-                    onPressed: () => setState(() {
-                      _activeGenre = null;
-                      _mediaResults = [];
-                    }),
-                  ),
-                ],
+              child: ActionChip(
+                avatar: const Icon(Icons.arrow_back_rounded,
+                    color: Colors.white, size: 16),
+                label: Text(_activeGenre!.name,
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w700)),
+                backgroundColor: NetflixTheme.netflixRed,
+                side: BorderSide.none,
+                onPressed: () => setState(() {
+                  _activeGenre = null;
+                  _mediaResults = [];
+                }),
               ),
             )
           else
@@ -273,132 +291,154 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           const SizedBox(height: 10),
           Expanded(
-            child: _loading && !hasResults
-                ? GridView.builder(
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      childAspectRatio: 0.66,
-                      crossAxisSpacing: 10,
-                      mainAxisSpacing: 12,
-                    ),
-                    itemCount: 12,
-                    itemBuilder: (_, __) => const ShimmerSkeleton(),
-                  )
-                : _error != null && !hasResults
-                    ? Center(
-                        child: Text(_error!,
-                            style: const TextStyle(
-                                color: NetflixTheme.textSecondary)),
-                      )
-                    : !hasResults
-                        ? _buildHistoryAndGenres(appState)
-                        : _mode == 'person'
-                            ? GridView.builder(
-                                physics: const BouncingScrollPhysics(),
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 4, 16, 114),
-                                gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 3,
-                                  childAspectRatio: 0.72,
-                                  crossAxisSpacing: 12,
-                                  mainAxisSpacing: 16,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutQuart,
+              child: _loading && !hasResults
+                  ? GridView.builder(
+                      key: const ValueKey('search_loading'),
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: posterCols,
+                        childAspectRatio: 0.66,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 12,
+                      ),
+                      itemCount: 12,
+                      itemBuilder: (_, __) => const ShimmerSkeleton(),
+                    )
+                  : _error != null && !hasResults
+                      ? Center(
+                          key: const ValueKey('search_error'),
+                          child: Text(_error!,
+                              style: const TextStyle(
+                                  color: NetflixTheme.textSecondary)),
+                        )
+                      : !hasResults
+                          ? KeyedSubtree(
+                              key: const ValueKey('search_genres_view'),
+                              child: _buildHistoryAndGenres(appState, genreCols),
+                            )
+                          : _mode == 'person'
+                              ? GridView.builder(
+                                  key: const ValueKey('search_people_grid'),
+                                  physics: const BouncingScrollPhysics(),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 4, 16, 114),
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: posterCols,
+                                    childAspectRatio: 0.72,
+                                    crossAxisSpacing: 12,
+                                    mainAxisSpacing: 16,
+                                  ),
+                                  itemCount: _peopleResults.length,
+                                  itemBuilder: (context, idx) {
+                                    final p = _peopleResults[idx];
+                                    return _staggerReveal(
+                                      idx,
+                                      GestureDetector(
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => PersonScreen(
+                                                personId: p.id,
+                                                initialName: p.name,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        child: Column(
+                                          children: [
+                                            AspectRatio(
+                                              aspectRatio: 1,
+                                              child: ClipOval(
+                                                child: p.poster.isNotEmpty
+                                                    ? CachedNetworkImage(
+                                                        imageUrl: p.poster,
+                                                        memCacheWidth: 260,
+                                                        fit: BoxFit.cover,
+                                                      )
+                                                    : Container(
+                                                        color: NetflixTheme
+                                                            .bgElevated,
+                                                        child: const Icon(
+                                                            Icons.person,
+                                                            size: 40),
+                                                      ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              p.name,
+                                              textAlign: TextAlign.center,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                            Text(
+                                              p.department,
+                                              textAlign: TextAlign.center,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: NetflixTheme.textMuted,
+                                                fontSize: 10.5,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                )
+                              : GridView.builder(
+                                  key: ValueKey(
+                                      'search_media_grid_${_activeGenre?.id ?? _mode}'),
+                                  controller: _scroll,
+                                  physics: const BouncingScrollPhysics(),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 4, 16, 114),
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: posterCols,
+                                    childAspectRatio: 0.66,
+                                    crossAxisSpacing: 10,
+                                    mainAxisSpacing: 12,
+                                  ),
+                                  itemCount:
+                                      _mediaResults.length + (_loading ? 3 : 0),
+                                  itemBuilder: (context, idx) {
+                                    if (idx >= _mediaResults.length) {
+                                      return const ShimmerSkeleton();
+                                    }
+                                    final it = _mediaResults[idx];
+                                    final heroTag =
+                                        'search_${_activeGenre?.id ?? _mode}_${idx}_${it.uniqueKey}';
+                                    return _staggerReveal(
+                                      idx,
+                                      MediaCard(
+                                        item: it,
+                                        portrait: true,
+                                        heroTag: heroTag,
+                                        onTap: () => showTitleDetailModal(
+                                          context,
+                                          it.mediaType,
+                                          it.id,
+                                          fallback: it,
+                                          heroTag: heroTag,
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
-                                itemCount: _peopleResults.length,
-                                itemBuilder: (context, idx) {
-                                  final p = _peopleResults[idx];
-                                  return GestureDetector(
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => PersonScreen(
-                                            personId: p.id,
-                                            initialName: p.name,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    child: Column(
-                                      children: [
-                                        AspectRatio(
-                                          aspectRatio: 1,
-                                          child: ClipOval(
-                                            child: p.poster.isNotEmpty
-                                                ? CachedNetworkImage(
-                                                    imageUrl: p.poster,
-                                                    fit: BoxFit.cover,
-                                                  )
-                                                : Container(
-                                                    color:
-                                                        NetflixTheme.bgElevated,
-                                                    child: const Icon(
-                                                        Icons.person,
-                                                        size: 40),
-                                                  ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          p.name,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                        Text(
-                                          p.department,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: NetflixTheme.textMuted,
-                                            fontSize: 10.5,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              )
-                            : GridView.builder(
-                                controller: _scroll,
-                                physics: const BouncingScrollPhysics(),
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 4, 16, 114),
-                                gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 3,
-                                  childAspectRatio: 0.66,
-                                  crossAxisSpacing: 10,
-                                  mainAxisSpacing: 12,
-                                ),
-                                itemCount:
-                                    _mediaResults.length + (_loading ? 3 : 0),
-                                itemBuilder: (context, idx) {
-                                  if (idx >= _mediaResults.length) {
-                                    return const ShimmerSkeleton();
-                                  }
-                                  final it = _mediaResults[idx];
-                                  return MediaCard(
-                                    item: it,
-                                    portrait: true,
-                                    onTap: () => showTitleDetailModal(
-                                      context,
-                                      it.mediaType,
-                                      it.id,
-                                      fallback: it,
-                                    ),
-                                  );
-                                },
-                              ),
+            ),
           ),
         ],
       ),
@@ -434,7 +474,7 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildHistoryAndGenres(AppState appState) {
+  Widget _buildHistoryAndGenres(AppState appState, int genreCols) {
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 114),
@@ -505,8 +545,8 @@ class _SearchScreenState extends State<SearchScreen> {
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: genreCols,
             childAspectRatio: 2.05,
             crossAxisSpacing: 10,
             mainAxisSpacing: 10,

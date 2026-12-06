@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
+import '../services/storage_service.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/stream_sheet.dart';
 
@@ -41,16 +42,147 @@ enum _SubFontMode {
   const _SubFontMode(this.label);
 }
 
+class PipSession {
+  final Player player;
+  final VideoController controller;
+  final PlayContext ctx;
+  final StreamItem stream;
+  final ResolvedStream resolved;
+  final AppState appState;
+  final BoxFit boxFit;
+  final double playbackSpeed;
+  final double volume;
+  final double subDelaySec;
+  String lastScrobbleState;
+
+  PipSession({
+    required this.player,
+    required this.controller,
+    required this.ctx,
+    required this.stream,
+    required this.resolved,
+    required this.appState,
+    required this.boxFit,
+    required this.playbackSpeed,
+    required this.volume,
+    required this.subDelaySec,
+    required this.lastScrobbleState,
+  });
+}
+
+/// Globální správce in-app Obraz v obraze (PiP) bez nutnosti externích iOS pluginů
+class PipController extends ChangeNotifier {
+  static final PipController instance = PipController._();
+  PipController._();
+
+  PipSession? _session;
+  PipSession? get session => _session;
+  bool get hasActivePip => _session != null;
+
+  bool isPlaying = true;
+  final List<StreamSubscription<dynamic>> _subs = [];
+  Timer? _saveTimer;
+
+  void enterPip(PipSession session) {
+    _clearSubsAndTimer();
+    _session = session;
+    isPlaying = session.player.state.playing;
+
+    _subs.add(session.player.stream.playing.listen((v) {
+      isPlaying = v;
+      notifyListeners();
+    }));
+    _subs.add(session.player.stream.completed.listen((done) {
+      if (done && _session != null) {
+        _saveAndScrobbleStop(_session!);
+      }
+    }));
+
+    _saveTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      final s = _session;
+      if (s == null) return;
+      s.appState.recordWatchProgress(
+        s.ctx,
+        positionSec: s.player.state.position.inSeconds,
+        durationSec: s.player.state.duration.inSeconds,
+      );
+    });
+    notifyListeners();
+  }
+
+  PipSession? detachForMaximize() {
+    _clearSubsAndTimer();
+    final s = _session;
+    _session = null;
+    notifyListeners();
+    return s;
+  }
+
+  Future<void> togglePlayPause() async {
+    final s = _session;
+    if (s == null) return;
+    HapticFeedback.lightImpact();
+    await s.player.playOrPause();
+  }
+
+  Future<void> closePip() async {
+    final s = _session;
+    if (s == null) return;
+    _clearSubsAndTimer();
+    _session = null;
+    notifyListeners();
+    await _saveAndScrobbleStop(s);
+    try {
+      await s.player.dispose();
+    } catch (_) {}
+  }
+
+  Future<void> _saveAndScrobbleStop(PipSession s) async {
+    final pos = s.player.state.position;
+    final dur = s.player.state.duration;
+    await s.appState.recordWatchProgress(
+      s.ctx,
+      positionSec: pos.inSeconds,
+      durationSec: dur.inSeconds,
+    );
+    if (s.lastScrobbleState != 'stop') {
+      s.lastScrobbleState = 'stop';
+      final pct =
+          dur.inSeconds > 0 ? (pos.inSeconds / dur.inSeconds) * 100.0 : 0.0;
+      try {
+        await s.appState.trakt.scrobble(
+          s.appState.settings,
+          s.appState.traktSession,
+          action: 'stop',
+          ctx: s.ctx,
+          progressPct: pct,
+        );
+      } catch (_) {}
+    }
+  }
+
+  void _clearSubsAndTimer() {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    _subs.clear();
+  }
+}
+
 class PlayerScreen extends StatefulWidget {
   final PlayContext ctx;
   final StreamItem stream;
   final ResolvedStream resolved;
+  final PipSession? existingPip;
 
   const PlayerScreen({
     super.key,
     required this.ctx,
     required this.stream,
     required this.resolved,
+    this.existingPip,
   });
 
   @override
@@ -63,8 +195,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   static const _kSubColorKey = 'kp_sub_color_v1';
   static const _kSubBgKey = 'kp_sub_bg_v1';
 
-  late final Player _player = Player();
-  late final VideoController _controller = VideoController(_player);
+  late final Player _player;
+  late final VideoController _controller;
+  bool _handedOffToPip = false;
 
   final List<StreamSubscription<dynamic>> _subs = [];
   Timer? _hudTimer;
@@ -73,11 +206,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _doubleTapFeedbackTimer;
   Timer? _sleepTimer;
 
+  // 120Hz ValueNotifiers pro nulové zadrhávání při přetáčení
+  final ValueNotifier<Duration> _positionNotifier =
+      ValueNotifier(Duration.zero);
+  final ValueNotifier<Duration?> _scrubTargetNotifier = ValueNotifier(null);
+
   bool _showControls = true;
   bool _isLocked = false;
   bool _isPlaying = true;
-  bool _isBuffering = true;
-  Duration _position = Duration.zero;
+  bool _isBuffering = false;
   Duration _duration = Duration.zero;
   Tracks _tracks = const Tracks();
   AudioTrack _activeAudio = AudioTrack.auto();
@@ -88,44 +225,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _centerToastLabel;
   IconData? _centerToastIcon;
 
-  // Rychlost přehrávání & 2x podržení
   double _playbackSpeed = 1.0;
   bool _isSpeedBoostActive = false;
 
-  // Jas (lokální overlay 0.25..1.0) & Hlasitost (0..200 %)
   double _brightness = 1.0;
   double _volume = 100.0;
 
-  // Časovač vypnutí (minuty, -1 = na konci epizody, 0 = vypnuto)
   int _sleepMinutes = 0;
   bool _sleepAtEpisodeEnd = false;
 
-  // Synchronizace & vzhled titulků
   double _subDelaySec = 0.0;
   double _subFontSize = 24.0;
   _SubFontMode _subFontMode = _SubFontMode.sans;
-  int _subColorIdx = 0; // 0=Bílá, 1=Žlutá, 2=Světle modrá
+  int _subColorIdx = 0;
   _SubBgMode _subBgMode = _SubBgMode.shadow;
 
-  // Sjednocené dotykové gesto (tažení + pinch-to-zoom)
   _DragAxis _dragAxis = _DragAxis.none;
   Offset _dragStartFocal = Offset.zero;
   double _dragAccumDx = 0.0;
   double _dragAccumDy = 0.0;
   Duration _dragStartPos = Duration.zero;
-  Duration _dragTargetPos = Duration.zero;
   double _dragStartBrightness = 1.0;
   double _dragStartVolume = 100.0;
   double _pinchLastScale = 1.0;
 
-  // Dvojité poklepání
   Offset? _lastDoubleTapPos;
-  int? _doubleTapFeedbackSec; // -5 nebo +5
+  int? _doubleTapFeedbackSec;
 
   int? _pendingResumeSec;
   String _lastScrobbleState = '';
   bool _navigatedNextEpisode = false;
   bool _introSkipped = false;
+  bool _showSkipIntroState = false;
+  bool _showNextEpisodeState = false;
   late AppState _appState;
 
   static const List<Color> _subColors = [
@@ -143,10 +275,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    StorageService.applyPreferredOrientation(forceLandscape: true);
+
+    final pip = widget.existingPip;
+    if (pip != null) {
+      _player = pip.player;
+      _controller = pip.controller;
+      _playbackSpeed = pip.playbackSpeed;
+      _volume = pip.volume;
+      _subDelaySec = pip.subDelaySec;
+      _lastScrobbleState = pip.lastScrobbleState;
+      _aspectMode = _AspectMode.values.firstWhere(
+        (m) => m.boxFit == pip.boxFit,
+        orElse: () => _AspectMode.fit,
+      );
+      _didAutoSelectTracks = true;
+      _positionNotifier.value = _player.state.position;
+      _duration = _player.state.duration;
+      _isPlaying = _player.state.playing;
+      _tracks = _player.state.tracks;
+      _activeAudio = _player.state.track.audio;
+      _activeSub = _player.state.track.subtitle;
+    } else {
+      _player = Player();
+      _controller = VideoController(_player);
+      _isBuffering = true;
+    }
+
     _loadSubtitlePrefs();
     WidgetsBinding.instance.addPostFrameCallback((_) => _initPlayback());
   }
@@ -178,10 +333,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
   }
 
+  void _updateSmartButtons(Duration pos) {
+    final nextSkip = widget.ctx.mediaType == 'tv' &&
+        !_introSkipped &&
+        _duration.inSeconds > 300 &&
+        pos.inSeconds >= 5 &&
+        pos.inSeconds <= 240;
+
+    final nextEp = _nextEpisode != null &&
+        _duration.inSeconds >= 120 &&
+        (_duration.inSeconds - pos.inSeconds) <= 45;
+
+    if (nextSkip != _showSkipIntroState || nextEp != _showNextEpisodeState) {
+      if (!mounted) return;
+      setState(() {
+        _showSkipIntroState = nextSkip;
+        _showNextEpisodeState = nextEp;
+      });
+    }
+  }
+
   Future<void> _initPlayback() async {
+    if (!mounted) return;
     _appState = AppStateScope.of(context);
 
-    // Povolit zesílení hlasitosti až na 200 % v libmpv
     try {
       final dynamic platform = _player.platform;
       await platform.setProperty('volume-max', '200');
@@ -202,14 +377,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted) setState(() => _isBuffering = v);
     }));
     _subs.add(_player.stream.position.listen((pos) {
-      if (mounted) setState(() => _position = pos);
+      if (!mounted) return;
+      // Během ručního tažení neposkakujeme – neaktualizujeme ValueNotifier z streamu
+      if (_scrubTargetNotifier.value == null) {
+        _positionNotifier.value = pos;
+      }
+      _updateSmartButtons(pos);
     }));
     _subs.add(_player.stream.duration.listen((dur) {
       if (!mounted) return;
       setState(() => _duration = dur);
       if (_pendingResumeSec != null &&
           dur.inSeconds > 60 &&
-          _position.inSeconds < 10) {
+          _positionNotifier.value.inSeconds < 10) {
         final target = _pendingResumeSec!;
         _pendingResumeSec = null;
         _player.seek(Duration(seconds: target));
@@ -243,24 +423,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }));
 
-    final savedSec = _appState.getSavedPositionSec(widget.ctx);
-    if (savedSec > 10) {
-      _pendingResumeSec = savedSec;
-    }
+    if (widget.existingPip == null) {
+      final savedSec = _appState.getSavedPositionSec(widget.ctx);
+      if (savedSec > 10) {
+        _pendingResumeSec = savedSec;
+      }
 
-    await _player.open(
-      Media(widget.resolved.url, httpHeaders: widget.resolved.headers),
-    );
-    await _player.setVolume(_volume);
+      await _player.open(
+        Media(widget.resolved.url, httpHeaders: widget.resolved.headers),
+      );
+      if (!mounted) return;
+      await _player.setVolume(_volume);
+      unawaited(_loadExternalSubtitles());
+      unawaited(_checkTraktResumeProgress());
+    }
 
     _resetHudTimer();
     _saveTimer = Timer.periodic(
       const Duration(seconds: 8),
       (_) => _saveLocalProgress(),
     );
-
-    unawaited(_loadExternalSubtitles());
-    unawaited(_checkTraktResumeProgress());
   }
 
   Future<void> _autoSelectAudioAndSubtitles(Tracks tracks) async {
@@ -291,7 +473,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
 
-    // Jinak hledat vestavěné CZ/SK titulky, pokud nejsou již načteny externí
     if (_appState.settings.subtitleMode != 2) {
       for (final s in tracks.subtitle) {
         if (s.id == 'no' || s.id == 'auto') continue;
@@ -318,7 +499,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ctx: widget.ctx,
         ptSubUrl: widget.resolved.prehrajtoSubUrl,
       );
-      if (path != null && mounted) {
+      if (path != null && mounted && !_handedOffToPip) {
         await _player.setSubtitleTrack(
           SubtitleTrack.uri(
             Uri.file(path).toString(),
@@ -343,8 +524,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (pct != null &&
           mounted &&
+          !_handedOffToPip &&
           _duration.inSeconds > 60 &&
-          _position.inSeconds < 15) {
+          _positionNotifier.value.inSeconds < 15) {
         final targetSec = ((pct / 100.0) * _duration.inSeconds).round();
         if (targetSec > 15) {
           _player.seek(Duration(seconds: targetSec));
@@ -354,8 +536,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _sendTraktScrobble(String action) {
+    final pos = _positionNotifier.value;
     final pct = _duration.inSeconds > 0
-        ? (_position.inSeconds / _duration.inSeconds) * 100.0
+        ? (pos.inSeconds / _duration.inSeconds) * 100.0
         : 0.0;
     _appState.trakt
         .scrobble(
@@ -373,9 +556,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _saveLocalProgress() {
     _appState.recordWatchProgress(
       widget.ctx,
-      positionSec: _position.inSeconds,
+      positionSec: _positionNotifier.value.inSeconds,
       durationSec: _duration.inSeconds,
     );
+  }
+
+  void _enterPictureInPicture() {
+    if (_handedOffToPip) return;
+    HapticFeedback.mediumImpact();
+    _handedOffToPip = true;
+
+    _hudTimer?.cancel();
+    _saveTimer?.cancel();
+    _centerToastTimer?.cancel();
+    _doubleTapFeedbackTimer?.cancel();
+    _sleepTimer?.cancel();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _subs.clear();
+
+    PipController.instance.enterPip(
+      PipSession(
+        player: _player,
+        controller: _controller,
+        ctx: widget.ctx,
+        stream: widget.stream,
+        resolved: widget.resolved,
+        appState: _appState,
+        boxFit: _aspectMode.boxFit,
+        playbackSpeed: _playbackSpeed,
+        volume: _volume,
+        subDelaySec: _subDelaySec,
+        lastScrobbleState: _lastScrobbleState,
+      ),
+    );
+    Navigator.of(context).pop();
   }
 
   void _resetHudTimer() {
@@ -428,12 +644,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _seekRelative(int seconds, {bool showRipple = false}) {
     HapticFeedback.lightImpact();
-    final target = _position + Duration(seconds: seconds);
+    final cur = _positionNotifier.value;
+    final target = cur + Duration(seconds: seconds);
     final clamped = target < Duration.zero
         ? Duration.zero
         : (_duration > Duration.zero && target > _duration
             ? _duration
             : target);
+    _positionNotifier.value = clamped;
     _player.seek(clamped);
     if (showRipple) {
       _doubleTapFeedbackTimer?.cancel();
@@ -472,8 +690,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _dragStartFocal = details.focalPoint;
     _dragAccumDx = 0.0;
     _dragAccumDy = 0.0;
-    _dragStartPos = _position;
-    _dragTargetPos = _position;
+    _dragStartPos = _positionNotifier.value;
     _dragStartBrightness = _brightness;
     _dragStartVolume = _volume;
     _pinchLastScale = 1.0;
@@ -498,6 +715,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     if (_dragAxis == _DragAxis.none) {
       if (_dragAccumDx.abs() > 10 && _dragAccumDx.abs() > _dragAccumDy.abs()) {
+        _scrubTargetNotifier.value = _dragStartPos;
         setState(() => _dragAxis = _DragAxis.horizontal);
       } else if (_dragAccumDy.abs() > 10 &&
           _dragAccumDy.abs() > _dragAccumDx.abs()) {
@@ -512,6 +730,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     if (_dragAxis == _DragAxis.horizontal) {
+      // 120Hz aktualizace pouze přes ValueNotifier – bez setState()!
       final screenW = size.width.clamp(240.0, 2000.0);
       final deltaSec = (_dragAccumDx / screenW) * 90.0;
       final raw =
@@ -519,7 +738,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final clamped = raw < Duration.zero
           ? Duration.zero
           : (_duration > Duration.zero && raw > _duration ? _duration : raw);
-      setState(() => _dragTargetPos = clamped);
+      _scrubTargetNotifier.value = clamped;
     } else if (_dragAxis == _DragAxis.verticalLeft) {
       final screenH = size.height.clamp(200.0, 1400.0);
       final delta = -(_dragAccumDy / (screenH * 0.65));
@@ -539,8 +758,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_isLocked) return;
     final finishedAxis = _dragAxis;
     if (finishedAxis == _DragAxis.horizontal) {
-      final target = _dragTargetPos;
+      final target = _scrubTargetNotifier.value ?? _dragStartPos;
       HapticFeedback.selectionClick();
+      _positionNotifier.value = target;
+      _scrubTargetNotifier.value = null;
       _player.seek(target);
     } else if (finishedAxis == _DragAxis.pinch) {
       if (_pinchLastScale > 1.15) {
@@ -593,8 +814,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       });
       _showCenterToast('Časovač vypnutí: $minutes min', Icons.bedtime_rounded);
     } else if (atEpisodeEnd) {
-      _showCenterToast(
-          'Vypnout po konci epizody', Icons.bedtime_rounded);
+      _showCenterToast('Vypnout po konci epizody', Icons.bedtime_rounded);
     } else {
       _showCenterToast('Časovač vypnut', Icons.bedtime_off_rounded);
     }
@@ -611,20 +831,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (ep.episode == nextNum) return ep;
     }
     return null;
-  }
-
-  bool get _showSkipIntroButton {
-    return widget.ctx.mediaType == 'tv' &&
-        !_introSkipped &&
-        _duration.inSeconds > 300 &&
-        _position.inSeconds >= 5 &&
-        _position.inSeconds <= 240;
-  }
-
-  bool get _showNextEpisodeButton {
-    if (_nextEpisode == null || _duration.inSeconds < 120) return false;
-    final remaining = _duration.inSeconds - _position.inSeconds;
-    return remaining <= 45;
   }
 
   Future<void> _goToNextEpisode() async {
@@ -762,8 +968,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
-
-                  // 1. Zvuková stopa & Zesílení dialogů
                   const Text(
                     'Zvuková stopa & Zesílení dialogů',
                     style: TextStyle(
@@ -816,10 +1020,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       },
                     );
                   }),
-
                   const Divider(height: 26),
-
-                  // 2. Titulky
                   const Text(
                     'Titulky',
                     style: TextStyle(
@@ -877,10 +1078,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       },
                     );
                   }),
-
                   const Divider(height: 26),
-
-                  // 3. Synchronizace titulků
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -914,10 +1112,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       pillBtn('+0.5 s', false, () => _shiftSubDelay(0.5)),
                     ],
                   ),
-
                   const Divider(height: 26),
-
-                  // 4. Vzhled titulků (živě napojené na SubtitleViewConfiguration)
                   const Text(
                     'Vzhled titulků',
                     style: TextStyle(
@@ -1162,15 +1357,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _centerToastTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _sleepTimer?.cancel();
-    if (_lastScrobbleState != 'stop') {
-      _sendTraktScrobble('stop');
-    }
-    _saveLocalProgress();
+    _positionNotifier.dispose();
+    _scrubTargetNotifier.dispose();
     for (final s in _subs) {
       s.cancel();
     }
-    _player.dispose();
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    _subs.clear();
+
+    if (!_handedOffToPip) {
+      if (_lastScrobbleState != 'stop') {
+        _sendTraktScrobble('stop');
+      }
+      _saveLocalProgress();
+      _player.dispose();
+    }
+
+    StorageService.applyPreferredOrientation();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -1179,17 +1381,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     final maxMs =
         _duration.inMilliseconds.toDouble().clamp(1.0, double.infinity);
-    final displayPos =
-        _dragAxis == _DragAxis.horizontal ? _dragTargetPos : _position;
-    final posMs = displayPos.inMilliseconds.toDouble().clamp(0.0, maxMs);
-    final dragDelta = _dragTargetPos - _dragStartPos;
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Video vrstva s přepínáním BoxFit na přesné rozměry displeje
+          // 1. Video vrstva
           Positioned.fill(
             child: LayoutBuilder(
               builder: (_, constraints) => Video(
@@ -1203,7 +1401,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 2. Plynulý jas obrazovky (ovládáno tažením na levé straně)
+          // 2. Jas obrazovky
           if (_brightness < 0.99)
             Positioned.fill(
               child: IgnorePointer(
@@ -1214,7 +1412,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 3. Plnoplošný zachytávač gest (HitTestBehavior.opaque!)
+          // 3. Plnoplošný zachytávač gest
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -1254,7 +1452,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 5. Pilulka 2.0x při podržení prstu
+          // 5. Pilulka 2.0x
           if (_isSpeedBoostActive)
             Positioned(
               top: 26,
@@ -1334,51 +1532,61 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 7. Skleněný ukazatel horizontálního tažení (scrubbing)
+          // 7. 120Hz skleněný ukazatel horizontálního tažení (ValueListenableBuilder)
           if (_dragAxis == _DragAxis.horizontal)
             Center(
               child: IgnorePointer(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.84),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '${_fmtDuration(_dragTargetPos)}  (${_fmtSignedDelta(dragDelta)})',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
+                child: ValueListenableBuilder<Duration?>(
+                  valueListenable: _scrubTargetNotifier,
+                  builder: (_, scrubVal, __) {
+                    final target = scrubVal ?? _dragStartPos;
+                    final delta = target - _dragStartPos;
+                    final posMs =
+                        target.inMilliseconds.toDouble().clamp(0.0, maxMs);
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 26, vertical: 16),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.84),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: Colors.white12),
                       ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        width: 210,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: (posMs / maxMs).clamp(0.0, 1.0),
-                            minHeight: 4,
-                            backgroundColor: Colors.white24,
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                                NetflixTheme.netflixRed),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${_fmtDuration(target)}  (${_fmtSignedDelta(delta)})',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: 210,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: (posMs / maxMs).clamp(0.0, 1.0),
+                                minHeight: 4,
+                                backgroundColor: Colors.white24,
+                                valueColor:
+                                    const AlwaysStoppedAnimation<Color>(
+                                        NetflixTheme.netflixRed),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
 
-          // 8. Vertikální ukazatel jasu (vlevo) / hlasitosti (vpravo)
+          // 8. Vertikální ukazatel jasu / hlasitosti
           if (_dragAxis == _DragAxis.verticalLeft ||
               _dragAxis == _DragAxis.verticalRight)
             Center(
@@ -1437,7 +1645,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 9. Štítek změny poměru stran / rychlosti / časovače
+          // 9. Štítek poměru stran / časovače
           if (_centerToastLabel != null)
             Center(
               child: IgnorePointer(
@@ -1470,7 +1678,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 10. Dekorativní HUD gradient (IgnorePointer = nikdy neblokuje tapnutí do prázdna!)
+          // 10. Dekorativní HUD gradient
           Positioned.fill(
             child: IgnorePointer(
               child: AnimatedOpacity(
@@ -1499,7 +1707,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 11. Horní ovládací lišta
+          // 11. Horní ovládací lišta (včetně PiP tlačítka)
           Positioned(
             top: 0,
             left: 0,
@@ -1518,7 +1726,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   bottom: false,
                   child: Padding(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: Row(
                       children: [
                         IconButton(
@@ -1553,7 +1761,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: 'Obraz v obraze (PiP)',
+                          icon: const Icon(Icons.picture_in_picture_alt_rounded,
+                              color: Colors.white, size: 21),
+                          onPressed: _enterPictureInPicture,
+                        ),
                         IconButton(
                           tooltip: 'Zamknout dotyky',
                           icon: const Icon(Icons.lock_open_rounded,
@@ -1614,7 +1827,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 12. Středová tlačítka (-5 s / Play-Pause / +5 s) – pouze kompaktní Row, okolní plocha je prázdná pro 1-tap skrytí!
+          // 12. Středová tlačítka (-5 s / Play-Pause / +5 s)
           Center(
             child: IgnorePointer(
               ignoring:
@@ -1661,7 +1874,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 13. Spodní lišta s časovou osou
+          // 13. Spodní lišta s 120Hz ValueListenableBuilder časovou osou
           Positioned(
             bottom: 0,
             left: 0,
@@ -1683,48 +1896,85 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          children: [
-                            Text(
-                              _fmtDuration(_position),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                            Expanded(
-                              child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  activeTrackColor: NetflixTheme.netflixRed,
-                                  inactiveTrackColor: Colors.white24,
-                                  thumbColor: NetflixTheme.netflixRed,
-                                  trackHeight: 3.5,
-                                  thumbShape: const RoundSliderThumbShape(
-                                      enabledThumbRadius: 7),
-                                ),
-                                child: Slider(
-                                  min: 0.0,
-                                  max: maxMs,
-                                  value: posMs,
-                                  onChanged: (val) {
-                                    _hudTimer?.cancel();
-                                    _player.seek(
-                                        Duration(milliseconds: val.round()));
-                                  },
-                                  onChangeEnd: (_) => _resetHudTimer(),
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '-${_fmtDuration(_duration > _position ? _duration - _position : Duration.zero)}',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
+                        ValueListenableBuilder<Duration?>(
+                          valueListenable: _scrubTargetNotifier,
+                          builder: (_, scrubTarget, __) {
+                            return ValueListenableBuilder<Duration>(
+                              valueListenable: _positionNotifier,
+                              builder: (_, pos, __) {
+                                final shown = scrubTarget ?? pos;
+                                final posMs = shown.inMilliseconds
+                                    .toDouble()
+                                    .clamp(0.0, maxMs);
+                                final rem = _duration > shown
+                                    ? _duration - shown
+                                    : Duration.zero;
+                                return Row(
+                                  children: [
+                                    Text(
+                                      _fmtDuration(shown),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures()
+                                        ],
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          activeTrackColor:
+                                              NetflixTheme.netflixRed,
+                                          inactiveTrackColor: Colors.white24,
+                                          thumbColor: NetflixTheme.netflixRed,
+                                          trackHeight: 3.5,
+                                          thumbShape:
+                                              const RoundSliderThumbShape(
+                                                  enabledThumbRadius: 7),
+                                        ),
+                                        child: Slider(
+                                          min: 0.0,
+                                          max: maxMs,
+                                          value: posMs,
+                                          onChangeStart: (val) {
+                                            _hudTimer?.cancel();
+                                            _scrubTargetNotifier.value =
+                                                Duration(
+                                                    milliseconds: val.round());
+                                          },
+                                          onChanged: (val) {
+                                            // Okamžitá 120Hz aktualizace bez přepisování streamem a bez setState()
+                                            _scrubTargetNotifier.value =
+                                                Duration(
+                                                    milliseconds: val.round());
+                                          },
+                                          onChangeEnd: (val) {
+                                            final target = Duration(
+                                                milliseconds: val.round());
+                                            _positionNotifier.value = target;
+                                            _scrubTargetNotifier.value = null;
+                                            _player.seek(target);
+                                            _resetHudTimer();
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '-${_fmtDuration(rem)}',
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures()
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            );
+                          },
                         ),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1768,8 +2018,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
 
-          // 14. Tlačítko Přeskočit znělku (+85 s)
-          if (_showSkipIntroButton &&
+          // 14. Přeskočit znělku (+85 s)
+          if (_showSkipIntroState &&
               !_isLocked &&
               _dragAxis == _DragAxis.none)
             Positioned(
@@ -1778,7 +2028,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: SafeArea(
                 child: ElevatedButton.icon(
                   onPressed: () {
-                    setState(() => _introSkipped = true);
+                    setState(() {
+                      _introSkipped = true;
+                      _showSkipIntroState = false;
+                    });
                     _seekRelative(85);
                   },
                   icon: const Icon(Icons.fast_forward_rounded,
@@ -1804,8 +2057,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
 
-          // 15. Tlačítko Další díl (posledních 45 s)
-          if (_showNextEpisodeButton &&
+          // 15. Další díl (posledních 45 s)
+          if (_showNextEpisodeState &&
               !_isLocked &&
               _dragAxis == _DragAxis.none)
             Positioned(

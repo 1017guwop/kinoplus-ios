@@ -13,35 +13,76 @@ Future<void> showStreamPickerSheet(
   BuildContext context,
   PlayContext ctx,
 ) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: NetflixTheme.bgDeep,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (_) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.78,
-      minChildSize: 0.45,
-      maxChildSize: 0.94,
-      builder: (_, scrollCtrl) => _StreamPickerBody(
-        ctx: ctx,
-        scrollController: scrollCtrl,
-      ),
+  return Navigator.of(context).push(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierDismissible: true,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      transitionDuration: const Duration(milliseconds: 320),
+      reverseTransitionDuration: const Duration(milliseconds: 250),
+      pageBuilder: (_, __, ___) => _StreamPickerModalRoute(ctx: ctx),
+      transitionsBuilder: (_, animation, __, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.fastOutSlowIn,
+          reverseCurve: Curves.easeInQuad,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.12),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
+              child: child,
+            ),
+          ),
+        );
+      },
     ),
   );
 }
 
+class _StreamPickerModalRoute extends StatelessWidget {
+  final PlayContext ctx;
+  const _StreamPickerModalRoute({required this.ctx});
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final isLandscape = mq.size.width > mq.size.height;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).pop(),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: GestureDetector(
+          onTap: () {},
+          child: Container(
+            width: isLandscape ? 680 : double.infinity,
+            height: mq.size.height * (isLandscape ? 0.90 : 0.80),
+            decoration: const BoxDecoration(
+              color: NetflixTheme.bgDeep,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              color: Colors.transparent,
+              child: _StreamPickerBody(ctx: ctx),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _StreamPickerBody extends StatefulWidget {
   final PlayContext ctx;
-  final ScrollController scrollController;
-
-  const _StreamPickerBody({
-    required this.ctx,
-    required this.scrollController,
-  });
+  const _StreamPickerBody({required this.ctx});
 
   @override
   State<_StreamPickerBody> createState() => _StreamPickerBodyState();
@@ -55,7 +96,6 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
   int? _resolvingIndex;
   bool _didAutoPlay = false;
 
-  // Rychlé filtry: 'all' | 'cz' | '4k' | '1080p'
   String _quickFilter = 'all';
 
   @override
@@ -121,6 +161,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
 
     try {
       final resolved = await appState.resolveAndVerifyStream(stream);
+      await PipController.instance.closePip();
       if (!mounted) return;
       setState(() => _resolvingIndex = null);
 
@@ -362,7 +403,6 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                           ),
                         )
                       : ListView.separated(
-                          controller: widget.scrollController,
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
                           itemCount: visible.length,
@@ -398,7 +438,6 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      // Horní řádek: Vlevo výrazné rozlišení + jazyk, vpravo velikost
                                       Row(
                                         children: [
                                           Container(

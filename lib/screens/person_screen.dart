@@ -26,7 +26,7 @@ class _PersonScreenState extends State<PersonScreen> {
   PersonProfile? _profile;
   bool _loading = true;
   String? _error;
-  int _tab = 0; // 0 = known, 1 = movies, 2 = tv
+  int _tab = 0;
 
   @override
   void initState() {
@@ -58,6 +58,9 @@ class _PersonScreenState extends State<PersonScreen> {
   @override
   Widget build(BuildContext context) {
     final p = _profile;
+    final mq = MediaQuery.of(context);
+    final isLandscape = mq.size.width > mq.size.height;
+    final cols = isLandscape ? 5 : 3;
     final items = p == null
         ? const <MediaItem>[]
         : (_tab == 0 ? p.known : (_tab == 1 ? p.movies : p.tv));
@@ -116,6 +119,7 @@ class _PersonScreenState extends State<PersonScreen> {
                               child: p!.fanart.isNotEmpty
                                   ? CachedNetworkImage(
                                       imageUrl: p.fanart,
+                                      memCacheWidth: 900,
                                       fit: BoxFit.cover,
                                       errorWidget: (_, __, ___) => Image.asset(
                                           'assets/fanart.jpg',
@@ -142,6 +146,7 @@ class _PersonScreenState extends State<PersonScreen> {
                                       child: p.profile.isNotEmpty
                                           ? CachedNetworkImage(
                                               imageUrl: p.profile,
+                                              memCacheWidth: 260,
                                               fit: BoxFit.cover,
                                             )
                                           : Container(
@@ -238,9 +243,8 @@ class _PersonScreenState extends State<PersonScreen> {
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
                       sliver: SliverGrid(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: cols,
                           childAspectRatio: 0.66,
                           crossAxisSpacing: 10,
                           mainAxisSpacing: 12,
@@ -248,12 +252,19 @@ class _PersonScreenState extends State<PersonScreen> {
                         delegate: SliverChildBuilderDelegate(
                           (context, idx) {
                             final it = items[idx];
+                            final heroTag =
+                                'person_${widget.personId}_${_tab}_${idx}_${it.uniqueKey}';
                             return MediaCard(
                               item: it,
                               portrait: true,
+                              heroTag: heroTag,
                               onTap: () => showTitleDetailModal(
-                                  context, it.mediaType, it.id,
-                                  fallback: it),
+                                context,
+                                it.mediaType,
+                                it.id,
+                                fallback: it,
+                                heroTag: heroTag,
+                              ),
                             );
                           },
                           childCount: items.length,

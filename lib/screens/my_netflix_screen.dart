@@ -127,6 +127,7 @@ class MyNetflixScreen extends StatelessWidget {
           SliverToBoxAdapter(
             child: _sectionBlock(
               context,
+              scopeKey: 'mn_hist',
               title: 'Rozkoukané (${appState.history.length})',
               items: appState.history,
               emptyText: 'Zatím jste nic nepřehráli.',
@@ -139,7 +140,7 @@ class MyNetflixScreen extends StatelessWidget {
                           style: TextStyle(color: NetflixTheme.textSecondary)),
                     )
                   : null,
-              onCardTap: (it) =>
+              onCardTap: (it, _) =>
                   showStreamPickerSheet(context, PlayContext.fromMediaItem(it)),
             ),
           ),
@@ -147,25 +148,27 @@ class MyNetflixScreen extends StatelessWidget {
           SliverToBoxAdapter(
             child: _sectionBlock(
               context,
+              scopeKey: 'mn_wl',
               title: 'Chci vidět (${appState.watchlist.length})',
               items: appState.watchlist,
               emptyText:
                   'Seznam Chci vidět je prázdný. Přidejte titul tlačítkem + Můj seznam.',
-              onCardTap: (it) => showTitleDetailModal(
+              onCardTap: (it, heroTag) => showTitleDetailModal(
                   context, it.mediaType, it.id,
-                  fallback: it),
+                  fallback: it, heroTag: heroTag),
             ),
           ),
 
           SliverToBoxAdapter(
             child: _sectionBlock(
               context,
+              scopeKey: 'mn_fav',
               title: 'Oblíbené (${appState.favorites.length})',
               items: appState.favorites,
               emptyText: 'Seznam oblíbených je prázdný.',
-              onCardTap: (it) => showTitleDetailModal(
+              onCardTap: (it, heroTag) => showTitleDetailModal(
                   context, it.mediaType, it.id,
-                  fallback: it),
+                  fallback: it, heroTag: heroTag),
             ),
           ),
 
@@ -177,10 +180,11 @@ class MyNetflixScreen extends StatelessWidget {
 
   Widget _sectionBlock(
     BuildContext context, {
+    required String scopeKey,
     required String title,
     required List<MediaItem> items,
     required String emptyText,
-    required void Function(MediaItem) onCardTap,
+    required void Function(MediaItem item, String heroTag) onCardTap,
     bool portrait = true,
     bool showProgress = false,
     Widget? trailingAction,
@@ -243,12 +247,14 @@ class MyNetflixScreen extends StatelessWidget {
                 separatorBuilder: (_, __) => const SizedBox(width: 10),
                 itemBuilder: (_, idx) {
                   final it = items[idx];
+                  final heroTag = '${scopeKey}_${idx}_${it.uniqueKey}';
                   return MediaCard(
                     item: it,
                     width: cardWidth,
                     portrait: portrait,
                     showProgress: showProgress,
-                    onTap: () => onCardTap(it),
+                    heroTag: heroTag,
+                    onTap: () => onCardTap(it, heroTag),
                   );
                 },
               ),

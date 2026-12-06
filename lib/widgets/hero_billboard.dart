@@ -9,8 +9,8 @@ import '../theme/netflix_theme.dart';
 
 class HeroBillboard extends StatefulWidget {
   final List<MediaItem> items;
-  final void Function(MediaItem) onPlay;
-  final void Function(MediaItem) onInfo;
+  final void Function(MediaItem item, String heroTag) onPlay;
+  final void Function(MediaItem item, String heroTag) onInfo;
 
   const HeroBillboard({
     super.key,
@@ -61,7 +61,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
     if (idx < 0 || idx >= widget.items.length) return;
     final item = widget.items[idx];
     if (_paletteCache.containsKey(item.id)) {
-      setState(() => _ambientColor = _paletteCache[item.id]!);
+      if (mounted) setState(() => _ambientColor = _paletteCache[item.id]!);
       return;
     }
     final url = item.bestPoster;
@@ -89,288 +89,299 @@ class _HeroBillboardState extends State<HeroBillboard> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
     final appState = AppStateScope.of(context);
-    final topPad = MediaQuery.of(context).padding.top;
+    final mq = MediaQuery.of(context);
+    final topPad = mq.padding.top;
+    final isLandscape = mq.size.width > mq.size.height;
+    final heroHeight = isLandscape ? 305.0 : 465.0;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 600),
-      curve: Curves.easeOutCubic,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            _ambientColor,
-            _ambientColor.withValues(alpha: 0.30),
-            NetflixTheme.bgBlack,
-          ],
-          stops: const [0.0, 0.56, 1.0],
+    return RepaintBoundary(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 600),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              _ambientColor,
+              _ambientColor.withValues(alpha: 0.30),
+              NetflixTheme.bgBlack,
+            ],
+            stops: const [0.0, 0.56, 1.0],
+          ),
         ),
-      ),
-      padding: EdgeInsets.only(top: topPad + 114, bottom: 10),
-      child: Column(
-        children: [
-          SizedBox(
-            height: 465,
-            child: PageView.builder(
-              controller: _pageCtrl,
-              physics: const BouncingScrollPhysics(),
-              itemCount: widget.items.length,
-              onPageChanged: (idx) {
-                HapticFeedback.selectionClick();
-                setState(() => _activeIndex = idx);
-                _extractPaletteForIndex(idx);
-              },
-              itemBuilder: (context, idx) {
-                final item = widget.items[idx];
-                final delta = (idx - _pageOffset).clamp(-1.0, 1.0);
-                final inWl = appState.isInWatchlist(item.mediaType, item.id);
-                final imgUrl =
-                    item.poster.isNotEmpty ? item.poster : item.bestBackdrop;
+        padding: EdgeInsets.only(top: topPad + 112, bottom: 10),
+        child: Column(
+          children: [
+            SizedBox(
+              height: heroHeight,
+              child: PageView.builder(
+                controller: _pageCtrl,
+                physics: const BouncingScrollPhysics(),
+                itemCount: widget.items.length,
+                onPageChanged: (idx) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _activeIndex = idx);
+                  _extractPaletteForIndex(idx);
+                },
+                itemBuilder: (context, idx) {
+                  final item = widget.items[idx];
+                  final heroTag = 'hero_${idx}_${item.uniqueKey}';
+                  final delta = (idx - _pageOffset).clamp(-1.0, 1.0);
+                  final inWl = appState.isInWatchlist(item.mediaType, item.id);
+                  final imgUrl = isLandscape
+                      ? item.bestBackdrop
+                      : (item.poster.isNotEmpty
+                          ? item.poster
+                          : item.bestBackdrop);
 
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      widget.onInfo(item);
-                    },
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: Colors.white12, width: 1),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // 3D paralaxní pohyb pozadí vůči logu
-                          Transform.translate(
-                            offset: Offset(delta * 34, 0),
-                            child: Transform.scale(
-                              scale: 1.08,
-                              child: imgUrl.isNotEmpty
-                                  ? CachedNetworkImage(
-                                      imageUrl: imgUrl,
-                                      fit: BoxFit.cover,
-                                      fadeInDuration:
-                                          const Duration(milliseconds: 250),
-                                      errorWidget: (_, __, ___) => Image.asset(
-                                        'assets/fanart.jpg',
-                                        fit: BoxFit.cover,
-                                      ),
-                                    )
-                                  : Image.asset('assets/fanart.jpg',
-                                      fit: BoxFit.cover),
-                            ),
-                          ),
-
-                          Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.72),
-                                    Colors.black.withValues(alpha: 0.96),
-                                  ],
-                                  stops: const [0.42, 0.76, 1.0],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          if (item.langTags.isNotEmpty)
-                            Positioned(
-                              top: 12,
-                              left: 12,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 3.5),
-                                decoration: BoxDecoration(
-                                  color: NetflixTheme.badgeBackground(
-                                      item.langTags.first),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  item.langTags.first,
-                                  style: TextStyle(
-                                    color: NetflixTheme.badgeTextColor(
-                                        item.langTags.first),
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                          Positioned(
-                            left: 16,
-                            right: 16,
-                            bottom: 16,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Transform.translate(
-                                  offset: Offset(-delta * 16, 0),
-                                  child: item.clearlogo.isNotEmpty
-                                      ? ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                              maxWidth: 235, maxHeight: 70),
-                                          child: CachedNetworkImage(
-                                            imageUrl: item.clearlogo,
-                                            fit: BoxFit.contain,
-                                            errorWidget: (_, __, ___) => Text(
-                                              item.title,
-                                              textAlign: TextAlign.center,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 28,
-                                                fontWeight: FontWeight.w900,
-                                                letterSpacing: -0.6,
-                                                color: Colors.white,
-                                              ),
-                                            ),
+                  return Padding(
+                    padding: EdgeInsets.symmetric(
+                        horizontal: isLandscape ? 48 : 20),
+                    child: GestureDetector(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        widget.onInfo(item, heroTag);
+                      },
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.white12, width: 1),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Transform.translate(
+                              offset: Offset(delta * 34, 0),
+                              child: Transform.scale(
+                                scale: 1.08,
+                                child: Hero(
+                                  tag: heroTag,
+                                  child: imgUrl.isNotEmpty
+                                      ? CachedNetworkImage(
+                                          imageUrl: imgUrl,
+                                          fit: BoxFit.cover,
+                                          memCacheWidth:
+                                              isLandscape ? 960 : 640,
+                                          fadeInDuration: const Duration(
+                                              milliseconds: 250),
+                                          errorWidget: (_, __, ___) =>
+                                              Image.asset(
+                                            'assets/fanart.jpg',
+                                            fit: BoxFit.cover,
                                           ),
                                         )
-                                      : Text(
-                                          item.title,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 28,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: -0.6,
-                                            color: Colors.white,
-                                          ),
-                                        ),
+                                      : Image.asset('assets/fanart.jpg',
+                                          fit: BoxFit.cover),
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  [
-                                    if (item.year.isNotEmpty) item.year,
-                                    ...item.genres.take(2),
-                                    if (item.rating > 0)
-                                      '${(item.rating * 10).round()} % shoda',
-                                  ].join(' • '),
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Positioned.fill(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.72),
+                                      Colors.black.withValues(alpha: 0.96),
+                                    ],
+                                    stops: const [0.42, 0.76, 1.0],
                                   ),
                                 ),
-                                const SizedBox(height: 14),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: ElevatedButton.icon(
-                                        onPressed: () {
-                                          HapticFeedback.mediumImpact();
-                                          widget.onPlay(item);
-                                        },
-                                        icon: const Icon(
-                                            Icons.play_arrow_rounded,
-                                            color: Colors.black,
-                                            size: 24),
-                                        label: const Text(
-                                          'Přehrát',
-                                          style: TextStyle(
-                                            color: Colors.black,
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.white,
-                                          foregroundColor: Colors.black,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(
-                                              vertical: 11),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(10),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: ElevatedButton.icon(
-                                        onPressed: () {
-                                          HapticFeedback.lightImpact();
-                                          appState.toggleWatchlist(item);
-                                        },
-                                        icon: Icon(
-                                          inWl
-                                              ? Icons.check_rounded
-                                              : Icons.add_rounded,
-                                          color: Colors.white,
-                                          size: 21,
-                                        ),
-                                        label: Text(
-                                          inWl ? 'V seznamu' : 'Můj seznam',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 14.5,
-                                          ),
-                                        ),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.white
-                                              .withValues(alpha: 0.16),
-                                          foregroundColor: Colors.white,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(
-                                              vertical: 11),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(10),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ],
+                            if (item.langTags.isNotEmpty)
+                              Positioned(
+                                top: 12,
+                                left: 12,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3.5),
+                                  decoration: BoxDecoration(
+                                    color: NetflixTheme.badgeBackground(
+                                        item.langTags.first),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    item.langTags.first,
+                                    style: TextStyle(
+                                      color: NetflixTheme.badgeTextColor(
+                                          item.langTags.first),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              left: 16,
+                              right: 16,
+                              bottom: 16,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Transform.translate(
+                                    offset: Offset(-delta * 16, 0),
+                                    child: item.clearlogo.isNotEmpty
+                                        ? ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 235, maxHeight: 70),
+                                            child: CachedNetworkImage(
+                                              imageUrl: item.clearlogo,
+                                              fit: BoxFit.contain,
+                                              memCacheWidth: 480,
+                                              errorWidget: (_, __, ___) => Text(
+                                                item.title,
+                                                textAlign: TextAlign.center,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 28,
+                                                  fontWeight: FontWeight.w900,
+                                                  letterSpacing: -0.6,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        : Text(
+                                            item.title,
+                                            textAlign: TextAlign.center,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 28,
+                                              fontWeight: FontWeight.w900,
+                                              letterSpacing: -0.6,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    [
+                                      if (item.year.isNotEmpty) item.year,
+                                      ...item.genres.take(2),
+                                      if (item.rating > 0)
+                                        '${(item.rating * 10).round()} % shoda',
+                                    ].join(' • '),
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: ElevatedButton.icon(
+                                          onPressed: () {
+                                            HapticFeedback.mediumImpact();
+                                            widget.onPlay(item, heroTag);
+                                          },
+                                          icon: const Icon(
+                                              Icons.play_arrow_rounded,
+                                              color: Colors.black,
+                                              size: 24),
+                                          label: const Text(
+                                            'Přehrát',
+                                            style: TextStyle(
+                                              color: Colors.black,
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.white,
+                                            foregroundColor: Colors.black,
+                                            elevation: 0,
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 11),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: ElevatedButton.icon(
+                                          onPressed: () {
+                                            HapticFeedback.lightImpact();
+                                            appState.toggleWatchlist(item);
+                                          },
+                                          icon: Icon(
+                                            inWl
+                                                ? Icons.check_rounded
+                                                : Icons.add_rounded,
+                                            color: Colors.white,
+                                            size: 21,
+                                          ),
+                                          label: Text(
+                                            inWl ? 'V seznamu' : 'Můj seznam',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14.5,
+                                            ),
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.white
+                                                .withValues(alpha: 0.16),
+                                            foregroundColor: Colors.white,
+                                            elevation: 0,
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 11),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
-
-          // Animovaný indikátor stránek
-          if (widget.items.length > 1) ...[
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(widget.items.length, (i) {
-                final active = i == _activeIndex;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: active ? 20 : 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: active ? Colors.white : Colors.white24,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                );
-              }),
-            ),
+            if (widget.items.length > 1) ...[
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(widget.items.length, (i) {
+                  final active = i == _activeIndex;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    width: active ? 20 : 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: active ? Colors.white : Colors.white24,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  );
+                }),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

@@ -15,45 +15,108 @@ Future<void> showTitleDetailModal(
   String mediaType,
   int tmdbId, {
   MediaItem? fallback,
+  String? heroTag,
 }) {
   if (tmdbId <= 0 && fallback != null) {
     return showStreamPickerSheet(context, PlayContext.fromMediaItem(fallback));
   }
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: NetflixTheme.bgDeep,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    clipBehavior: Clip.antiAlias,
-    builder: (_) => DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.92,
-      minChildSize: 0.55,
-      maxChildSize: 0.96,
-      builder: (_, scrollCtrl) => _TitleDetailSheetBody(
+  return Navigator.of(context).push(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierDismissible: true,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      transitionDuration: const Duration(milliseconds: 320),
+      reverseTransitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (_, __, ___) => _TitleDetailModalRoute(
         mediaType: mediaType,
         tmdbId: tmdbId,
         fallback: fallback,
-        scrollController: scrollCtrl,
+        heroTag: heroTag,
       ),
+      transitionsBuilder: (_, animation, __, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.fastOutSlowIn,
+          reverseCurve: Curves.easeInQuad,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.10),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+              child: child,
+            ),
+          ),
+        );
+      },
     ),
   );
+}
+
+class _TitleDetailModalRoute extends StatelessWidget {
+  final String mediaType;
+  final int tmdbId;
+  final MediaItem? fallback;
+  final String? heroTag;
+
+  const _TitleDetailModalRoute({
+    required this.mediaType,
+    required this.tmdbId,
+    this.fallback,
+    this.heroTag,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final isLandscape = mq.size.width > mq.size.height;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.of(context).pop(),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: GestureDetector(
+          onTap: () {},
+          child: Container(
+            width: isLandscape ? 740 : double.infinity,
+            height: mq.size.height * (isLandscape ? 0.94 : 0.92),
+            decoration: const BoxDecoration(
+              color: NetflixTheme.bgDeep,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              color: Colors.transparent,
+              child: _TitleDetailSheetBody(
+                mediaType: mediaType,
+                tmdbId: tmdbId,
+                fallback: fallback,
+                heroTag: heroTag,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _TitleDetailSheetBody extends StatefulWidget {
   final String mediaType;
   final int tmdbId;
   final MediaItem? fallback;
-  final ScrollController scrollController;
+  final String? heroTag;
 
   const _TitleDetailSheetBody({
     required this.mediaType,
     required this.tmdbId,
-    required this.scrollController,
     this.fallback,
+    this.heroTag,
   });
 
   @override
@@ -160,22 +223,52 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
     );
   }
 
+  Widget _buildFallbackTitle(String title) {
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 24,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.5,
+        color: Colors.white,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final item = _detail?.item ?? widget.fallback;
     final bgUrl = item?.bestBackdrop ?? '';
+    final mq = MediaQuery.of(context);
+    final isLandscape = mq.size.width > mq.size.height;
+
+    Widget headerImg = bgUrl.isNotEmpty
+        ? CachedNetworkImage(
+            imageUrl: bgUrl,
+            fit: BoxFit.cover,
+            memCacheWidth: 960,
+            fadeInDuration: const Duration(milliseconds: 250),
+            errorWidget: (_, __, ___) =>
+                Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+          )
+        : Image.asset('assets/fanart.jpg', fit: BoxFit.cover);
+
+    if (widget.heroTag != null) {
+      headerImg = Hero(
+        tag: widget.heroTag!,
+        child: headerImg,
+      );
+    }
 
     return CustomScrollView(
-      controller: widget.scrollController,
       physics: const BouncingScrollPhysics(),
       slivers: [
-        // Horní plakát rozpuštěný do černé přes ShaderMask
         SliverToBoxAdapter(
           child: Stack(
             children: [
               SizedBox(
-                height: 250,
+                height: isLandscape ? 200 : 255,
                 width: double.infinity,
                 child: ShaderMask(
                   shaderCallback: (rect) => const LinearGradient(
@@ -185,16 +278,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     stops: [0.0, 0.45, 1.0],
                   ).createShader(rect),
                   blendMode: BlendMode.dstIn,
-                  child: bgUrl.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: bgUrl,
-                          fit: BoxFit.cover,
-                          fadeInDuration: const Duration(milliseconds: 250),
-                          errorWidget: (_, __, ___) => Image.asset(
-                              'assets/fanart.jpg',
-                              fit: BoxFit.cover),
-                        )
-                      : Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+                  child: headerImg,
                 ),
               ),
               Positioned(
@@ -252,29 +336,31 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Skrytí duplicitního textového názvu, pokud existuje a načte se clearlogo
                   if (item.clearlogo.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: ConstrainedBox(
                         constraints:
-                            const BoxConstraints(maxWidth: 230, maxHeight: 58),
+                            const BoxConstraints(maxWidth: 240, maxHeight: 62),
                         child: CachedNetworkImage(
                           imageUrl: item.clearlogo,
                           fit: BoxFit.contain,
                           alignment: Alignment.centerLeft,
+                          memCacheWidth: 480,
+                          fadeInDuration: const Duration(milliseconds: 220),
+                          errorWidget: (_, __, ___) =>
+                              _buildFallbackTitle(item.title),
                         ),
                       ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _buildFallbackTitle(item.title),
                     ),
-                  Text(
-                    item.title,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+
+                  const SizedBox(height: 4),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -417,7 +503,6 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                   ],
 
-                  // Posuvné pilulky sérií + animovaný seznam epizod s 16:9 náhledy
                   if (item.mediaType == 'tv' &&
                       (_detail?.seasons.isNotEmpty ?? false)) ...[
                     const SizedBox(height: 24),
@@ -506,6 +591,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                 if (ep.still.isNotEmpty)
                                                   CachedNetworkImage(
                                                     imageUrl: ep.still,
+                                                    memCacheWidth: 340,
                                                     fit: BoxFit.cover,
                                                     fadeInDuration:
                                                         const Duration(
@@ -614,7 +700,6 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                   ],
 
-                  // Kulaté portréty herců a tvůrců
                   if (_detail != null &&
                       (_detail!.cast.isNotEmpty ||
                           _detail!.crew.isNotEmpty)) ...[
@@ -666,6 +751,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                       child: person.profile.isNotEmpty
                                           ? CachedNetworkImage(
                                               imageUrl: person.profile,
+                                              memCacheWidth: 220,
                                               fit: BoxFit.cover,
                                               fadeInDuration: const Duration(
                                                   milliseconds: 200),
@@ -708,7 +794,6 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                   ],
 
-                  // Podobné tituly
                   if (_detail != null && _detail!.similar.isNotEmpty) ...[
                     const SizedBox(height: 22),
                     const Text(
@@ -723,9 +808,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: isLandscape ? 5 : 3,
                         childAspectRatio: 0.66,
                         crossAxisSpacing: 10,
                         mainAxisSpacing: 12,
@@ -733,9 +817,12 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       itemCount: _detail!.similar.take(9).length,
                       itemBuilder: (context, idx) {
                         final sim = _detail!.similar[idx];
+                        final simTag =
+                            'detail_sim_${widget.tmdbId}_${idx}_${sim.uniqueKey}';
                         return MediaCard(
                           item: sim,
                           portrait: true,
+                          heroTag: simTag,
                           onTap: () {
                             Navigator.of(context).pop();
                             showTitleDetailModal(
@@ -743,6 +830,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               sim.mediaType,
                               sim.id,
                               fallback: sim,
+                              heroTag: simTag,
                             );
                           },
                         );
