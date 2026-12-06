@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -71,7 +72,8 @@ class _PersonScreenState extends State<PersonScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(_error!, style: const TextStyle(color: Colors.white70)),
+                      Text(_error!,
+                          style: const TextStyle(color: Colors.white70)),
                       const SizedBox(height: 12),
                       ElevatedButton(
                         onPressed: () => Navigator.of(context).pop(),
@@ -84,98 +86,118 @@ class _PersonScreenState extends State<PersonScreen> {
                   physics: const BouncingScrollPhysics(),
                   slivers: [
                     SliverAppBar(
-                      expandedHeight: 240,
+                      expandedHeight: 245,
                       pinned: true,
                       backgroundColor: NetflixTheme.bgBlack,
-                      flexibleSpace: FlexibleSpaceBar(
-                        title: Text(
-                          p!.name.isNotEmpty ? p.name : widget.initialName,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                      leading: IconButton(
+                        icon: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.65),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.arrow_back_ios_new_rounded,
+                              size: 18, color: Colors.white),
                         ),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      flexibleSpace: FlexibleSpaceBar(
                         background: Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (p.fanart.isNotEmpty)
-                              CachedNetworkImage(
-                                imageUrl: p.fanart,
-                                fit: BoxFit.cover,
-                                errorWidget: (_, __, ___) => Image.asset(
-                                    'assets/fanart.jpg',
-                                    fit: BoxFit.cover),
-                              )
-                            else
-                              Image.asset('assets/fanart.jpg',
-                                  fit: BoxFit.cover),
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.black26,
-                                    Colors.black87,
-                                    Colors.black,
-                                  ],
-                                ),
-                              ),
+                            ShaderMask(
+                              shaderCallback: (rect) => const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.white, Colors.transparent],
+                                stops: [0.35, 1.0],
+                              ).createShader(rect),
+                              blendMode: BlendMode.dstIn,
+                              child: p!.fanart.isNotEmpty
+                                  ? CachedNetworkImage(
+                                      imageUrl: p.fanart,
+                                      fit: BoxFit.cover,
+                                      errorWidget: (_, __, ___) => Image.asset(
+                                          'assets/fanart.jpg',
+                                          fit: BoxFit.cover),
+                                    )
+                                  : Image.asset('assets/fanart.jpg',
+                                      fit: BoxFit.cover),
                             ),
                             Positioned(
                               left: 16,
-                              bottom: 52,
+                              right: 16,
+                              bottom: 14,
                               child: Row(
                                 children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: p.profile.isNotEmpty
-                                        ? CachedNetworkImage(
-                                            imageUrl: p.profile,
-                                            width: 74,
-                                            height: 98,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Container(
-                                            width: 74,
-                                            height: 98,
-                                            color: NetflixTheme.bgElevated,
-                                            child: const Icon(Icons.person,
-                                                size: 38),
-                                          ),
+                                  Container(
+                                    width: 84,
+                                    height: 84,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                          color: Colors.white24, width: 2),
+                                    ),
+                                    child: ClipOval(
+                                      child: p.profile.isNotEmpty
+                                          ? CachedNetworkImage(
+                                              imageUrl: p.profile,
+                                              fit: BoxFit.cover,
+                                            )
+                                          : Container(
+                                              color: NetflixTheme.bgElevated,
+                                              child: const Icon(Icons.person,
+                                                  size: 38),
+                                            ),
+                                    ),
                                   ),
                                   const SizedBox(width: 14),
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (p.department.isNotEmpty)
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
                                         Text(
-                                          p.department,
+                                          p.name.isNotEmpty
+                                              ? p.name
+                                              : widget.initialName,
                                           style: const TextStyle(
                                             color: Colors.white,
-                                            fontWeight: FontWeight.w700,
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: -0.4,
                                           ),
                                         ),
-                                      if (p.birthday.isNotEmpty)
-                                        Text(
-                                          'Narození: ${p.birthday}',
-                                          style: const TextStyle(
-                                            color: NetflixTheme.textSecondary,
-                                            fontSize: 12.5,
+                                        if (p.department.isNotEmpty)
+                                          Text(
+                                            p.department,
+                                            style: const TextStyle(
+                                              color: NetflixTheme.textSecondary,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 13,
+                                            ),
                                           ),
-                                        ),
-                                      if (p.placeOfBirth.isNotEmpty)
-                                        SizedBox(
-                                          width: 210,
-                                          child: Text(
+                                        if (p.birthday.isNotEmpty)
+                                          Text(
+                                            'Narození: ${p.birthday}',
+                                            style: const TextStyle(
+                                              color: NetflixTheme.textMuted,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        if (p.placeOfBirth.isNotEmpty)
+                                          Text(
                                             p.placeOfBirth,
-                                            maxLines: 2,
+                                            maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               color: NetflixTheme.textMuted,
                                               fontSize: 12,
                                             ),
                                           ),
-                                        ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
@@ -186,7 +208,7 @@ class _PersonScreenState extends State<PersonScreen> {
                     ),
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -196,7 +218,7 @@ class _PersonScreenState extends State<PersonScreen> {
                                 style: const TextStyle(
                                   color: NetflixTheme.textSecondary,
                                   fontSize: 13.5,
-                                  height: 1.45,
+                                  height: 1.48,
                                 ),
                               ),
                               const SizedBox(height: 18),
@@ -209,20 +231,19 @@ class _PersonScreenState extends State<PersonScreen> {
                                 _tabChip(2, 'Seriály (${p.tv.length})'),
                               ],
                             ),
-                            const SizedBox(height: 14),
                           ],
                         ),
                       ),
                     ),
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
                       sliver: SliverGrid(
                         gridDelegate:
                             const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
-                          childAspectRatio: 0.65,
+                          childAspectRatio: 0.66,
                           crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
+                          mainAxisSpacing: 12,
                         ),
                         delegate: SliverChildBuilderDelegate(
                           (context, idx) {
@@ -246,18 +267,27 @@ class _PersonScreenState extends State<PersonScreen> {
 
   Widget _tabChip(int idx, String label) {
     final active = _tab == idx;
-    return ChoiceChip(
-      label: Text(label),
-      selected: active,
-      onSelected: (_) => setState(() => _tab = idx),
-      selectedColor: NetflixTheme.netflixRed,
-      backgroundColor: NetflixTheme.bgElevated,
-      labelStyle: TextStyle(
-        color: active ? Colors.white : NetflixTheme.textSecondary,
-        fontWeight: FontWeight.w700,
-        fontSize: 12.5,
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() => _tab = idx);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? Colors.white : NetflixTheme.bgElevated,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? Colors.black : Colors.white,
+            fontWeight: FontWeight.w700,
+            fontSize: 12.5,
+          ),
+        ),
       ),
-      side: BorderSide.none,
     );
   }
 }

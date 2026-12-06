@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -29,23 +30,26 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
                   'Novinky a oblíbené',
                   style: TextStyle(
-                    fontSize: 23,
+                    fontSize: 24,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+                    letterSpacing: -0.5,
                     color: Colors.white,
                   ),
                 ),
                 if (_segment == 2)
                   IconButton(
                     icon: const Icon(Icons.refresh_rounded, color: Colors.white),
-                    onPressed: () => appState.refreshCsfd(),
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      appState.refreshCsfd();
+                    },
                   ),
               ],
             ),
@@ -67,46 +71,64 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: items.isEmpty
-                ? Center(
-                    child: Text(
-                      _segment == 2
-                          ? 'Žádné TV tipy zatím nejsou načteny.'
-                          : 'Zadejte TMDB API klíč v Nastavení.',
-                      style: const TextStyle(color: NetflixTheme.textSecondary),
+            child: appState.loadingHome && items.isEmpty
+                ? GridView.builder(
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: _segment == 2 ? 2 : 3,
+                      childAspectRatio: _segment == 2 ? 1.58 : 0.66,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 12,
+                    ),
+                    itemCount: 12,
+                    itemBuilder: (_, __) => ShimmerSkeleton(
+                      aspectRatio: _segment == 2 ? 16 / 9 : 2 / 3,
                     ),
                   )
-                : RefreshIndicator(
-                    color: NetflixTheme.netflixRed,
-                    onRefresh: () => _segment == 2
-                        ? appState.refreshCsfd()
-                        : appState.loadHome(forceRefresh: true),
-                    child: GridView.builder(
-                      physics: const BouncingScrollPhysics(
-                          parent: AlwaysScrollableScrollPhysics()),
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: _segment == 2 ? 2 : 3,
-                        childAspectRatio: _segment == 2 ? 1.55 : 0.65,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
-                      ),
-                      itemCount: items.length,
-                      itemBuilder: (context, idx) {
-                        final it = items[idx];
-                        return MediaCard(
-                          item: it,
-                          portrait: _segment != 2,
-                          onTap: () => showTitleDetailModal(
-                            context,
-                            it.mediaType,
-                            it.id,
-                            fallback: it,
+                : items.isEmpty
+                    ? Center(
+                        child: Text(
+                          _segment == 2
+                              ? 'Žádné TV tipy zatím nejsou načteny.'
+                              : 'Zadejte TMDB API klíč v Nastavení.',
+                          style:
+                              const TextStyle(color: NetflixTheme.textSecondary),
+                        ),
+                      )
+                    : RefreshIndicator(
+                        color: NetflixTheme.netflixRed,
+                        backgroundColor: NetflixTheme.bgElevated,
+                        onRefresh: () => _segment == 2
+                            ? appState.refreshCsfd()
+                            : appState.loadHome(forceRefresh: true),
+                        child: GridView.builder(
+                          physics: const BouncingScrollPhysics(
+                              parent: AlwaysScrollableScrollPhysics()),
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: _segment == 2 ? 2 : 3,
+                            childAspectRatio: _segment == 2 ? 1.58 : 0.66,
+                            crossAxisSpacing: 10,
+                            mainAxisSpacing: 12,
                           ),
-                        );
-                      },
-                    ),
-                  ),
+                          itemCount: items.length,
+                          itemBuilder: (context, idx) {
+                            final it = items[idx];
+                            return MediaCard(
+                              item: it,
+                              portrait: _segment != 2,
+                              onTap: () => showTitleDetailModal(
+                                context,
+                                it.mediaType,
+                                it.id,
+                                fallback: it,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
           ),
         ],
       ),
@@ -116,12 +138,20 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
   Widget _segChip(int idx, String label) {
     final active = _segment == idx;
     return GestureDetector(
-      onTap: () => setState(() => _segment = idx),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() => _segment = idx);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
         decoration: BoxDecoration(
           color: active ? Colors.white : NetflixTheme.bgElevated,
           borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active ? Colors.white : NetflixTheme.borderSubtle,
+            width: 0.8,
+          ),
         ),
         child: Text(
           label,

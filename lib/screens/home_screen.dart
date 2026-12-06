@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
@@ -24,7 +25,11 @@ class _HomeScreenState extends State<HomeScreen> {
   // null = Domů; 'movies' | 'tv' | 'dubbed' | 'csfd' | 'genres'
   String? _activeFilter;
 
+  final ScrollController _homeScroll = ScrollController();
   final ScrollController _gridScroll = ScrollController();
+  bool _headerVisible = true;
+  double _lastScrollOffset = 0.0;
+
   List<MediaItem> _gridItems = [];
   int _gridPage = 1;
   int _gridTmdbPage = 1;
@@ -38,13 +43,39 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _gridScroll.addListener(_onGridScroll);
+    _homeScroll.addListener(() => _handleCollapsibleScroll(_homeScroll));
+    _gridScroll.addListener(() {
+      _handleCollapsibleScroll(_gridScroll);
+      _onGridScroll();
+    });
   }
 
   @override
   void dispose() {
+    _homeScroll.dispose();
     _gridScroll.dispose();
     super.dispose();
+  }
+
+  void _handleCollapsibleScroll(ScrollController ctrl) {
+    if (!ctrl.hasClients) return;
+    final offset = ctrl.position.pixels;
+    if (offset <= 24) {
+      if (!_headerVisible) setState(() => _headerVisible = true);
+      _lastScrollOffset = offset;
+      return;
+    }
+    final dir = ctrl.position.userScrollDirection;
+    if (dir == ScrollDirection.reverse && offset - _lastScrollOffset > 14) {
+      if (_headerVisible) setState(() => _headerVisible = false);
+      _lastScrollOffset = offset;
+    } else if (dir == ScrollDirection.forward &&
+        _lastScrollOffset - offset > 8) {
+      if (!_headerVisible) setState(() => _headerVisible = true);
+      _lastScrollOffset = offset;
+    } else {
+      _lastScrollOffset = offset;
+    }
   }
 
   void _onGridScroll() {
@@ -60,6 +91,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final next = _activeFilter == filter ? null : filter;
     setState(() {
       _activeFilter = next;
+      _headerVisible = true;
+      _lastScrollOffset = 0.0;
       _gridItems = [];
       _gridPage = 1;
       _gridTmdbPage = 1;
@@ -169,10 +202,25 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  List<MediaItem> _buildHeroItems(AppState appState) {
+    final list = <MediaItem>[];
+    final seen = <int>{};
+    if (appState.heroItem != null) {
+      list.add(appState.heroItem!);
+      seen.add(appState.heroItem!.id);
+    }
+    for (final it in appState.trending) {
+      if (list.length >= 5) break;
+      if (seen.add(it.id)) list.add(it);
+    }
+    return list;
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final topPad = MediaQuery.of(context).padding.top;
+    final headerHeight = topPad + 102;
 
     return Stack(
       children: [
@@ -181,16 +229,18 @@ class _HomeScreenState extends State<HomeScreen> {
         else
           _buildFilteredBody(appState, topPad),
 
-        // Plovoucí 2026 skleněná horní lišta
-        Positioned(
-          top: 0,
+        // Skládací skleněná horní lišta (při scrollování dolů se zasune, při tahu zpět vyjede)
+        AnimatedPositioned(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          top: _headerVisible ? 0 : -headerHeight,
           left: 0,
           right: 0,
           child: ClipRect(
             child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
               child: Container(
-                padding: EdgeInsets.fromLTRB(16, topPad + 8, 12, 11),
+                padding: EdgeInsets.fromLTRB(16, topPad + 8, 12, 10),
                 decoration: BoxDecoration(
                   color: NetflixTheme.bgDeep.withValues(alpha: 0.72),
                   border: const Border(
@@ -298,15 +348,38 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildHomeShimmer() {
+    final topPad = MediaQuery.of(context).padding.top;
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(20, topPad + 114, 20, 100),
+      children: [
+        const ShimmerSkeleton(aspectRatio: 0.72, borderRadius: 18),
+        const SizedBox(height: 26),
+        SizedBox(
+          height: 170,
+          child: Row(
+            children: const [
+              Expanded(child: ShimmerSkeleton(aspectRatio: 2 / 3)),
+              SizedBox(width: 10),
+              Expanded(child: ShimmerSkeleton(aspectRatio: 2 / 3)),
+              SizedBox(width: 10),
+              Expanded(child: ShimmerSkeleton(aspectRatio: 2 / 3)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildHomeFeed(AppState appState) {
     if (appState.loadingHome && appState.trending.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(color: NetflixTheme.netflixRed),
-      );
+      return _buildHomeShimmer();
     }
 
     if (!appState.settings.hasTmdbKey) {
       return ListView(
+        controller: _homeScroll,
         physics: const BouncingScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
             18, MediaQuery.of(context).padding.top + 126, 18, 110),
@@ -388,47 +461,66 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    final heroItems = _buildHeroItems(appState);
+
     return RefreshIndicator(
       color: NetflixTheme.netflixRed,
       backgroundColor: NetflixTheme.bgElevated,
+      edgeOffset: MediaQuery.of(context).padding.top + 100,
       onRefresh: () => appState.loadHome(forceRefresh: true),
-      child: ListView(
+      child: CustomScrollView(
+        controller: _homeScroll,
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
-        padding: const EdgeInsets.only(bottom: 112),
-        children: [
-          if (appState.heroItem != null)
-            HeroBillboard(
-              item: appState.heroItem!,
-              onPlay: () {
-                final h = appState.heroItem!;
-                if (h.mediaType == 'tv') {
-                  showTitleDetailModal(context, h.mediaType, h.id, fallback: h);
-                } else {
-                  showStreamPickerSheet(context, PlayContext.fromMediaItem(h));
-                }
-              },
-              onInfo: () {
-                final h = appState.heroItem!;
-                showTitleDetailModal(context, h.mediaType, h.id, fallback: h);
-              },
+        slivers: [
+          if (heroItems.isNotEmpty)
+            SliverToBoxAdapter(
+              child: HeroBillboard(
+                items: heroItems,
+                onPlay: (item) {
+                  if (item.mediaType == 'tv') {
+                    showTitleDetailModal(context, item.mediaType, item.id,
+                        fallback: item);
+                  } else {
+                    showStreamPickerSheet(
+                        context, PlayContext.fromMediaItem(item));
+                  }
+                },
+                onInfo: (item) => showTitleDetailModal(
+                  context,
+                  item.mediaType,
+                  item.id,
+                  fallback: item,
+                ),
+              ),
             )
           else
-            SizedBox(height: MediaQuery.of(context).padding.top + 118),
-          if (appState.history.isNotEmpty)
-            _buildCarousel('Pokračovat ve sledování', appState.history,
-                showProgress: true),
-          if (appState.watchlist.isNotEmpty)
-            _buildCarousel('Můj seznam', appState.watchlist),
-          _buildCarousel('Právě letí', appState.trending),
-          _buildCarousel('Novinky', appState.newReleases),
-          if (appState.dubbedReleases.isNotEmpty)
-            _buildCarousel('Novinky dabované', appState.dubbedReleases),
-          _buildCarousel('Populární filmy', appState.popularMovies),
-          _buildCarousel('Populární seriály', appState.popularTv),
-          if (appState.csfdTips.isNotEmpty)
-            _buildCarousel('ČSFD TV tipy dne', appState.csfdTips,
-                portrait: false),
+            SliverToBoxAdapter(
+              child: SizedBox(height: MediaQuery.of(context).padding.top + 116),
+            ),
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (appState.history.isNotEmpty)
+                  _buildCarousel('Rozkoukané', appState.history,
+                      portrait: false, showProgress: true),
+                if (appState.watchlist.isNotEmpty)
+                  _buildCarousel('Můj seznam', appState.watchlist),
+                _buildCarousel('TOP 10 Právě letí', appState.trending,
+                    rankedTop10: true),
+                _buildCarousel('Novinky', appState.newReleases),
+                if (appState.dubbedReleases.isNotEmpty)
+                  _buildCarousel('Novinky dabované', appState.dubbedReleases),
+                _buildCarousel('Populární filmy', appState.popularMovies),
+                _buildCarousel('Populární seriály', appState.popularTv),
+                if (appState.csfdTips.isNotEmpty)
+                  _buildCarousel('ČSFD TV tipy dne', appState.csfdTips,
+                      portrait: false),
+                const SizedBox(height: 112),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -439,10 +531,11 @@ class _HomeScreenState extends State<HomeScreen> {
     List<MediaItem> items, {
     bool portrait = true,
     bool showProgress = false,
+    bool rankedTop10 = false,
   }) {
     if (items.isEmpty) return const SizedBox.shrink();
-    final cardWidth = portrait ? 114.0 : 212.0;
-    final listHeight = portrait ? 171.0 : 120.0;
+    final cardWidth = portrait ? 114.0 : 216.0;
+    final listHeight = portrait ? 171.0 : 122.0;
 
     return Padding(
       padding: const EdgeInsets.only(top: 24),
@@ -477,12 +570,26 @@ class _HomeScreenState extends State<HomeScreen> {
                   width: cardWidth,
                   portrait: portrait,
                   showProgress: showProgress,
-                  onTap: () => showTitleDetailModal(
-                    context,
-                    it.mediaType,
-                    it.id,
-                    fallback: it,
-                  ),
+                  rankNumber: (rankedTop10 && idx < 10) ? idx + 1 : null,
+                  onTap: () {
+                    if (showProgress &&
+                        it.mediaType == 'tv' &&
+                        it.season != null &&
+                        it.episode != null) {
+                      showStreamPickerSheet(
+                          context, PlayContext.fromMediaItem(it));
+                    } else if (showProgress && it.mediaType == 'movie') {
+                      showStreamPickerSheet(
+                          context, PlayContext.fromMediaItem(it));
+                    } else {
+                      showTitleDetailModal(
+                        context,
+                        it.mediaType,
+                        it.id,
+                        fallback: it,
+                      );
+                    }
+                  },
                 );
               },
             ),
@@ -583,9 +690,20 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
         Expanded(
           child: _gridLoading && _gridItems.isEmpty
-              ? const Center(
-                  child: CircularProgressIndicator(
-                      color: NetflixTheme.netflixRed))
+              ? GridView.builder(
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 114),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: _activeFilter == 'csfd' ? 2 : 3,
+                    childAspectRatio: _activeFilter == 'csfd' ? 1.58 : 0.66,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 12,
+                  ),
+                  itemCount: 12,
+                  itemBuilder: (_, __) => ShimmerSkeleton(
+                    aspectRatio: _activeFilter == 'csfd' ? 16 / 9 : 2 / 3,
+                  ),
+                )
               : _gridError != null && _gridItems.isEmpty
                   ? Center(
                       child: Padding(
@@ -609,12 +727,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         crossAxisSpacing: 10,
                         mainAxisSpacing: 12,
                       ),
-                      itemCount: _gridItems.length + (_gridLoading ? 1 : 0),
+                      itemCount: _gridItems.length + (_gridLoading ? 3 : 0),
                       itemBuilder: (context, idx) {
                         if (idx >= _gridItems.length) {
-                          return const Center(
-                            child: CircularProgressIndicator(
-                                color: NetflixTheme.netflixRed),
+                          return ShimmerSkeleton(
+                            aspectRatio:
+                                _activeFilter == 'csfd' ? 16 / 9 : 2 / 3,
                           );
                         }
                         final it = _gridItems[idx];

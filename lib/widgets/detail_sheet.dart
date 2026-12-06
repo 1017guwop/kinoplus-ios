@@ -170,39 +170,31 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
       controller: widget.scrollController,
       physics: const BouncingScrollPhysics(),
       slivers: [
+        // Horní plakát rozpuštěný do černé přes ShaderMask
         SliverToBoxAdapter(
           child: Stack(
             children: [
               SizedBox(
-                height: 225,
+                height: 250,
                 width: double.infinity,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (bgUrl.isNotEmpty)
-                      CachedNetworkImage(
-                        imageUrl: bgUrl,
-                        fit: BoxFit.cover,
-                        errorWidget: (_, __, ___) =>
-                            Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
-                      )
-                    else
-                      Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.black.withValues(alpha: 0.2),
-                            Colors.transparent,
-                            NetflixTheme.bgDeep,
-                          ],
-                          stops: const [0.0, 0.45, 1.0],
-                        ),
-                      ),
-                    ),
-                  ],
+                child: ShaderMask(
+                  shaderCallback: (rect) => const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.white, Colors.white, Colors.transparent],
+                    stops: [0.0, 0.45, 1.0],
+                  ).createShader(rect),
+                  blendMode: BlendMode.dstIn,
+                  child: bgUrl.isNotEmpty
+                      ? CachedNetworkImage(
+                          imageUrl: bgUrl,
+                          fit: BoxFit.cover,
+                          fadeInDuration: const Duration(milliseconds: 250),
+                          errorWidget: (_, __, ___) => Image.asset(
+                              'assets/fanart.jpg',
+                              fit: BoxFit.cover),
+                        )
+                      : Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
                 ),
               ),
               Positioned(
@@ -226,8 +218,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                 child: GestureDetector(
                   onTap: () => Navigator.of(context).pop(),
                   child: Container(
-                    width: 32,
-                    height: 32,
+                    width: 34,
+                    height: 34,
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.65),
                       shape: BoxShape.circle,
@@ -256,7 +248,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
         else if (item != null)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 2, 18, 36),
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -265,7 +257,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: ConstrainedBox(
                         constraints:
-                            const BoxConstraints(maxWidth: 220, maxHeight: 56),
+                            const BoxConstraints(maxWidth: 230, maxHeight: 58),
                         child: CachedNetworkImage(
                           imageUrl: item.clearlogo,
                           fit: BoxFit.contain,
@@ -276,9 +268,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                   Text(
                     item.title,
                     style: const TextStyle(
-                      fontSize: 23,
+                      fontSize: 24,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: -0.45,
+                      letterSpacing: -0.5,
                       color: Colors.white,
                     ),
                   ),
@@ -289,12 +281,21 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (item.rating > 0)
-                        Text(
-                          '${(item.rating * 10).round()} % shoda',
-                          style: const TextStyle(
-                            color: NetflixTheme.matchGreen,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13.5,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color:
+                                NetflixTheme.matchGreen.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${(item.rating * 10).round()} % shoda',
+                            style: const TextStyle(
+                              color: NetflixTheme.matchGreen,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                            ),
                           ),
                         ),
                       if (item.year.isNotEmpty)
@@ -309,10 +310,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                 fontSize: 13)),
                       ...item.langTags.map((tag) => Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 2.5),
+                                horizontal: 7, vertical: 3),
                             decoration: BoxDecoration(
                               color: NetflixTheme.badgeBackground(tag),
-                              borderRadius: BorderRadius.circular(5),
+                              borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
                               tag,
@@ -327,7 +328,6 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Hlavní Přehrát tlačítko
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -350,16 +350,15 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.white,
                         elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        padding: const EdgeInsets.symmetric(vertical: 12.5),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(height: 12),
 
-                  // Čistá akční lišta: Můj seznam, Oblíbené, Trailer
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
@@ -403,7 +402,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
-                        height: 1.48,
+                        height: 1.5,
                       ),
                     ),
                   if (item.genres.isNotEmpty) ...[
@@ -418,171 +417,204 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                   ],
 
-                  // Epizody seriálu s přehlednými náhledy
+                  // Posuvné pilulky sérií + animovaný seznam epizod s 16:9 náhledy
                   if (item.mediaType == 'tv' &&
                       (_detail?.seasons.isNotEmpty ?? false)) ...[
                     const SizedBox(height: 24),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Epizody',
-                          style: TextStyle(
-                            fontSize: 17.5,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: NetflixTheme.bgElevated,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: DropdownButton<int>(
-                            value: _selectedSeason,
-                            dropdownColor: NetflixTheme.bgElevated,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13.5,
-                            ),
-                            underline: const SizedBox.shrink(),
-                            items: _detail!.seasons
-                                .map((s) => DropdownMenuItem<int>(
-                                      value: s.seasonNumber,
-                                      child: Text(
-                                          '${s.name} (${s.episodeCount} ep.)'),
-                                    ))
-                                .toList(),
-                            onChanged: (val) {
-                              if (val != null) _loadEpisodes(val);
-                            },
-                          ),
-                        ),
-                      ],
+                    const Text(
+                      'Epizody',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    if (_loadingEpisodes)
-                      const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(
-                          child: CircularProgressIndicator(
-                              color: NetflixTheme.netflixRed),
-                        ),
-                      )
-                    else
-                      ..._episodes.map((ep) {
-                        final watched = appState.isEpisodeWatched(
-                            item.id, ep.season, ep.episode);
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () => _playEpisode(ep),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: _detail!.seasons.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final s = _detail!.seasons[idx];
+                          final active = s.seasonNumber == _selectedSeason;
+                          return GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              _loadEpisodes(s.seasonNumber);
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? Colors.white
+                                    : NetflixTheme.bgElevated,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${s.name} (${s.episodeCount})',
+                                style: TextStyle(
+                                  color: active ? Colors.black : Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: _loadingEpisodes
+                          ? const Column(
+                              key: ValueKey('ep_loading'),
                               children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: SizedBox(
-                                    width: 132,
-                                    height: 74,
-                                    child: Stack(
-                                      fit: StackFit.expand,
+                                ShimmerSkeleton(aspectRatio: 16 / 4.5),
+                                SizedBox(height: 10),
+                                ShimmerSkeleton(aspectRatio: 16 / 4.5),
+                              ],
+                            )
+                          : Column(
+                              key: ValueKey('ep_list_$_selectedSeason'),
+                              children: _episodes.map((ep) {
+                                final watched = appState.isEpisodeWatched(
+                                    item.id, ep.season, ep.episode);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 14),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () => _playEpisode(ep),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        if (ep.still.isNotEmpty)
-                                          CachedNetworkImage(
-                                            imageUrl: ep.still,
-                                            fit: BoxFit.cover,
-                                          )
-                                        else
-                                          Image.asset('assets/fanart.jpg',
-                                              fit: BoxFit.cover),
-                                        Center(
-                                          child: Container(
-                                            padding: const EdgeInsets.all(6),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black
-                                                  .withValues(alpha: 0.65),
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                  color: Colors.white70),
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                          child: SizedBox(
+                                            width: 136,
+                                            height: 76,
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                if (ep.still.isNotEmpty)
+                                                  CachedNetworkImage(
+                                                    imageUrl: ep.still,
+                                                    fit: BoxFit.cover,
+                                                    fadeInDuration:
+                                                        const Duration(
+                                                            milliseconds: 200),
+                                                  )
+                                                else
+                                                  Image.asset(
+                                                      'assets/fanart.jpg',
+                                                      fit: BoxFit.cover),
+                                                Center(
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.all(6),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.black
+                                                          .withValues(
+                                                              alpha: 0.65),
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                          color:
+                                                              Colors.white70),
+                                                    ),
+                                                    child: const Icon(
+                                                      Icons.play_arrow_rounded,
+                                                      color: Colors.white,
+                                                      size: 19,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
-                                            child: const Icon(
-                                              Icons.play_arrow_rounded,
-                                              color: Colors.white,
-                                              size: 19,
-                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      '${ep.episode}. ${ep.name}',
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        fontSize: 13.5,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (watched)
+                                                    const Padding(
+                                                      padding: EdgeInsets.only(
+                                                          left: 6),
+                                                      child: Icon(
+                                                        Icons
+                                                            .check_circle_rounded,
+                                                        size: 16,
+                                                        color: NetflixTheme
+                                                            .matchGreen,
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                              if (ep.runtimeMin > 0)
+                                                Text(
+                                                  '${ep.runtimeMin} min',
+                                                  style: const TextStyle(
+                                                    color:
+                                                        NetflixTheme.textMuted,
+                                                    fontSize: 11.5,
+                                                  ),
+                                                ),
+                                              if (ep.overview.isNotEmpty)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          top: 4),
+                                                  child: Text(
+                                                    ep.overview,
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: NetflixTheme
+                                                          .textSecondary,
+                                                      fontSize: 12,
+                                                      height: 1.35,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              '${ep.episode}. ${ep.name}',
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 13.5,
-                                              ),
-                                            ),
-                                          ),
-                                          if (watched)
-                                            const Icon(
-                                              Icons.check_circle_rounded,
-                                              size: 16,
-                                              color: NetflixTheme.matchGreen,
-                                            ),
-                                        ],
-                                      ),
-                                      if (ep.runtimeMin > 0)
-                                        Text(
-                                          '${ep.runtimeMin} min',
-                                          style: const TextStyle(
-                                            color: NetflixTheme.textMuted,
-                                            fontSize: 11.5,
-                                          ),
-                                        ),
-                                      if (ep.overview.isNotEmpty)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 4),
-                                          child: Text(
-                                            ep.overview,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color:
-                                                  NetflixTheme.textSecondary,
-                                              fontSize: 12,
-                                              height: 1.35,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                                );
+                              }).toList(),
                             ),
-                          ),
-                        );
-                      }),
+                    ),
                   ],
 
-                  // Obsazení a tvůrci
+                  // Kulaté portréty herců a tvůrců
                   if (_detail != null &&
                       (_detail!.cast.isNotEmpty ||
                           _detail!.crew.isNotEmpty)) ...[
@@ -590,25 +622,25 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     const Text(
                       'Obsazení a tvůrci',
                       style: TextStyle(
-                        fontSize: 17.5,
+                        fontSize: 18,
                         fontWeight: FontWeight.w800,
                         color: Colors.white,
                       ),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 152,
+                      height: 126,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         physics: const BouncingScrollPhysics(),
                         itemCount: _detail!.crew.length + _detail!.cast.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 10),
+                        separatorBuilder: (_, __) => const SizedBox(width: 14),
                         itemBuilder: (context, idx) {
                           final all = [..._detail!.crew, ..._detail!.cast];
                           final person = all[idx];
                           return GestureDetector(
                             onTap: () {
-                              HapticFeedback.lightImpact();
+                              HapticFeedback.selectionClick();
                               Navigator.of(context).push(
                                 MaterialPageRoute(
                                   builder: (_) => PersonScreen(
@@ -619,30 +651,36 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               );
                             },
                             child: SizedBox(
-                              width: 92,
+                              width: 82,
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: person.profile.isNotEmpty
-                                        ? CachedNetworkImage(
-                                            imageUrl: person.profile,
-                                            width: 92,
-                                            height: 112,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Container(
-                                            width: 92,
-                                            height: 112,
-                                            color: NetflixTheme.bgElevated,
-                                            child: const Icon(Icons.person,
-                                                size: 36),
-                                          ),
+                                  Container(
+                                    width: 76,
+                                    height: 76,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                          color: Colors.white12, width: 1),
+                                    ),
+                                    child: ClipOval(
+                                      child: person.profile.isNotEmpty
+                                          ? CachedNetworkImage(
+                                              imageUrl: person.profile,
+                                              fit: BoxFit.cover,
+                                              fadeInDuration: const Duration(
+                                                  milliseconds: 200),
+                                            )
+                                          : Container(
+                                              color: NetflixTheme.bgElevated,
+                                              child: const Icon(Icons.person,
+                                                  size: 32),
+                                            ),
+                                    ),
                                   ),
-                                  const SizedBox(height: 5),
+                                  const SizedBox(height: 6),
                                   Text(
                                     person.name,
+                                    textAlign: TextAlign.center,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -653,6 +691,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                   ),
                                   Text(
                                     person.role,
+                                    textAlign: TextAlign.center,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -675,7 +714,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     const Text(
                       'Podobné tituly',
                       style: TextStyle(
-                        fontSize: 17.5,
+                        fontSize: 18,
                         fontWeight: FontWeight.w800,
                         color: Colors.white,
                       ),
@@ -689,7 +728,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                         crossAxisCount: 3,
                         childAspectRatio: 0.66,
                         crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
+                        mainAxisSpacing: 12,
                       ),
                       itemCount: _detail!.similar.take(9).length,
                       itemBuilder: (context, idx) {

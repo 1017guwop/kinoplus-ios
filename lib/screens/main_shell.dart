@@ -35,6 +35,8 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.of(context).padding.bottom;
+
     return Scaffold(
       backgroundColor: NetflixTheme.bgBlack,
       extendBody: true,
@@ -47,51 +49,77 @@ class _MainShellState extends State<MainShell> {
           const MyNetflixScreen(),
         ],
       ),
-      bottomNavigationBar: ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            decoration: BoxDecoration(
-              color: NetflixTheme.bgDeep.withValues(alpha: 0.86),
-              border: const Border(
-                top: BorderSide(color: NetflixTheme.borderSubtle, width: 0.6),
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad > 0 ? bottomPad : 12),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(28),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+            child: Container(
+              height: 64,
+              decoration: BoxDecoration(
+                color: const Color(0xCC121216),
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                children: [
+                  _navItem(0, Icons.home_outlined, Icons.home_rounded, 'Domů'),
+                  _navItem(1, Icons.local_fire_department_outlined,
+                      Icons.local_fire_department_rounded, 'Novinky'),
+                  _navItem(
+                      2, Icons.search_rounded, Icons.search_rounded, 'Hledat'),
+                  _navItem(3, Icons.person_outline_rounded,
+                      Icons.person_rounded, 'Můj Netflix'),
+                ],
               ),
             ),
-            child: BottomNavigationBar(
-              currentIndex: _tabIndex,
-              onTap: _switchTab,
-              type: BottomNavigationBarType.fixed,
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              selectedItemColor: Colors.white,
-              unselectedItemColor: NetflixTheme.textMuted,
-              selectedFontSize: 10.5,
-              unselectedFontSize: 10.5,
-              selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.home_outlined),
-                  activeIcon: Icon(Icons.home_filled),
-                  label: 'Domů',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.local_fire_department_outlined),
-                  activeIcon: Icon(Icons.local_fire_department_rounded),
-                  label: 'Novinky a oblíbené',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.search_rounded),
-                  activeIcon: Icon(Icons.search_rounded),
-                  label: 'Hledat',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.person_outline_rounded),
-                  activeIcon: Icon(Icons.person_rounded),
-                  label: 'Můj Netflix',
-                ),
-              ],
-            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navItem(
+    int idx,
+    IconData icon,
+    IconData activeIcon,
+    String label,
+  ) {
+    final active = _tabIndex == idx;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _switchTab(idx),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedScale(
+              scale: active ? 1.12 : 1.0,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutBack,
+              child: Icon(
+                active ? activeIcon : icon,
+                color: active ? Colors.white : NetflixTheme.textMuted,
+                size: 22,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: active ? Colors.white : NetflixTheme.textMuted,
+                fontSize: 10,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                letterSpacing: -0.1,
+              ),
+            ),
+          ],
         ),
       ),
     );

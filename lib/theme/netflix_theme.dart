@@ -2,15 +2,15 @@ import 'package:flutter/material.dart';
 
 class NetflixTheme {
   static const Color bgBlack = Color(0xFF000000);
-  static const Color bgDeep = Color(0xFF0D0D0F);
-  static const Color bgSurface = Color(0xFF141418);
+  static const Color bgDeep = Color(0xFF0A0A0C);
+  static const Color bgSurface = Color(0xFF131317);
   static const Color bgElevated = Color(0xFF1C1C22);
-  static const Color bgCard = Color(0xFF16161B);
+  static const Color bgCard = Color(0xFF141419);
   static const Color netflixRed = Color(0xFFE50914);
   static const Color matchGreen = Color(0xFF46D369);
   static const Color textPrimary = Color(0xFFFFFFFF);
-  static const Color textSecondary = Color(0xFFB5B5C0);
-  static const Color textMuted = Color(0xFF767682);
+  static const Color textSecondary = Color(0xFFB8B8C4);
+  static const Color textMuted = Color(0xFF747482);
   static const Color borderSubtle = Color(0x14FFFFFF);
 
   static ThemeData get darkTheme {
@@ -53,19 +53,19 @@ class NetflixTheme {
     switch (tag) {
       case 'CZ':
       case 'CZ dabing':
-        return const Color(0xE014532D);
+        return const Color(0xE614532D);
       case 'CZ+Tit':
-        return const Color(0xE0365314);
+        return const Color(0xE6365314);
       case 'SK':
-        return const Color(0xE0164E63);
+        return const Color(0xE6164E63);
       case 'SK+Tit':
       case 'EN+Tit':
       case 'CZ titulky':
-        return const Color(0xE0713F12);
+        return const Color(0xE6713F12);
       case 'KINORIP':
         return const Color(0x33E50914);
       default:
-        return const Color(0xE027272E);
+        return const Color(0xE626262E);
     }
   }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -23,7 +24,7 @@ class MyNetflixScreen extends StatelessWidget {
         slivers: [
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -38,9 +39,9 @@ class MyNetflixScreen extends StatelessWidget {
                       const Text(
                         'Můj Netflix',
                         style: TextStyle(
-                          fontSize: 23,
+                          fontSize: 24,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: -0.4,
+                          letterSpacing: -0.5,
                           color: Colors.white,
                         ),
                       ),
@@ -54,6 +55,7 @@ class MyNetflixScreen extends StatelessWidget {
                           icon: const Icon(Icons.sync_rounded,
                               color: Colors.white),
                           onPressed: () async {
+                            HapticFeedback.lightImpact();
                             try {
                               await appState.syncTrakt();
                               if (context.mounted) {
@@ -78,11 +80,14 @@ class MyNetflixScreen extends StatelessWidget {
                       IconButton(
                         tooltip: 'Nastavení',
                         icon: const Icon(Icons.settings_rounded,
-                            color: Colors.white, size: 26),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const SettingsScreen()),
-                        ),
+                            color: Colors.white, size: 25),
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                                builder: (_) => const SettingsScreen()),
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -94,13 +99,13 @@ class MyNetflixScreen extends StatelessWidget {
           if (traktUser.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
+                      horizontal: 14, vertical: 11),
                   decoration: BoxDecoration(
                     color: NetflixTheme.bgElevated,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: NetflixTheme.borderSubtle),
                   ),
                   child: Row(
@@ -125,6 +130,7 @@ class MyNetflixScreen extends StatelessWidget {
               title: 'Rozkoukané (${appState.history.length})',
               items: appState.history,
               emptyText: 'Zatím jste nic nepřehráli.',
+              portrait: false,
               showProgress: true,
               trailingAction: appState.history.isNotEmpty
                   ? TextButton(
@@ -133,16 +139,8 @@ class MyNetflixScreen extends StatelessWidget {
                           style: TextStyle(color: NetflixTheme.textSecondary)),
                     )
                   : null,
-              onCardTap: (it) {
-                if (it.mediaType == 'tv' &&
-                    it.season != null &&
-                    it.episode != null) {
-                  showStreamPickerSheet(context, PlayContext.fromMediaItem(it));
-                } else {
-                  showTitleDetailModal(context, it.mediaType, it.id,
-                      fallback: it);
-                }
-              },
+              onCardTap: (it) =>
+                  showStreamPickerSheet(context, PlayContext.fromMediaItem(it)),
             ),
           ),
 
@@ -171,7 +169,7 @@ class MyNetflixScreen extends StatelessWidget {
             ),
           ),
 
-          const SliverToBoxAdapter(child: SizedBox(height: 110)),
+          const SliverToBoxAdapter(child: SizedBox(height: 114)),
         ],
       ),
     );
@@ -183,9 +181,13 @@ class MyNetflixScreen extends StatelessWidget {
     required List<MediaItem> items,
     required String emptyText,
     required void Function(MediaItem) onCardTap,
+    bool portrait = true,
     bool showProgress = false,
     Widget? trailingAction,
   }) {
+    final cardWidth = portrait ? 114.0 : 216.0;
+    final listHeight = portrait ? 171.0 : 122.0;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
@@ -199,8 +201,9 @@ class MyNetflixScreen extends StatelessWidget {
                 Text(
                   title,
                   style: const TextStyle(
-                    fontSize: 17.5,
+                    fontSize: 18,
                     fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
                     color: Colors.white,
                   ),
                 ),
@@ -217,7 +220,7 @@ class MyNetflixScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   color: NetflixTheme.bgElevated.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: NetflixTheme.borderSubtle),
                 ),
                 child: Text(
@@ -231,19 +234,19 @@ class MyNetflixScreen extends StatelessWidget {
             )
           else
             SizedBox(
-              height: 174,
+              height: listHeight,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 itemCount: items.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 9),
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
                 itemBuilder: (_, idx) {
                   final it = items[idx];
                   return MediaCard(
                     item: it,
-                    width: 116,
-                    portrait: true,
+                    width: cardWidth,
+                    portrait: portrait,
                     showProgress: showProgress,
                     onTap: () => onCardTap(it),
                   );
