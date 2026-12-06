@@ -1,0 +1,555 @@
+import 'dart:async';
+import 'package:flutter/widgets.dart';
+
+import '../models/models.dart';
+import 'csfd_tv_service.dart';
+import 'prehrajto_service.dart';
+import 'storage_service.dart';
+import 'stream_parser.dart';
+import 'subtitle_service.dart';
+import 'tmdb_service.dart';
+import 'trakt_service.dart';
+import 'webshare_service.dart';
+
+class AppState extends ChangeNotifier {
+  late final StorageService storage;
+  late final WebshareService webshare;
+  late final PrehrajtoService prehrajto;
+  late final CsfdTvService csfdTv;
+  late final TmdbService tmdb;
+  late final TraktService trakt;
+  late final SubtitleService subtitles;
+
+  AppSettings settings = const AppSettings();
+  List<MediaItem> watchlist = [];
+  List<MediaItem> favorites = [];
+  List<MediaItem> history = [];
+  List<Map<String, String>> searchHistory = [];
+  TraktSession? traktSession;
+  Set<String> watchedKeys = {};
+  Set<String> watchedEpisodes = {};
+
+  bool loadingHome = false;
+  String? homeError;
+  MediaItem? heroItem;
+  List<MediaItem> trending = [];
+  List<MediaItem> newReleases = [];
+  List<MediaItem> popularMovies = [];
+  List<MediaItem> popularTv = [];
+  List<MediaItem> dubbedReleases = [];
+  List<MediaItem> csfdTips = [];
+
+  List<GenreOption> movieGenres = [];
+  List<GenreOption> tvGenres = [];
+
+  Future<void> init() async {
+    storage = StorageService();
+    await storage.init();
+    webshare = WebshareService(storage);
+    prehrajto = PrehrajtoService(storage);
+    csfdTv = CsfdTvService(storage);
+    tmdb = TmdbService(storage, webshare);
+    trakt = TraktService();
+    subtitles = SubtitleService(webshare, prehrajto);
+
+    settings = storage.loadSettings();
+    watchlist = storage.loadWatchlist();
+    favorites = storage.loadFavorites();
+    history = storage.loadHistory();
+    searchHistory = storage.loadSearchHistory();
+    traktSession = storage.loadTraktSession();
+    watchedKeys = storage.loadWatchedKeys();
+    watchedEpisodes = storage.loadWatchedEpisodes();
+
+    if (traktSession != null) {
+      unawaited(syncTrakt(silent: true));
+    }
+  }
+
+  Future<void> updateSettings(AppSettings next) async {
+    settings = next;
+    await storage.saveSettings(next);
+    notifyListeners();
+    await loadHome(forceRefresh: true);
+  }
+
+  Future<void> clearAllCaches() async {
+    await storage.clearAllCaches();
+    webshare.clearToken(settings);
+    await prehrajto.clearSession();
+    notifyListeners();
+  }
+
+  Future<void> loadHome({bool forceRefresh = false}) async {
+    loadingHome = true;
+    homeError = null;
+    notifyListeners();
+
+    try {
+      final csfdFuture = _loadCsfdMatched(forceRefresh: forceRefresh);
+
+      if (!settings.hasTmdbKey) {
+        csfdTips = await csfdFuture;
+        heroItem = null;
+        trending = [];
+        newReleases = [];
+        popularMovies = [];
+        popularTv = [];
+        dubbedReleases = [];
+        loadingHome = false;
+        notifyListeners();
+        return;
+      }
+
+      final results = await Future.wait([
+        tmdb.fetchFeed(settings, mediaType: 'movie', feed: 'trending'),
+        tmdb.fetchFeed(settings, mediaType: 'movie', feed: 'new_releases'),
+        tmdb.fetchFeed(settings, mediaType: 'movie', feed: 'popular'),
+        tmdb.fetchFeed(settings, mediaType: 'tv', feed: 'popular'),
+        csfdFuture,
+      ]);
+
+      trending = (results[0] as FeedPageResult).items.take(20).toList();
+      newReleases = (results[1] as FeedPageResult).items.take(20).toList();
+      popularMovies = (results[2] as FeedPageResult).items.take(20).toList();
+      popularTv = (results[3] as FeedPageResult).items.take(20).toList();
+      csfdTips = results[4] as List<MediaItem>;
+
+      final heroCandidates = trending.where((e) => e.fanart.isNotEmpty).toList();
+      final candidate = heroCandidates.isNotEmpty
+          ? heroCandidates.first
+          : (trending.isNotEmpty
+              ? trending.first
+              : (popularMovies.isNotEmpty ? popularMovies.first : null));
+
+      if (candidate != null) {
+        heroItem = candidate;
+        try {
+          final det = await tmdb.getDetailCached(
+              settings, candidate.mediaType, candidate.id);
+          heroItem = candidate.copyWith(
+            imdbId: (det['imdb_id'] ?? '').toString(),
+            clearlogo: (det['clearlogo'] ?? '').toString(),
+            landscape: ((det['landscape'] ?? '').toString().isNotEmpty)
+                ? det['landscape'].toString()
+                : candidate.landscape,
+            duration: (det['duration'] as int?) ?? 0,
+            genres: List<String>.from((det['genres'] ?? const []) as List),
+            overview: ((det['overview'] ?? '').toString().isNotEmpty)
+                ? det['overview'].toString()
+                : candidate.overview,
+            rating: (det['rating'] as num?)?.toDouble() ?? candidate.rating,
+            altTitles:
+                List<String>.from((det['alt_titles'] ?? const []) as List),
+          );
+          if (settings.hasWebshareCreds && heroItem != null) {
+            final enriched =
+                await webshare.enrichLanguagesParallel(settings, [heroItem!]);
+            if (enriched.isNotEmpty) heroItem = enriched.first;
+          }
+        } catch (_) {}
+      }
+
+      loadingHome = false;
+      notifyListeners();
+
+      // Paralelní dohledání štítků jazyků na kartách a dabovaných novinek na pozadí
+      unawaited(_enrichHomeBadgesAndDubbed());
+    } catch (e) {
+      homeError = e.toString().replaceFirst('Exception: ', '');
+      loadingHome = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _enrichHomeBadgesAndDubbed() async {
+    if (settings.hasWebshareCreds) {
+      try {
+        trending = await webshare.enrichLanguagesParallel(settings, trending);
+        newReleases =
+            await webshare.enrichLanguagesParallel(settings, newReleases);
+        popularMovies =
+            await webshare.enrichLanguagesParallel(settings, popularMovies);
+        notifyListeners();
+      } catch (_) {}
+
+      if (settings.hasTmdbKey) {
+        try {
+          final dubRes = await tmdb.collectDubbedReleases(settings, 'movie');
+          dubbedReleases = dubRes.items;
+          notifyListeners();
+        } catch (_) {}
+      }
+    }
+    if (settings.hasTmdbKey && movieGenres.isEmpty) {
+      try {
+        final res = await Future.wait([
+          tmdb.getGenres(settings, mediaType: 'movie'),
+          tmdb.getGenres(settings, mediaType: 'tv'),
+        ]);
+        movieGenres = res[0];
+        tvGenres = res[1];
+        notifyListeners();
+      } catch (_) {}
+    }
+  }
+
+  Future<List<MediaItem>> _loadCsfdMatched({bool forceRefresh = false}) async {
+    try {
+      final tips = await csfdTv.getTvTips(forceRefresh: forceRefresh);
+      if (tips.isEmpty) return [];
+      final matched = await tmdb.matchCsfdTipsParallel(settings, tips);
+      return matched.take(30).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> refreshCsfd() async {
+    csfdTips = await _loadCsfdMatched(forceRefresh: true);
+    notifyListeners();
+  }
+
+  bool isInWatchlist(String mediaType, int id) =>
+      watchlist.any((it) => it.id == id && it.mediaType == mediaType);
+
+  bool isInFavorites(String mediaType, int id) =>
+      favorites.any((it) => it.id == id && it.mediaType == mediaType);
+
+  bool isWatched(String mediaType, int id) =>
+      watchedKeys.contains('$mediaType:$id');
+
+  bool isEpisodeWatched(int tvId, int season, int episode) =>
+      watchedEpisodes.contains('$tvId:$season:$episode');
+
+  Future<bool> toggleWatchlist(MediaItem item) async {
+    final idx = watchlist
+        .indexWhere((it) => it.id == item.id && it.mediaType == item.mediaType);
+    bool added = false;
+    if (idx >= 0) {
+      watchlist.removeAt(idx);
+    } else {
+      watchlist.insert(0, item);
+      added = true;
+    }
+    await storage.saveWatchlist(watchlist);
+    notifyListeners();
+
+    if (traktSession != null) {
+      unawaited(trakt
+          .toggleWatchlist(settings, traktSession, item, add: added)
+          .then((sess) {
+        if (sess != null) {
+          traktSession = sess;
+          storage.saveTraktSession(sess);
+        }
+      }));
+    }
+    return added;
+  }
+
+  Future<bool> toggleFavorite(MediaItem item) async {
+    final idx = favorites
+        .indexWhere((it) => it.id == item.id && it.mediaType == item.mediaType);
+    bool added = false;
+    if (idx >= 0) {
+      favorites.removeAt(idx);
+    } else {
+      favorites.insert(0, item);
+      added = true;
+    }
+    await storage.saveFavorites(favorites);
+    notifyListeners();
+    return added;
+  }
+
+  int getSavedPositionSec(PlayContext ctx) {
+    final key = ctx.historyKey;
+    final match = history.where((h) => h.historyKey == key).toList();
+    if (match.isEmpty) return 0;
+    final pos = match.first.resumePositionSec;
+    final dur = match.first.resumeDurationSec;
+    if (pos < 10) return 0;
+    if (dur > 0 && (pos / dur) >= 0.90) return 0;
+    return pos;
+  }
+
+  Future<void> recordWatchProgress(
+    PlayContext ctx, {
+    int positionSec = 0,
+    int durationSec = 0,
+  }) async {
+    final key = ctx.historyKey;
+    final next = history.where((h) => h.historyKey != key).toList();
+    next.insert(
+      0,
+      MediaItem(
+        id: ctx.tmdbId,
+        mediaType: ctx.mediaType,
+        imdbId: ctx.imdbId,
+        title: ctx.titleCs,
+        originalTitle: ctx.titleOrig,
+        year: ctx.year,
+        season: ctx.season,
+        episode: ctx.episode,
+        episodeTitle: ctx.episodeTitle,
+        poster: ctx.poster,
+        fanart: ctx.fanart,
+        landscape: ctx.landscape,
+        clearlogo: ctx.clearlogo,
+        rating: ctx.rating,
+        duration: ctx.duration,
+        overview: ctx.overview,
+        altTitles: ctx.altTitles,
+        historyKey: key,
+        playedAt: DateTime.now().millisecondsSinceEpoch,
+        resumePositionSec: positionSec,
+        resumeDurationSec: durationSec,
+      ),
+    );
+    history = next.take(60).toList();
+    await storage.saveHistory(history);
+
+    if (durationSec > 0 && (positionSec / durationSec) >= 0.85) {
+      if (ctx.mediaType == 'movie' && ctx.tmdbId > 0) {
+        watchedKeys.add('movie:${ctx.tmdbId}');
+        await storage.saveWatchedKeys(watchedKeys);
+      } else if (ctx.mediaType == 'tv' &&
+          ctx.tmdbId > 0 &&
+          ctx.season != null &&
+          ctx.episode != null) {
+        watchedEpisodes.add('${ctx.tmdbId}:${ctx.season}:${ctx.episode}');
+        await storage.saveWatchedEpisodes(watchedEpisodes);
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> clearHistory() async {
+    history = [];
+    await storage.saveHistory([]);
+    notifyListeners();
+  }
+
+  Future<void> addSearchHistory(String mode, String query) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+    searchHistory = [
+      {'mode': mode, 'query': clean},
+      ...searchHistory.where((h) =>
+          !(h['mode'] == mode &&
+              (h['query'] ?? '').toLowerCase() == clean.toLowerCase())),
+    ].take(20).toList();
+    await storage.saveSearchHistory(searchHistory);
+    notifyListeners();
+  }
+
+  Future<void> clearSearchHistory() async {
+    searchHistory = [];
+    await storage.saveSearchHistory([]);
+    notifyListeners();
+  }
+
+  Future<void> setTraktSession(TraktSession? session) async {
+    traktSession = session;
+    await storage.saveTraktSession(session);
+    notifyListeners();
+  }
+
+  Future<void> syncTrakt({bool silent = false}) async {
+    if (traktSession == null) return;
+    try {
+      final res =
+          await trakt.syncAll(settings, traktSession, watchlist, tmdb);
+      if (res.session != null) {
+        traktSession = res.session;
+        await storage.saveTraktSession(traktSession);
+      }
+      watchedKeys = res.watchedKeys;
+      watchedEpisodes = res.watchedEpisodes;
+      await storage.saveWatchedKeys(watchedKeys);
+      await storage.saveWatchedEpisodes(watchedEpisodes);
+
+      if (res.pulledWatchlist.isNotEmpty) {
+        final existing = watchlist.map((e) => e.uniqueKey).toSet();
+        watchlist = [
+          ...res.pulledWatchlist.where((e) => !existing.contains(e.uniqueKey)),
+          ...watchlist,
+        ];
+        await storage.saveWatchlist(watchlist);
+      }
+      notifyListeners();
+    } catch (_) {
+      if (!silent) rethrow;
+    }
+  }
+
+  /// Vyhledá všechny streamy z Webshare + (pokud zapnuto a vyplněno) Přehraj.to
+  Future<(List<StreamItem>, PlayContext)> searchAllStreams(
+    PlayContext ctx,
+  ) async {
+    final wsOk = settings.hasWebshareCreds;
+    final ptOk = settings.hasPrehrajtoCreds;
+    if (!wsOk && !ptOk) {
+      throw Exception(
+          'Zadejte prosím přihlašovací údaje Webshare.cz nebo Přehraj.to v nastavení.');
+    }
+
+    var enrichedCtx = ctx;
+    if (ctx.tmdbId > 0 && settings.hasTmdbKey) {
+      try {
+        final det =
+            await tmdb.getDetailCached(settings, ctx.mediaType, ctx.tmdbId);
+        enrichedCtx = PlayContext(
+          mediaType: ctx.mediaType,
+          tmdbId: ctx.tmdbId,
+          imdbId: ctx.imdbId.isNotEmpty
+              ? ctx.imdbId
+              : (det['imdb_id'] ?? '').toString(),
+          titleCs: ctx.titleCs,
+          titleOrig: ctx.titleOrig,
+          year: ctx.year,
+          season: ctx.season,
+          episode: ctx.episode,
+          episodeTitle: ctx.episodeTitle,
+          poster: ctx.poster,
+          fanart: ctx.fanart,
+          landscape: ctx.landscape,
+          clearlogo: ctx.clearlogo,
+          duration: ctx.duration > 0
+              ? ctx.duration
+              : ((det['duration'] as int?) ?? 0),
+          rating: ctx.rating,
+          overview: ctx.overview,
+          altTitles: ctx.altTitles.isNotEmpty
+              ? ctx.altTitles
+              : List<String>.from((det['alt_titles'] ?? const []) as List),
+          seasonEpisodes: ctx.seasonEpisodes,
+        );
+      } catch (_) {}
+    }
+
+    final futures = <Future<List<StreamItem>>>[];
+    if (wsOk) {
+      futures.add(webshare.searchStreams(
+        settings,
+        titleCs: enrichedCtx.titleCs,
+        titleOriginal: enrichedCtx.titleOrig,
+        year: enrichedCtx.year,
+        mediaType: enrichedCtx.mediaType,
+        season: enrichedCtx.season,
+        episode: enrichedCtx.episode,
+        altTitles: enrichedCtx.altTitles,
+        durationSec: enrichedCtx.duration,
+      ));
+    }
+    if (ptOk) {
+      futures.add(prehrajto
+          .searchStreams(
+            settings,
+            titleCs: enrichedCtx.titleCs,
+            titleOriginal: enrichedCtx.titleOrig,
+            year: enrichedCtx.year,
+            mediaType: enrichedCtx.mediaType,
+            season: enrichedCtx.season,
+            episode: enrichedCtx.episode,
+            altTitles: enrichedCtx.altTitles,
+            durationSec: enrichedCtx.duration,
+          )
+          .catchError((_) => <StreamItem>[]));
+    }
+
+    final lists = await Future.wait(futures);
+    var combined = <StreamItem>[];
+    for (final l in lists) {
+      combined.addAll(l);
+    }
+
+    if (combined.any((s) => !s.isSampleFallback)) {
+      combined = combined.where((s) => !s.isSampleFallback).toList();
+    }
+    combined.sort(StreamParser.compareStreamsDescending);
+    return (combined, enrichedCtx);
+  }
+
+  /// Získá a ověří přímou hratelnou URL (s kontrolou /300000/ u Webshare VIP)
+  Future<ResolvedStream> resolveAndVerifyStream(StreamItem stream) async {
+    if (stream.source == 'prehrajto') {
+      final ptTarget =
+          stream.ptPath.isNotEmpty ? stream.ptPath : stream.ident;
+      final (videoUrl, ptSubUrl, ptCookies) =
+          await prehrajto.getStreamInfo(settings, ptTarget);
+      final headers = <String, String>{'Referer': 'https://prehraj.to/'};
+      if (ptCookies.isNotEmpty) {
+        headers['Cookie'] =
+            ptCookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      }
+      final (ok, _, reason, _) = await webshare.verifyPlayableStreamUrl(
+        videoUrl,
+        extraHeaders: headers,
+        source: 'prehrajto',
+      );
+      if (!ok) {
+        throw Exception(
+            reason.isNotEmpty ? reason : 'Stream z Přehraj.to není dostupný.');
+      }
+      return ResolvedStream(
+        url: videoUrl,
+        prehrajtoSubUrl: ptSubUrl,
+        headers: headers,
+        source: 'prehrajto',
+        name: stream.name,
+      );
+    }
+
+    var wsUrl = await webshare.getFileLink(settings, stream.ident);
+    var (ok, _, reason, is300k) = await webshare.verifyPlayableStreamUrl(
+      wsUrl,
+      extraHeaders: const {'Referer': 'https://webshare.cz/'},
+      source: 'webshare',
+    );
+    if (!ok && is300k) {
+      webshare.clearToken(settings);
+      await webshare.ensureToken(settings, forceRefresh: true);
+      wsUrl = await webshare.getFileLink(settings, stream.ident);
+      (ok, _, reason, is300k) = await webshare.verifyPlayableStreamUrl(
+        wsUrl,
+        extraHeaders: const {'Referer': 'https://webshare.cz/'},
+        source: 'webshare',
+      );
+      if (!ok && is300k) {
+        final (isVip, _) = await webshare.checkVipActive(settings);
+        if (!isVip) {
+          throw Exception(
+              'Váš Webshare.cz VIP účet vypršel nebo není aktivní. Obnovte prosím VIP předplatné.');
+        }
+        throw Exception(
+            'Webshare.cz vrátil omezený free odkaz (/300000/) – zkontrolujte prosím aktivní VIP předplatné.');
+      }
+    }
+    if (!ok) {
+      throw Exception(
+          reason.isNotEmpty ? reason : 'Vybraný stream není dostupný.');
+    }
+    return ResolvedStream(
+      url: wsUrl,
+      headers: const {'Referer': 'https://webshare.cz/'},
+      source: 'webshare',
+      name: stream.name,
+    );
+  }
+}
+
+class AppStateScope extends InheritedNotifier<AppState> {
+  const AppStateScope({
+    super.key,
+    required AppState notifier,
+    required super.child,
+  }) : super(notifier: notifier);
+
+  static AppState of(BuildContext context) {
+    final scope = context.dependOnInheritedWidgetOfExactType<AppStateScope>();
+    assert(scope != null, 'AppStateScope not found in context');
+    return scope!.notifier!;
+  }
+}

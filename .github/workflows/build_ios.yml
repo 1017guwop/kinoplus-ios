@@ -1,0 +1,138 @@
+name: Build KinoPlus iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build_ipa:
+    name: Build Unsigned KinoPlus.ipa
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure assets exist from static folder
+        run: |
+          mkdir -p assets
+          if [ ! -f assets/icon.png ] && [ -f static/icon.png ]; then
+            cp static/icon.png assets/icon.png
+          fi
+          if [ ! -f assets/fanart.jpg ] && [ -f static/fanart.jpg ]; then
+            cp static/fanart.jpg assets/fanart.jpg
+          fi
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate iOS platform files safely
+        run: |
+          cp pubspec.yaml pubspec.yaml.bak
+          cp lib/main.dart main.dart.bak
+          flutter create --platforms=ios --org cz.kinoplus --project-name kinoplus .
+          mv pubspec.yaml.bak pubspec.yaml
+          mv main.dart.bak lib/main.dart
+          rm -rf test/widget_test.dart
+
+      - name: Install dependencies & generate iOS app icon
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Configure iOS Podfile, deployment target & Info.plist
+        run: |
+          python3 - << 'EOF'
+          import os, plistlib, re
+
+          # 1. Podfile: vynutit iOS 13.0 kvůli media_kit_libs_video
+          podfile_path = "ios/Podfile"
+          if os.path.exists(podfile_path):
+              with open(podfile_path, "r", encoding="utf-8") as f:
+                  pod = f.read()
+              pod = re.sub(r"#\s*platform\s*:ios,\s*'[^']+'", "platform :ios, '13.0'", pod)
+              pod = re.sub(r"platform\s*:ios,\s*'[^']+'", "platform :ios, '13.0'", pod)
+              if "IPHONEOS_DEPLOYMENT_TARGET" not in pod:
+                  pod += """
+          post_install do |installer|
+            installer.pods_project.targets.each do |target|
+              flutter_additional_ios_build_settings(target)
+              target.build_configurations.each do |config|
+                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'
+              end
+            end
+          end
+          """
+              with open(podfile_path, "w", encoding="utf-8") as f:
+                  f.write(pod)
+
+          # 2. Xcode project: IPHONEOS_DEPLOYMENT_TARGET = 13.0
+          pbx_path = "ios/Runner.xcodeproj/project.pbxproj"
+          if os.path.exists(pbx_path):
+              with open(pbx_path, "r", encoding="utf-8") as f:
+                  pbx = f.read()
+              pbx = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*\d+\.\d+;", "IPHONEOS_DEPLOYMENT_TARGET = 13.0;", pbx)
+              with open(pbx_path, "w", encoding="utf-8") as f:
+                  f.write(pbx)
+
+          # 3. Info.plist: název, ATS (HTTP/HTTPS), URL schémata outplayer/vlc, orientace
+          plist_path = "ios/Runner/Info.plist"
+          with open(plist_path, "rb") as f:
+              info = plistlib.load(f)
+
+          info["CFBundleDisplayName"] = "KinoPlus"
+          info["CFBundleName"] = "KinoPlus"
+          info["NSAppTransportSecurity"] = {
+              "NSAllowsArbitraryLoads": True,
+              "NSAllowsArbitraryLoadsInMedia": True,
+          }
+          schemes = list(info.get("LSApplicationQueriesSchemes") or [])
+          for s in ("outplayer", "vlc"):
+              if s not in schemes:
+                  schemes.append(s)
+          info["LSApplicationQueriesSchemes"] = schemes
+          info["UISupportedInterfaceOrientations"] = [
+              "UIInterfaceOrientationPortrait",
+              "UIInterfaceOrientationLandscapeLeft",
+              "UIInterfaceOrientationLandscapeRight",
+          ]
+          info["UIViewControllerBasedStatusBarAppearance"] = True
+
+          with open(plist_path, "wb") as f:
+              plistlib.dump(info, f)
+          EOF
+
+      - name: Build iOS Release (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package KinoPlus.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -y KinoPlus.ipa Payload
+          rm -rf Payload
+
+      - name: Upload KinoPlus.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KinoPlus-iOS-IPA
+          path: KinoPlus.ipa
+          retention-days: 30
+
+      - name: Create GitHub Release (on tag or manual run)
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.9.0-build-{0}', github.run_number) }}
+          name: KinoPlus iOS ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build #{0}', github.run_number) }}
+          files: KinoPlus.ipa
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
