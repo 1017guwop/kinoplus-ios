@@ -477,7 +477,7 @@ class _HomeScreenState extends State<HomeScreen> {
             SliverToBoxAdapter(
               child: HeroBillboard(
                 items: heroItems,
-                onPlay: (item) {
+                onPlay: (item, _) {
                   if (item.mediaType == 'tv') {
                     showTitleDetailModal(context, item.mediaType, item.id,
                         fallback: item);
@@ -486,7 +486,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         context, PlayContext.fromMediaItem(item));
                   }
                 },
-                onInfo: (item) => showTitleDetailModal(
+                onInfo: (item, _) => showTitleDetailModal(
                   context,
                   item.mediaType,
                   item.id,
