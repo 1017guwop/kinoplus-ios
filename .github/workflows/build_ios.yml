@@ -25,6 +25,9 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons || true
 
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
       - name: Configure Info.plist, Podfile and disable codesign
         run: |
           python3 - << 'PY'
@@ -83,22 +86,12 @@ jobs:
           PY
 
       - name: Build iOS Release (No Codesign)
-        run: |
-          flutter build ios --config-only --release --no-codesign
-          xcodebuild -workspace ios/Runner.xcworkspace \
-            -scheme Runner \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build/ios \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            DEVELOPMENT_TEAM=""
+        run: flutter build ios --release --no-codesign
 
       - name: Package KinoPlus.ipa
         run: |
           mkdir -p Payload
-          cp -r build/ios/Build/Products/Release-iphoneos/Runner.app Payload/
+          cp -r build/ios/iphoneos/Runner.app Payload/
           zip -r -y KinoPlus.ipa Payload
 
       - name: Upload KinoPlus.ipa Artifact
