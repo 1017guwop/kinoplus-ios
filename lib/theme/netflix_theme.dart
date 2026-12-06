@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 
 class NetflixTheme {
   static const Color bgBlack = Color(0xFF000000);
-  static const Color bgSurface = Color(0xFF121212);
-  static const Color bgElevated = Color(0xFF1C1C1E);
-  static const Color bgCard = Color(0xFF161618);
+  static const Color bgDeep = Color(0xFF0D0D0F);
+  static const Color bgSurface = Color(0xFF141418);
+  static const Color bgElevated = Color(0xFF1C1C22);
+  static const Color bgCard = Color(0xFF16161B);
   static const Color netflixRed = Color(0xFFE50914);
   static const Color matchGreen = Color(0xFF46D369);
   static const Color textPrimary = Color(0xFFFFFFFF);
-  static const Color textSecondary = Color(0xFFB3B3B3);
-  static const Color textMuted = Color(0xFF757575);
-  static const Color borderSubtle = Color(0x1AFFFFFF);
+  static const Color textSecondary = Color(0xFFB5B5C0);
+  static const Color textMuted = Color(0xFF767682);
+  static const Color borderSubtle = Color(0x14FFFFFF);
 
   static ThemeData get darkTheme {
     return ThemeData(
@@ -20,7 +21,7 @@ class NetflixTheme {
       colorScheme: const ColorScheme.dark(
         primary: netflixRed,
         secondary: Colors.white,
-        surface: bgSurface,
+        surface: bgDeep,
         onPrimary: Colors.white,
         onSurface: Colors.white,
       ),
@@ -33,14 +34,14 @@ class NetflixTheme {
           color: Colors.white,
           fontSize: 22,
           fontWeight: FontWeight.w800,
-          letterSpacing: -0.4,
+          letterSpacing: -0.5,
         ),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: bgSurface,
+        backgroundColor: bgDeep,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       dividerColor: borderSubtle,
@@ -52,19 +53,19 @@ class NetflixTheme {
     switch (tag) {
       case 'CZ':
       case 'CZ dabing':
-        return const Color(0xD9166534);
+        return const Color(0xE014532D);
       case 'CZ+Tit':
-        return const Color(0xD93F6212);
+        return const Color(0xE0365314);
       case 'SK':
-        return const Color(0xD9155E75);
+        return const Color(0xE0164E63);
       case 'SK+Tit':
       case 'EN+Tit':
       case 'CZ titulky':
-        return const Color(0xD9713F12);
+        return const Color(0xE0713F12);
       case 'KINORIP':
-        return const Color(0xE6991B1B);
+        return const Color(0x33E50914);
       default:
-        return const Color(0xD9374151);
+        return const Color(0xE027272E);
     }
   }
 
@@ -82,9 +83,9 @@ class NetflixTheme {
       case 'CZ titulky':
         return const Color(0xFFFEF08A);
       case 'KINORIP':
-        return const Color(0xFFFCA5A5);
+        return const Color(0xFFFF6B72);
       default:
-        return const Color(0xFFE5E7EB);
+        return const Color(0xFFE4E4E7);
     }
   }
 }

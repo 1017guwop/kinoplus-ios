@@ -49,12 +49,12 @@ class _MainShellState extends State<MainShell> {
       ),
       bottomNavigationBar: ClipRect(
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.84),
+              color: NetflixTheme.bgDeep.withValues(alpha: 0.86),
               border: const Border(
-                top: BorderSide(color: NetflixTheme.borderSubtle, width: 0.7),
+                top: BorderSide(color: NetflixTheme.borderSubtle, width: 0.6),
               ),
             ),
             child: BottomNavigationBar(

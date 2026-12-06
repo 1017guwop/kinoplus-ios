@@ -24,7 +24,8 @@ class HeroBillboard extends StatefulWidget {
 }
 
 class _HeroBillboardState extends State<HeroBillboard> {
-  Color _ambientColor = const Color(0xFF281216);
+  Color _ambientColor = const Color(0xFF221418);
+  bool _pressed = false;
 
   @override
   void initState() {
@@ -53,7 +54,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
           pal.vibrantColor?.color ??
           pal.dominantColor?.color;
       if (c != null) {
-        setState(() => _ambientColor = c.withValues(alpha: 0.72));
+        setState(() => _ambientColor = c.withValues(alpha: 0.68));
       }
     } catch (_) {}
   }
@@ -66,237 +67,232 @@ class _HeroBillboardState extends State<HeroBillboard> {
     final posterOrFanart =
         item.poster.isNotEmpty ? item.poster : item.bestBackdrop;
 
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
             _ambientColor,
-            _ambientColor.withValues(alpha: 0.35),
+            _ambientColor.withValues(alpha: 0.28),
             NetflixTheme.bgBlack,
           ],
-          stops: const [0.0, 0.58, 1.0],
+          stops: const [0.0, 0.56, 1.0],
         ),
       ),
       padding: EdgeInsets.only(
-        top: MediaQuery.of(context).padding.top + 108,
-        left: 20,
-        right: 20,
-        bottom: 18,
+        top: MediaQuery.of(context).padding.top + 112,
+        left: 22,
+        right: 22,
+        bottom: 14,
       ),
       child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
         onTap: () {
           HapticFeedback.lightImpact();
           widget.onInfo();
         },
-        child: AspectRatio(
-          aspectRatio: 0.72,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.16),
-                width: 1,
+        child: AnimatedScale(
+          scale: _pressed ? 0.985 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: AspectRatio(
+            aspectRatio: 0.72,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white12, width: 1),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.7),
-                  blurRadius: 32,
-                  offset: const Offset(0, 16),
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (posterOrFanart.isNotEmpty)
-                  CachedNetworkImage(
-                    imageUrl: posterOrFanart,
-                    fit: BoxFit.cover,
-                    errorWidget: (_, __, ___) =>
-                        Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
-                  )
-                else
-                  Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (posterOrFanart.isNotEmpty)
+                    CachedNetworkImage(
+                      imageUrl: posterOrFanart,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, __, ___) =>
+                          Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+                    )
+                  else
+                    Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
 
-                // Netflix iOS spodní tmavý gradient
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.12),
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.78),
-                          Colors.black.withValues(alpha: 0.96),
-                        ],
-                        stops: const [0.0, 0.42, 0.75, 1.0],
+                  // Čistý Netflix iOS spodní přechod
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.76),
+                            Colors.black.withValues(alpha: 0.95),
+                          ],
+                          stops: const [0.46, 0.78, 1.0],
+                        ),
                       ),
                     ),
                   ),
-                ),
 
-                // Jazykové štítky nahoře vlevo
-                if (item.langTags.isNotEmpty)
+                  // Diskrétní jazykový odznak nahoře vlevo
+                  if (item.langTags.isNotEmpty)
+                    Positioned(
+                      top: 12,
+                      left: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3.5),
+                        decoration: BoxDecoration(
+                          color:
+                              NetflixTheme.badgeBackground(item.langTags.first),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.langTags.first,
+                          style: TextStyle(
+                            color: NetflixTheme.badgeTextColor(
+                                item.langTags.first),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Clearlogo, max. 3 žánry s tečkami a 2 prémiová tlačítka vedle sebe
                   Positioned(
-                    top: 12,
-                    left: 12,
-                    child: Wrap(
-                      spacing: 6,
-                      children: item.langTags.map((tag) {
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: NetflixTheme.badgeBackground(tag),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            tag,
-                            style: TextStyle(
-                              color: NetflixTheme.badgeTextColor(tag),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-
-                // Clearlogo, žánry a tlačítka dole
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 16,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (item.clearlogo.isNotEmpty)
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(
-                              maxWidth: 250, maxHeight: 74),
-                          child: CachedNetworkImage(
-                            imageUrl: item.clearlogo,
-                            fit: BoxFit.contain,
-                            errorWidget: (_, __, ___) => Text(
-                              item.title,
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        Text(
-                          item.title,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.5,
-                            color: Colors.white,
-                          ),
-                        ),
-                      const SizedBox(height: 8),
-                      if (item.genres.isNotEmpty || item.year.isNotEmpty)
-                        Text(
-                          [
-                            if (item.year.isNotEmpty) item.year,
-                            ...item.genres.take(3),
-                            if (item.rating > 0)
-                              '${(item.rating * 10).round()} % shoda',
-                          ].join(' • '),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: NetflixTheme.textSecondary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                HapticFeedback.mediumImpact();
-                                widget.onPlay();
-                              },
-                              icon: const Icon(Icons.play_arrow_rounded,
-                                  color: Colors.black, size: 24),
-                              label: const Text(
-                                'Přehrát',
-                                style: TextStyle(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: Colors.black,
-                                elevation: 0,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                HapticFeedback.lightImpact();
-                                appState.toggleWatchlist(item);
-                              },
-                              icon: Icon(
-                                inWl ? Icons.check_rounded : Icons.add_rounded,
-                                color: Colors.white,
-                                size: 22,
-                              ),
-                              label: Text(
-                                inWl ? 'V seznamu' : 'Můj seznam',
+                    left: 16,
+                    right: 16,
+                    bottom: 16,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (item.clearlogo.isNotEmpty)
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(
+                                maxWidth: 240, maxHeight: 72),
+                            child: CachedNetworkImage(
+                              imageUrl: item.clearlogo,
+                              fit: BoxFit.contain,
+                              errorWidget: (_, __, ___) => Text(
+                                item.title,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.6,
                                   color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14.5,
                                 ),
                               ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor:
-                                    const Color(0xFF2B2B2E).withValues(alpha: 0.92),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
+                            ),
+                          )
+                        else
+                          Text(
+                            item.title,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.6,
+                              color: Colors.white,
+                            ),
+                          ),
+                        if (item.genres.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            item.genres.take(3).join(' • '),
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.1,
                             ),
                           ),
                         ],
-                      ),
-                    ],
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () {
+                                  HapticFeedback.mediumImpact();
+                                  widget.onPlay();
+                                },
+                                icon: const Icon(Icons.play_arrow_rounded,
+                                    color: Colors.black, size: 24),
+                                label: const Text(
+                                  'Přehrát',
+                                  style: TextStyle(
+                                    color: Colors.black,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: Colors.black,
+                                  elevation: 0,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () {
+                                  HapticFeedback.lightImpact();
+                                  appState.toggleWatchlist(item);
+                                },
+                                icon: Icon(
+                                  inWl
+                                      ? Icons.check_rounded
+                                      : Icons.add_rounded,
+                                  color: Colors.white,
+                                  size: 21,
+                                ),
+                                label: const Text(
+                                  'Můj seznam',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14.5,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.16),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

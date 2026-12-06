@@ -181,18 +181,18 @@ class _HomeScreenState extends State<HomeScreen> {
         else
           _buildFilteredBody(appState, topPad),
 
-        // Horní plovoucí skleněná lišta
+        // Plovoucí 2026 skleněná horní lišta
         Positioned(
           top: 0,
           left: 0,
           right: 0,
           child: ClipRect(
             child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
               child: Container(
-                padding: EdgeInsets.fromLTRB(16, topPad + 8, 12, 10),
+                padding: EdgeInsets.fromLTRB(16, topPad + 8, 12, 11),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.62),
+                  color: NetflixTheme.bgDeep.withValues(alpha: 0.72),
                   border: const Border(
                     bottom:
                         BorderSide(color: NetflixTheme.borderSubtle, width: 0.5),
@@ -212,8 +212,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 borderRadius: BorderRadius.circular(8),
                                 child: Image.asset(
                                   'assets/icon.png',
-                                  width: 30,
-                                  height: 30,
+                                  width: 28,
+                                  height: 28,
                                   fit: BoxFit.cover,
                                 ),
                               ),
@@ -221,9 +221,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               const Text(
                                 'KinoPlus',
                                 style: TextStyle(
-                                  fontSize: 20,
+                                  fontSize: 21,
                                   fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.4,
+                                  letterSpacing: -0.5,
                                   color: Colors.white,
                                 ),
                               ),
@@ -232,7 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.search_rounded,
-                              color: Colors.white, size: 26),
+                              color: Colors.white, size: 25),
                           onPressed: () {
                             HapticFeedback.lightImpact();
                             widget.onOpenSearchTab();
@@ -242,7 +242,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     SizedBox(
-                      height: 34,
+                      height: 33,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         physics: const BouncingScrollPhysics(),
@@ -277,12 +277,11 @@ class _HomeScreenState extends State<HomeScreen> {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.1),
+          color: active ? Colors.white : Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: active
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.24),
+            color: active ? Colors.white : Colors.white24,
+            width: 0.8,
           ),
         ),
         child: Center(
@@ -310,7 +309,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return ListView(
         physics: const BouncingScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
-            18, MediaQuery.of(context).padding.top + 124, 18, 110),
+            18, MediaQuery.of(context).padding.top + 126, 18, 110),
         children: [
           Container(
             padding: const EdgeInsets.all(22),
@@ -354,7 +353,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           if (appState.csfdTips.isNotEmpty) ...[
-            const SizedBox(height: 24),
+            const SizedBox(height: 26),
             _buildCarousel('ČSFD TV tipy dne', appState.csfdTips,
                 portrait: false),
           ],
@@ -396,7 +395,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: ListView(
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
-        padding: const EdgeInsets.only(bottom: 105),
+        padding: const EdgeInsets.only(bottom: 112),
         children: [
           if (appState.heroItem != null)
             HeroBillboard(
@@ -415,7 +414,7 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             )
           else
-            SizedBox(height: MediaQuery.of(context).padding.top + 115),
+            SizedBox(height: MediaQuery.of(context).padding.top + 118),
           if (appState.history.isNotEmpty)
             _buildCarousel('Pokračovat ve sledování', appState.history,
                 showProgress: true),
@@ -442,11 +441,11 @@ class _HomeScreenState extends State<HomeScreen> {
     bool showProgress = false,
   }) {
     if (items.isEmpty) return const SizedBox.shrink();
-    final cardWidth = portrait ? 116.0 : 210.0;
-    final listHeight = portrait ? 174.0 : 120.0;
+    final cardWidth = portrait ? 114.0 : 212.0;
+    final listHeight = portrait ? 171.0 : 120.0;
 
     return Padding(
-      padding: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.only(top: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -455,14 +454,14 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Text(
               title,
               style: const TextStyle(
-                fontSize: 17.5,
+                fontSize: 18,
                 fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
+                letterSpacing: -0.35,
                 color: Colors.white,
               ),
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 11),
           SizedBox(
             height: listHeight,
             child: ListView.separated(
@@ -470,7 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 9),
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
               itemBuilder: (context, idx) {
                 final it = items[idx];
                 return MediaCard(
@@ -496,7 +495,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildFilteredBody(AppState appState, double topPad) {
     final genres =
         _genreMediaType == 'tv' ? appState.tvGenres : appState.movieGenres;
-    final headerPad = topPad + 112;
+    final headerPad = topPad + 114;
 
     return Column(
       children: [
@@ -602,13 +601,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   : GridView.builder(
                       controller: _gridScroll,
                       physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 114),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: _activeFilter == 'csfd' ? 2 : 3,
                         childAspectRatio:
-                            _activeFilter == 'csfd' ? 1.55 : 0.65,
+                            _activeFilter == 'csfd' ? 1.58 : 0.66,
                         crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
+                        mainAxisSpacing: 12,
                       ),
                       itemCount: _gridItems.length + (_gridLoading ? 1 : 0),
                       itemBuilder: (context, idx) {
