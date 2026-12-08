@@ -653,10 +653,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     HapticFeedback.mediumImpact();
 
     // Záložní in-app PiP pokud systémový iOS PiP není podporován (např. simulátor)
-    if (!_pipSupported) {
-      _enterInAppPipFallback();
-      return;
-    }
+    if (!Platform.isIOS && !_pipSupported) { _enterInAppPipFallback(); return; }
 
     _hudTimer?.cancel();
     if (_isDirectAvPlayerStream) {
@@ -672,6 +669,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       final curPos = _positionNotifier.value;
       _pipBaseOffset = Duration.zero;
       await _player.pause();
+      await _nativePip.initialize(widget.resolved.url);
+      await _nativePip.setAutoPipEnabled(true);
       await _nativePip.seekTo(curPos);
       if (!mounted) return;
       setState(() {
