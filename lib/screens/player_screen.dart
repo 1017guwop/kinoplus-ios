@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:ffmpeg_kit_extended_flutter/ffmpeg_kit_extended_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:native_picture_in_picture/native_picture_in_picture.dart';
+import 'package:native_picture_in_picture/pip_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -71,6 +74,7 @@ class PipSession {
   });
 }
 
+/// Záložní správce plovoucího mini-okna uvnitř aplikace (pro zařízení bez systémového PiP)
 class PipController extends ChangeNotifier {
   static final PipController instance = PipController._();
   PipController._();
@@ -189,15 +193,30 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
   static const _kSubSizeKey = 'kp_sub_size_v1';
   static const _kSubFontKey = 'kp_sub_font_v1';
   static const _kSubColorKey = 'kp_sub_color_v1';
   static const _kSubBgKey = 'kp_sub_bg_v1';
 
+  static bool _ffmpegInitialized = false;
+
   late final Player _player;
   late final VideoController _controller;
-  bool _handedOffToPip = false;
+  bool _handedOffToInAppPip = false;
+
+  // Systémový iOS PiP + lokální FFmpeg HTTP server pro .mkv
+  final NativePictureInPicture _nativePip = NativePictureInPicture();
+  StreamSubscription<PipEvent>? _pipEventSub;
+  bool _pipSupported = false;
+  bool _isSystemPipActive = false;
+  bool _preparingPip = false;
+  bool _exitingSystemPip = false;
+  Duration _pipBaseOffset = Duration.zero;
+  HttpServer? _localServer;
+  dynamic _activeFfmpegSession;
+  String? _activePipePath;
 
   final List<StreamSubscription<dynamic>> _subs = [];
   Timer? _hudTimer;
@@ -270,15 +289,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     'Světle modrá',
   ];
 
-  bool get _isMkvStream {
-    final n = widget.stream.name.toLowerCase();
-    final u = widget.resolved.url.toLowerCase();
-    return n.endsWith('.mkv') || u.contains('.mkv');
+  bool get _isDirectAvPlayerStream {
+    final urlPath =
+        (Uri.tryParse(widget.resolved.url)?.path ?? widget.resolved.url)
+            .toLowerCase();
+    final name = widget.stream.name.toLowerCase();
+    bool hasDirectExt(String s) =>
+        s.endsWith('.mp4') ||
+        s.endsWith('.m4v') ||
+        s.endsWith('.mov') ||
+        s.endsWith('.m3u8');
+    if (name.endsWith('.mkv') || urlPath.contains('.mkv')) return false;
+    return hasDirectExt(urlPath) || hasDirectExt(name);
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     StorageService.applyPreferredOrientation(forceLandscape: true);
 
@@ -309,6 +337,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _loadSubtitlePrefs();
     WidgetsBinding.instance.addPostFrameCallback((_) => _initPlayback());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      if (_isSystemPipActive || _handedOffToInAppPip || _preparingPip) return;
+      if (_isDirectAvPlayerStream && _pipSupported && _isPlaying) {
+        final pos = _positionNotifier.value;
+        _pipBaseOffset = Duration.zero;
+        _player.pause();
+        unawaited(_nativePip.seekTo(pos));
+      }
+    }
   }
 
   Future<void> _loadSubtitlePrefs() async {
@@ -355,6 +397,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _showSkipIntroState = nextSkip;
         _showNextEpisodeState = nextEp;
       });
+    }
+  }
+
+  Future<void> _initNativePip() async {
+    try {
+      final supported = await _nativePip.isPipSupported();
+      if (!mounted) return;
+      _pipSupported = supported;
+      if (!supported) return;
+
+      _pipEventSub = _nativePip.onPipEvent.listen((PipEvent event) async {
+        if (!mounted) return;
+        if (event == PipEvent.willStart) {
+          if (!_isSystemPipActive) {
+            final curPos = _positionNotifier.value;
+            await _player.pause();
+            if (_isDirectAvPlayerStream) {
+              _pipBaseOffset = Duration.zero;
+              await _nativePip.seekTo(curPos);
+            }
+            if (mounted) {
+              setState(() => _isSystemPipActive = true);
+            }
+          }
+        } else if (event == PipEvent.restoreUI || event == PipEvent.didStop) {
+          await _exitSystemPip(resumeInApp: event == PipEvent.restoreUI);
+        }
+      });
+
+      if (_isDirectAvPlayerStream) {
+        await _nativePip.initialize(widget.resolved.url);
+        await _nativePip.setAutoPipEnabled(true);
+      }
+    } catch (_) {
+      _pipSupported = false;
     }
   }
 
@@ -442,6 +519,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       unawaited(_checkTraktResumeProgress());
     }
 
+    unawaited(_initNativePip());
+
     _resetHudTimer();
     _saveTimer = Timer.periodic(
       const Duration(seconds: 8),
@@ -503,7 +582,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ctx: widget.ctx,
         ptSubUrl: widget.resolved.prehrajtoSubUrl,
       );
-      if (path != null && mounted && !_handedOffToPip) {
+      if (path != null && mounted && !_handedOffToInAppPip) {
         await _player.setSubtitleTrack(
           SubtitleTrack.uri(
             Uri.file(path).toString(),
@@ -528,7 +607,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (pct != null &&
           mounted &&
-          !_handedOffToPip &&
+          !_handedOffToInAppPip &&
           _duration.inSeconds > 60 &&
           _positionNotifier.value.inSeconds < 15) {
         final targetSec = ((pct / 100.0) * _duration.inSeconds).round();
@@ -565,91 +644,238 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  // ===========================================================================
+  // Systémový iOS PiP (přímé MP4 + bezztrátový FFmpeg remux do paměti pro .MKV)
+  // ===========================================================================
+
   Future<void> _handlePipButton() async {
-    if (_isMkvStream) {
-      _hudTimer?.cancel();
-      await showModalBottomSheet<void>(
-        context: context,
-        backgroundColor: NetflixTheme.bgDeep,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        builder: (sheetCtx) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Obraz v obraze pro .MKV',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Systémový iOS AVPlayer nepodporuje soubory .mkv na ploše iPhonu. Můžete video zmenšit uvnitř KinoPlus nebo jej otevřít v Outplayeru s vlastním PiP dekodérem.',
-                  style: TextStyle(
-                    color: NetflixTheme.textSecondary,
-                    fontSize: 13.5,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(sheetCtx).pop();
-                      _enterInAppPip();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.black,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    child: const Text('Mini-přehrávač v KinoPlus',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () async {
-                      Navigator.of(sheetCtx).pop();
-                      await _player.pause();
-                      final uri =
-                          Uri.parse('outplayer://${widget.resolved.url}');
-                      await launchUrl(uri,
-                          mode: LaunchMode.externalApplication);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white24),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    child: const Text('Otevřít v Outplayeru (systémový PiP)'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      if (mounted && _showControls) _resetHudTimer();
+    if (_preparingPip || _isSystemPipActive) return;
+    HapticFeedback.mediumImpact();
+
+    // Záložní in-app PiP pokud systémový iOS PiP není podporován (např. simulátor)
+    if (!_pipSupported) {
+      _enterInAppPipFallback();
       return;
     }
-    _enterInAppPip();
+
+    _hudTimer?.cancel();
+    if (_isDirectAvPlayerStream) {
+      await _startDirectMp4SystemPip();
+    } else {
+      await _startMkvRemuxSystemPip();
+    }
   }
 
-  void _enterInAppPip() {
-    if (_handedOffToPip) return;
+  Future<void> _startDirectMp4SystemPip() async {
+    setState(() => _preparingPip = true);
+    try {
+      final curPos = _positionNotifier.value;
+      _pipBaseOffset = Duration.zero;
+      await _player.pause();
+      await _nativePip.seekTo(curPos);
+      if (!mounted) return;
+      setState(() {
+        _isSystemPipActive = true;
+        _preparingPip = false;
+      });
+      await _nativePip.startPiP();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSystemPipActive = false;
+        _preparingPip = false;
+      });
+      await _player.play();
+      _showCenterToast('PiP se nepodařilo spustit', Icons.error_outline_rounded);
+    }
+  }
+
+  Future<void> _startMkvRemuxSystemPip() async {
+    setState(() => _preparingPip = true);
+    try {
+      if (!_ffmpegInitialized) {
+        await FFmpegKitExtended.initialize();
+        _ffmpegInitialized = true;
+      }
+      await _stopMkvRemuxServer();
+
+      final startPos = _positionNotifier.value;
+      _pipBaseOffset = startPos;
+      await _player.pause();
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _localServer = server;
+      final port = server.port;
+
+      server.listen((HttpRequest request) async {
+        if (request.uri.path != '/stream.mp4') {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+          return;
+        }
+
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers
+            .set(HttpHeaders.contentTypeHeader, 'video/mp4');
+        request.response.headers
+            .set(HttpHeaders.connectionHeader, 'keep-alive');
+        request.response.headers
+            .set(HttpHeaders.cacheControlHeader, 'no-cache');
+
+        if (request.method.toUpperCase() == 'HEAD') {
+          await request.response.close();
+          return;
+        }
+
+        // Ukončit případný předchozí FFmpeg probe požadavek
+        await _cancelFfmpegOnly();
+
+        final String? pipePath = await FFmpegKitConfig.registerNewFFmpegPipe();
+        if (pipePath == null) {
+          request.response.statusCode = HttpStatus.internalServerError;
+          await request.response.close();
+          return;
+        }
+        _activePipePath = pipePath;
+
+        final startSec = startPos.inSeconds;
+        final safeUrl = widget.resolved.url.replaceAll('"', '\\"');
+        final cmd =
+            '-ss $startSec -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 '
+            '-i "$safeUrl" -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k '
+            '-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof "$pipePath"';
+
+        final session = await FFmpegKit.executeAsync(cmd);
+        _activeFfmpegSession = session;
+
+        try {
+          await request.response.addStream(File(pipePath).openRead());
+          await request.response.close();
+        } catch (_) {
+          // AVPlayer spojení uzavřel předčasně
+        } finally {
+          await _closePipeSafe(pipePath);
+        }
+      });
+
+      final localUrl = 'http://127.0.0.1:$port/stream.mp4';
+      await _nativePip.initialize(localUrl);
+      await _nativePip.setAutoPipEnabled(false);
+
+      if (!mounted) {
+        await _stopMkvRemuxServer();
+        return;
+      }
+      setState(() {
+        _isSystemPipActive = true;
+        _preparingPip = false;
+      });
+      await _nativePip.startPiP();
+    } catch (_) {
+      await _stopMkvRemuxServer();
+      if (!mounted) return;
+      setState(() {
+        _isSystemPipActive = false;
+        _preparingPip = false;
+        _pipBaseOffset = Duration.zero;
+      });
+      await _player.play();
+      _showCenterToast('Remux pro PiP selhal', Icons.error_outline_rounded);
+    }
+  }
+
+  Future<void> _exitSystemPip({required bool resumeInApp}) async {
+    if (!_isSystemPipActive || _exitingSystemPip) return;
+    _exitingSystemPip = true;
+
+    Duration pipPos = Duration.zero;
+    try {
+      pipPos = await _nativePip.getPosition();
+    } catch (_) {}
+    try {
+      await _nativePip.pause();
+    } catch (_) {}
+
+    await _stopMkvRemuxServer();
+
+    final rawTarget = _pipBaseOffset + pipPos;
+    final targetPos = rawTarget < Duration.zero
+        ? Duration.zero
+        : (_duration > Duration.zero && rawTarget > _duration
+            ? _duration
+            : rawTarget);
+
+    _pipBaseOffset = Duration.zero;
+    _positionNotifier.value = targetPos;
+    await _player.seek(targetPos);
+
+    if (mounted) {
+      setState(() {
+        _isSystemPipActive = false;
+        _preparingPip = false;
+        _showControls = true;
+      });
+    }
+
+    if (_isDirectAvPlayerStream && _pipSupported) {
+      try {
+        await _nativePip.setAutoPipEnabled(true);
+      } catch (_) {}
+    }
+
+    if (resumeInApp && mounted) {
+      await _player.play();
+      _resetHudTimer();
+    }
+    _exitingSystemPip = false;
+  }
+
+  Future<void> _returnFromSystemPipToFullscreen() async {
+    if (!_isSystemPipActive) return;
+    HapticFeedback.lightImpact();
+    try {
+      await _nativePip.stopPiP();
+    } catch (_) {}
+    await _exitSystemPip(resumeInApp: true);
+  }
+
+  Future<void> _cancelFfmpegOnly() async {
+    final sess = _activeFfmpegSession;
+    _activeFfmpegSession = null;
+    if (sess != null) {
+      try {
+        await FFmpegKit.cancel(sess);
+      } catch (_) {}
+    }
+    final pipe = _activePipePath;
+    _activePipePath = null;
+    if (pipe != null) {
+      await _closePipeSafe(pipe);
+    }
+  }
+
+  Future<void> _closePipeSafe(String pipePath) async {
+    try {
+      await FFmpegKitConfig.closeFFmpegPipe(pipePath);
+    } catch (_) {}
+    if (_activePipePath == pipePath) _activePipePath = null;
+  }
+
+  Future<void> _stopMkvRemuxServer() async {
+    await _cancelFfmpegOnly();
+    final srv = _localServer;
+    _localServer = null;
+    if (srv != null) {
+      try {
+        await srv.close(force: true);
+      } catch (_) {}
+    }
+  }
+
+  void _enterInAppPipFallback() {
+    if (_handedOffToInAppPip) return;
     HapticFeedback.mediumImpact();
-    _handedOffToPip = true;
+    _handedOffToInAppPip = true;
 
     _hudTimer?.cancel();
     _saveTimer?.cancel();
@@ -681,9 +907,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _resetHudTimer() {
     _hudTimer?.cancel();
-    if (!_isPlaying || _dragAxis != _DragAxis.none || _isLocked) return;
+    if (!_isPlaying ||
+        _dragAxis != _DragAxis.none ||
+        _isLocked ||
+        _isSystemPipActive) {
+      return;
+    }
     _hudTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted && _isPlaying && _dragAxis == _DragAxis.none) {
+      if (mounted &&
+          _isPlaying &&
+          _dragAxis == _DragAxis.none &&
+          !_isSystemPipActive) {
         setState(() => _showControls = false);
       }
     });
@@ -749,7 +983,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _handleDoubleTap() {
-    if (_isLocked) return;
+    if (_isLocked || _isSystemPipActive) return;
     final pos = _lastDoubleTapPos;
     final w = MediaQuery.of(context).size.width;
     if (pos == null || w <= 0) return;
@@ -769,7 +1003,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onScaleStart(ScaleStartDetails details) {
-    if (_isLocked) return;
+    if (_isLocked || _isSystemPipActive) return;
     _hudTimer?.cancel();
     _dragAxis = _DragAxis.none;
     _dragStartFocal = details.focalPoint;
@@ -782,7 +1016,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
-    if (_isLocked) return;
+    if (_isLocked || _isSystemPipActive) return;
     final size = MediaQuery.of(context).size;
 
     if (details.pointerCount >= 2) {
@@ -839,7 +1073,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
-    if (_isLocked) return;
+    if (_isLocked || _isSystemPipActive) return;
     final finishedAxis = _dragAxis;
     if (finishedAxis == _DragAxis.horizontal) {
       final target = _scrubTargetNotifier.value ?? _dragStartPos;
@@ -1436,11 +1670,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _hudTimer?.cancel();
     _saveTimer?.cancel();
     _centerToastTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _sleepTimer?.cancel();
+    _pipEventSub?.cancel();
     _positionNotifier.dispose();
     _scrubTargetNotifier.dispose();
     for (final s in _subs) {
@@ -1448,7 +1684,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _subs.clear();
 
-    if (!_handedOffToPip) {
+    unawaited(_stopMkvRemuxServer());
+    unawaited(() async {
+      try {
+        await _nativePip.stopPiP();
+      } catch (_) {}
+      try {
+        await _nativePip.dispose();
+      } catch (_) {}
+    }());
+
+    if (!_handedOffToInAppPip) {
       if (_lastScrobbleState != 'stop') {
         _sendTraktScrobble('stop');
       }
@@ -1465,6 +1711,92 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     final maxMs =
         _duration.inMilliseconds.toDouble().clamp(1.0, double.infinity);
+
+    // Čistá obrazovka při aktivním systémovém PiP nebo přípravě FFmpeg remuxu
+    if (_isSystemPipActive || _preparingPip) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_preparingPip) ...[
+                    const CircularProgressIndicator(
+                        color: NetflixTheme.netflixRed),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Připravuji systémový Obraz v obraze...',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ] else ...[
+                    const Icon(
+                      Icons.picture_in_picture_alt_rounded,
+                      color: Colors.white70,
+                      size: 54,
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Přehrává se v okně Obraz v obraze',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.ctx.displayTitle,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: NetflixTheme.textSecondary,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    ElevatedButton.icon(
+                      onPressed: _returnFromSystemPipToFullscreen,
+                      icon: const Icon(Icons.fullscreen_rounded,
+                          color: Colors.black),
+                      label: const Text(
+                        'Vrátit zpět na celou obrazovku',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text(
+                        'Ukončit přehrávání',
+                        style: TextStyle(color: NetflixTheme.textSecondary),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1836,8 +2168,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                         IconButton(
                           tooltip: 'Obraz v obraze (PiP)',
-                          icon: const Icon(Icons.picture_in_picture_alt_rounded,
-                              color: Colors.white, size: 21),
+                          icon: const Icon(
+                              Icons.picture_in_picture_alt_rounded,
+                              color: Colors.white,
+                              size: 21),
                           onPressed: _handlePipButton,
                         ),
                         IconButton(
