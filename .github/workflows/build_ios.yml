@@ -86,6 +86,23 @@ jobs:
               pbx = re.sub(r'DEVELOPMENT_TEAM = [^;]+;', 'DEVELOPMENT_TEAM = "";', pbx)
               with open(pbx_path, "w", encoding="utf-8") as f:
                   f.write(pbx)
+          app_del = "ios/Runner/AppDelegate.swift"
+          if os.path.exists(app_del):
+              with open(app_del, "r", encoding="utf-8") as f:
+                  swift = f.read()
+              if "import AVFoundation" not in swift:
+                  swift = "import AVFoundation\n" + swift
+              session_code = """
+              do {
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                try AVAudioSession.sharedInstance().setActive(true)
+              } catch {
+                print("AVAudioSession error: \\(error)")
+              }
+          """
+              swift = swift.replace("GeneratedPluginRegistrant.register(with: self)", session_code.strip() + "\n    GeneratedPluginRegistrant.register(with: self)")
+              with open(app_del, "w", encoding="utf-8") as f:
+                  f.write(swift)
           PY
 
       - name: Build iOS Release (No Codesign)
