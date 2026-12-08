@@ -844,7 +844,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _activeFfmpegSession = null;
     if (sess != null) {
       try {
-        await FFmpegKit.cancel(sess);
+        FFmpegKit.cancel(sess);
       } catch (_) {}
     }
     final pipe = _activePipePath;
@@ -856,7 +856,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _closePipeSafe(String pipePath) async {
     try {
-      await FFmpegKitConfig.closeFFmpegPipe(pipePath);
+      FFmpegKitConfig.closeFFmpegPipe(pipePath);
     } catch (_) {}
     if (_activePipePath == pipePath) _activePipePath = null;
   }
