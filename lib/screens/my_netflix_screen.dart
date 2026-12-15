@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,13 +13,59 @@ import 'settings_screen.dart';
 class MyNetflixScreen extends StatelessWidget {
   const MyNetflixScreen({super.key});
 
+  String _profileDisplayName(AppState appState) {
+    final trakt = (appState.traktSession?.username ?? '').trim();
+    if (trakt.isNotEmpty) return trakt;
+    final ws = appState.settings.webshareUsername.trim();
+    if (ws.isNotEmpty) return ws.split('@').first;
+    return '';
+  }
+
+  Widget _buildProfileAvatar(String displayName) {
+    final initial =
+        displayName.isNotEmpty ? displayName[0].toUpperCase() : '';
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFE50914), Color(0xFF8B0000)],
+        ),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.22),
+          width: 1,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: initial.isNotEmpty
+          ? Text(
+              initial,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            )
+          : const Icon(
+              CupertinoIcons.person_fill,
+              color: Colors.white,
+              size: 18,
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final traktUser = appState.traktSession?.username ?? '';
+    final profileName = _profileDisplayName(appState);
+    final bottomPad = MediaQuery.of(context).padding.bottom;
 
     return ColoredBox(
-      color: const Color(0xFF000000),
+      color: NetflixTheme.bgBlack,
       child: SafeArea(
         bottom: false,
         child: CustomScrollView(
@@ -26,20 +73,16 @@ class MyNetflixScreen extends StatelessWidget {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Row(
                       children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.asset('assets/icon.png',
-                              width: 30, height: 30, fit: BoxFit.cover),
-                        ),
-                        const SizedBox(width: 10),
+                        _buildProfileAvatar(profileName),
+                        const SizedBox(width: 11),
                         const Text(
-                          'Můj Netflix',
+                          'Můj profil',
                           style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
@@ -52,44 +95,52 @@ class MyNetflixScreen extends StatelessWidget {
                     Row(
                       children: [
                         if (appState.traktSession != null)
-                          IconButton(
-                            tooltip: 'Synchronizovat Trakt.tv',
-                            icon: const Icon(Icons.sync_rounded,
-                                color: Colors.white),
-                            onPressed: () async {
+                          GestureDetector(
+                            onTap: () async {
                               HapticFeedback.lightImpact();
                               try {
                                 await appState.syncTrakt();
                                 if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                        content: Text(
-                                            'Trakt.tv synchronizace dokončena')),
+                                  NetflixTheme.showIosToast(
+                                    context,
+                                    'Trakt.tv synchronizace dokončena',
                                   );
                                 }
                               } catch (e) {
                                 if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(e.toString()),
-                                      backgroundColor: NetflixTheme.netflixRed,
-                                    ),
+                                  NetflixTheme.showIosToast(
+                                    context,
+                                    e.toString().replaceFirst('Exception: ', ''),
+                                    isError: true,
                                   );
                                 }
                               }
                             },
+                            child: const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: Icon(
+                                CupertinoIcons.arrow_2_circlepath,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
                           ),
-                        IconButton(
-                          tooltip: 'Nastavení',
-                          icon: const Icon(Icons.settings_rounded,
-                              color: Colors.white, size: 25),
-                          onPressed: () {
+                        GestureDetector(
+                          onTap: () {
                             HapticFeedback.lightImpact();
                             Navigator.of(context).push(
-                              MaterialPageRoute(
+                              CupertinoPageRoute<void>(
                                   builder: (_) => const SettingsScreen()),
                             );
                           },
+                          child: const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(
+                              CupertinoIcons.gear_solid,
+                              color: Colors.white,
+                              size: 24,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -97,7 +148,6 @@ class MyNetflixScreen extends StatelessWidget {
                 ),
               ),
             ),
-
             if (traktUser.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
@@ -112,20 +162,25 @@ class MyNetflixScreen extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.check_circle_rounded,
-                            color: NetflixTheme.matchGreen, size: 18),
-                        const SizedBox(width: 8),
+                        const Icon(
+                          CupertinoIcons.checkmark_alt_circle_fill,
+                          color: NetflixTheme.iosGreen,
+                          size: 19,
+                        ),
+                        const SizedBox(width: 9),
                         Text(
                           'Trakt.tv propojeno: $traktUser',
                           style: const TextStyle(
-                              color: Colors.white, fontWeight: FontWeight.w600),
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-
             SliverToBoxAdapter(
               child: _sectionBlock(
                 context,
@@ -136,31 +191,41 @@ class MyNetflixScreen extends StatelessWidget {
                 portrait: false,
                 showProgress: true,
                 trailingAction: appState.history.isNotEmpty
-                    ? TextButton(
-                        onPressed: () => appState.clearHistory(),
-                        child: const Text('Vymazat',
-                            style: TextStyle(color: NetflixTheme.textSecondary)),
+                    ? GestureDetector(
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          appState.clearHistory();
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 4),
+                          child: Text(
+                            'Vymazat',
+                            style: TextStyle(
+                              color: NetflixTheme.textSecondary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                       )
                     : null,
-                onCardTap: (it, _) =>
-                    showStreamPickerSheet(context, PlayContext.fromMediaItem(it)),
+                onCardTap: (it, _) => showStreamPickerSheet(
+                    context, PlayContext.fromMediaItem(it)),
               ),
             ),
-
             SliverToBoxAdapter(
               child: _sectionBlock(
                 context,
                 scopeKey: 'mn_wl',
-                title: 'Chci vidět (${appState.watchlist.length})',
+                title: 'Sleduji / Chci vidět (${appState.watchlist.length})',
                 items: appState.watchlist,
                 emptyText:
-                    'Seznam Chci vidět je prázdný. Přidejte titul tlačítkem + Můj seznam.',
+                    'Seznam Sleduji je prázdný. Přidejte titul tlačítkem + Můj seznam.',
                 onCardTap: (it, heroTag) => showTitleDetailModal(
                     context, it.mediaType, it.id,
                     fallback: it, heroTag: heroTag),
               ),
             ),
-
             SliverToBoxAdapter(
               child: _sectionBlock(
                 context,
@@ -173,8 +238,9 @@ class MyNetflixScreen extends StatelessWidget {
                     fallback: it, heroTag: heroTag),
               ),
             ),
-
-            const SliverToBoxAdapter(child: SizedBox(height: 114)),
+            SliverToBoxAdapter(
+              child: SizedBox(height: (bottomPad > 0 ? bottomPad : 12) + 88),
+            ),
           ],
         ),
       ),
@@ -226,7 +292,7 @@ class MyNetflixScreen extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: NetflixTheme.bgElevated.withValues(alpha: 0.6),
+                  color: NetflixTheme.bgElevated.withValues(alpha: 0.7),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: NetflixTheme.borderSubtle),
                 ),
@@ -234,7 +300,8 @@ class MyNetflixScreen extends StatelessWidget {
                   emptyText,
                   style: const TextStyle(
                     color: NetflixTheme.textSecondary,
-                    fontSize: 13,
+                    fontSize: 14.5,
+                    height: 1.4,
                   ),
                 ),
               ),

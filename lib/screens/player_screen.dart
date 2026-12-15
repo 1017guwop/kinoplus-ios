@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
+import 'package:audio_session/audio_session.dart';
 import 'package:ffmpeg_kit_extended_flutter/ffmpeg_kit_extended_flutter.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -8,23 +11,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:native_picture_in_picture/native_picture_in_picture.dart';
 import 'package:native_picture_in_picture/pip_event.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
+import '../services/audio_now_playing_service.dart';
 import '../services/storage_service.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/stream_sheet.dart';
-
-enum _AspectMode {
-  fit('Originál', BoxFit.contain, Icons.fit_screen_rounded),
-  cover('Na celý displej', BoxFit.cover, Icons.crop_free_rounded),
-  fill('Roztáhnout', BoxFit.fill, Icons.aspect_ratio_rounded);
-
-  final String label;
-  final BoxFit boxFit;
-  final IconData icon;
-  const _AspectMode(this.label, this.boxFit, this.icon);
-}
 
 enum _DragAxis { none, horizontal, verticalLeft, verticalRight, pinch }
 
@@ -53,7 +47,7 @@ class PipSession {
   final StreamItem stream;
   final ResolvedStream resolved;
   final AppState appState;
-  final BoxFit boxFit;
+  final double videoScale;
   final double playbackSpeed;
   final double volume;
   final double subDelaySec;
@@ -66,7 +60,7 @@ class PipSession {
     required this.stream,
     required this.resolved,
     required this.appState,
-    required this.boxFit,
+    required this.videoScale,
     required this.playbackSpeed,
     required this.volume,
     required this.subDelaySec,
@@ -206,15 +200,14 @@ class _PlayerScreenState extends State<PlayerScreen>
   late final VideoController _controller;
   bool _handedOffToInAppPip = false;
 
-  // Systémový iOS PiP + lokální FFmpeg HTTP server pro .mkv
   final NativePictureInPicture _nativePip = NativePictureInPicture();
   StreamSubscription<PipEvent>? _pipEventSub;
   bool _pipSupported = false;
   bool _isSystemPipActive = false;
-  bool _preparingPip = false;
   bool _exitingSystemPip = false;
   Duration _pipBaseOffset = Duration.zero;
   HttpServer? _localServer;
+  String? _localRemuxBaseUrl;
   dynamic _activeFfmpegSession;
   String? _activePipePath;
 
@@ -222,6 +215,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _hudTimer;
   Timer? _saveTimer;
   Timer? _centerToastTimer;
+  Timer? _zoomBadgeTimer;
   Timer? _doubleTapFeedbackTimer;
   Timer? _sleepTimer;
 
@@ -239,7 +233,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   SubtitleTrack _activeSub = SubtitleTrack.auto();
   bool _didAutoSelectTracks = false;
 
-  _AspectMode _aspectMode = _AspectMode.fit;
+  double _videoScale = 1.0;
+  double _pinchStartScale = 1.0;
+  String? _zoomBadgeText;
+
   String? _centerToastLabel;
   IconData? _centerToastIcon;
 
@@ -265,7 +262,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   Duration _dragStartPos = Duration.zero;
   double _dragStartBrightness = 1.0;
   double _dragStartVolume = 100.0;
-  double _pinchLastScale = 1.0;
 
   Offset? _lastDoubleTapPos;
   int? _doubleTapFeedbackSec;
@@ -273,9 +269,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   int? _pendingResumeSec;
   String _lastScrobbleState = '';
   bool _navigatedNextEpisode = false;
-  bool _introSkipped = false;
-  bool _showSkipIntroState = false;
-  bool _showNextEpisodeState = false;
+  int _nextEpisodeRemainingSec = -1;
   late AppState _appState;
 
   static const List<Color> _subColors = [
@@ -299,7 +293,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         s.endsWith('.m4v') ||
         s.endsWith('.mov') ||
         s.endsWith('.m3u8');
-    if (name.endsWith('.mkv') || urlPath.contains('.mkv')) return false;
+    if (name.endsWith('.mkv') ||
+        urlPath.contains('.mkv') ||
+        name.endsWith('.avi') ||
+        urlPath.contains('.avi')) {
+      return false;
+    }
     return hasDirectExt(urlPath) || hasDirectExt(name);
   }
 
@@ -309,19 +308,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     StorageService.applyPreferredOrientation(forceLandscape: true);
+    unawaited(WakelockPlus.enable());
 
     final pip = widget.existingPip;
     if (pip != null) {
       _player = pip.player;
       _controller = pip.controller;
+      _videoScale = pip.videoScale;
       _playbackSpeed = pip.playbackSpeed;
       _volume = pip.volume;
       _subDelaySec = pip.subDelaySec;
       _lastScrobbleState = pip.lastScrobbleState;
-      _aspectMode = _AspectMode.values.firstWhere(
-        (m) => m.boxFit == pip.boxFit,
-        orElse: () => _AspectMode.fit,
-      );
       _didAutoSelectTracks = true;
       _positionNotifier.value = _player.state.position;
       _duration = _player.state.duration;
@@ -343,12 +340,18 @@ class _PlayerScreenState extends State<PlayerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
-      if (_isSystemPipActive || _handedOffToInAppPip || _preparingPip) return;
-      if (_isDirectAvPlayerStream && _pipSupported && _isPlaying) {
+      if (_isSystemPipActive || _handedOffToInAppPip) return;
+      if (_pipSupported && _isPlaying) {
         final pos = _positionNotifier.value;
-        _pipBaseOffset = Duration.zero;
         _player.pause();
-        unawaited(_nativePip.seekTo(pos));
+        if (_isDirectAvPlayerStream) {
+          _pipBaseOffset = Duration.zero;
+          unawaited(_nativePip.seekTo(pos));
+        } else if (_localRemuxBaseUrl != null) {
+          _pipBaseOffset = pos;
+          unawaited(
+              _nativePip.initialize('$_localRemuxBaseUrl?t=${pos.inSeconds}'));
+        }
       }
     }
   }
@@ -380,24 +383,99 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (_) {}
   }
 
-  void _updateSmartButtons(Duration pos) {
-    final nextSkip = widget.ctx.mediaType == 'tv' &&
-        !_introSkipped &&
-        _duration.inSeconds > 300 &&
-        pos.inSeconds >= 5 &&
-        pos.inSeconds <= 240;
-
-    final nextEp = _nextEpisode != null &&
-        _duration.inSeconds >= 120 &&
-        (_duration.inSeconds - pos.inSeconds) <= 45;
-
-    if (nextSkip != _showSkipIntroState || nextEp != _showNextEpisodeState) {
-      if (!mounted) return;
-      setState(() {
-        _showSkipIntroState = nextSkip;
-        _showNextEpisodeState = nextEp;
-      });
+  void _updateNextEpisodeCountdown(Duration pos) {
+    if (_nextEpisode == null || _duration.inSeconds < 120) {
+      if (_nextEpisodeRemainingSec != -1 && mounted) {
+        setState(() => _nextEpisodeRemainingSec = -1);
+      }
+      return;
     }
+    final rem = _duration.inSeconds - pos.inSeconds;
+    final nextVal = (rem >= 0 && rem <= 25) ? rem : -1;
+    if (nextVal != _nextEpisodeRemainingSec && mounted) {
+      setState(() => _nextEpisodeRemainingSec = nextVal);
+    }
+  }
+
+  Future<void> _ensureAudioSessionPlayback() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration(
+        avAudioSessionCategory: AVAudioSessionCategory.playback,
+        avAudioSessionCategoryOptions:
+            AVAudioSessionCategoryOptions.allowAirPlay |
+                AVAudioSessionCategoryOptions.allowBluetooth,
+        avAudioSessionMode: AVAudioSessionMode.moviePlayback,
+        avAudioSessionRouteSharingPolicy:
+            AVAudioSessionRouteSharingPolicy.longFormVideo,
+        avAudioSessionSetActiveOptions: AVAudioSessionSetActiveOptions.none,
+      ));
+      await session.setActive(true);
+    } catch (_) {}
+  }
+
+  Future<void> _prepareLocalMkvServer() async {
+    if (_localServer != null) return;
+    try {
+      if (!_ffmpegInitialized) {
+        await FFmpegKitExtended.initialize();
+        _ffmpegInitialized = true;
+      }
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _localServer = server;
+      _localRemuxBaseUrl = 'http://127.0.0.1:${server.port}/stream.mp4';
+
+      server.listen((HttpRequest request) async {
+        if (request.uri.path != '/stream.mp4') {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
+          return;
+        }
+
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers
+            .set(HttpHeaders.contentTypeHeader, 'video/mp4');
+        request.response.headers
+            .set(HttpHeaders.connectionHeader, 'keep-alive');
+        request.response.headers
+            .set(HttpHeaders.cacheControlHeader, 'no-cache');
+
+        if (request.method.toUpperCase() == 'HEAD') {
+          await request.response.close();
+          return;
+        }
+
+        await _cancelFfmpegOnly();
+
+        final String? pipePath = await FFmpegKitConfig.registerNewFFmpegPipe();
+        if (pipePath == null) {
+          request.response.statusCode = HttpStatus.internalServerError;
+          await request.response.close();
+          return;
+        }
+        _activePipePath = pipePath;
+
+        final startSec =
+            int.tryParse(request.uri.queryParameters['t'] ?? '') ??
+                _pipBaseOffset.inSeconds;
+        final safeUrl = widget.resolved.url.replaceAll('"', '\\"');
+        final cmd =
+            '-ss $startSec -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 '
+            '-i "$safeUrl" -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k '
+            '-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof "$pipePath"';
+
+        final session = await FFmpegKit.executeAsync(cmd);
+        _activeFfmpegSession = session;
+
+        try {
+          await request.response.addStream(File(pipePath).openRead());
+          await request.response.close();
+        } catch (_) {
+        } finally {
+          await _closePipeSafe(pipePath);
+        }
+      });
+    } catch (_) {}
   }
 
   Future<void> _initNativePip() async {
@@ -429,15 +507,47 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (_isDirectAvPlayerStream) {
         await _nativePip.initialize(widget.resolved.url);
         await _nativePip.setAutoPipEnabled(true);
+      } else {
+        await _prepareLocalMkvServer();
+        if (_localRemuxBaseUrl != null && mounted) {
+          await _nativePip.initialize('$_localRemuxBaseUrl?t=0');
+          await _nativePip.setAutoPipEnabled(true);
+        }
       }
     } catch (_) {
       _pipSupported = false;
     }
   }
 
+  void _attachSystemNowPlaying() {
+    final art = widget.ctx.poster.isNotEmpty
+        ? widget.ctx.poster
+        : widget.ctx.landscape;
+    final sub = widget.ctx.year.isNotEmpty
+        ? 'KinoPlus • ${widget.ctx.year}'
+        : 'KinoPlus';
+    AudioNowPlayingService.instance.attachPlayer(
+      id: widget.ctx.historyKey,
+      title: widget.ctx.displayTitle,
+      subtitle: sub,
+      artUrl: art,
+      duration: _duration > Duration.zero
+          ? _duration
+          : (widget.ctx.duration > 0
+              ? Duration(seconds: widget.ctx.duration)
+              : null),
+      onPlay: () async => _player.play(),
+      onPause: () async => _player.pause(),
+      onSeek: (pos) async => _player.seek(pos),
+      onSkip: (sec) async => _seekRelative(sec),
+    );
+  }
+
   Future<void> _initPlayback() async {
     if (!mounted) return;
     _appState = AppStateScope.of(context);
+    unawaited(_ensureAudioSessionPlayback());
+    _attachSystemNowPlaying();
 
     try {
       final dynamic platform = _player.platform;
@@ -447,6 +557,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     _subs.add(_player.stream.playing.listen((v) {
       if (!mounted) return;
       setState(() => _isPlaying = v);
+      AudioNowPlayingService.instance.updatePlaybackState(
+        playing: v,
+        position: _positionNotifier.value,
+        speed: _playbackSpeed,
+        buffering: _isBuffering,
+      );
       if (v && _lastScrobbleState != 'start') {
         _lastScrobbleState = 'start';
         _sendTraktScrobble('start');
@@ -456,18 +572,26 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }));
     _subs.add(_player.stream.buffering.listen((v) {
-      if (mounted) setState(() => _isBuffering = v);
+      if (!mounted) return;
+      setState(() => _isBuffering = v);
+      AudioNowPlayingService.instance.updatePlaybackState(
+        playing: _isPlaying,
+        position: _positionNotifier.value,
+        speed: _playbackSpeed,
+        buffering: v,
+      );
     }));
     _subs.add(_player.stream.position.listen((pos) {
       if (!mounted) return;
       if (_scrubTargetNotifier.value == null) {
         _positionNotifier.value = pos;
       }
-      _updateSmartButtons(pos);
+      _updateNextEpisodeCountdown(pos);
     }));
     _subs.add(_player.stream.duration.listen((dur) {
       if (!mounted) return;
       setState(() => _duration = dur);
+      _attachSystemNowPlaying();
       if (_pendingResumeSec != null &&
           dur.inSeconds > 60 &&
           _positionNotifier.value.inSeconds < 10) {
@@ -524,7 +648,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     _resetHudTimer();
     _saveTimer = Timer.periodic(
       const Duration(seconds: 8),
-      (_) => _saveLocalProgress(),
+      (_) {
+        _saveLocalProgress();
+        AudioNowPlayingService.instance.updatePlaybackState(
+          playing: _isPlaying,
+          position: _positionNotifier.value,
+          speed: _playbackSpeed,
+          buffering: _isBuffering,
+        );
+      },
     );
   }
 
@@ -586,7 +718,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         await _player.setSubtitleTrack(
           SubtitleTrack.uri(
             Uri.file(path).toString(),
-            title: 'CZ / SK titulky',
+            title: 'CZ / SK externí titulky',
             language: 'cs',
           ),
         );
@@ -645,142 +777,94 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   // ===========================================================================
-  // Systémový iOS PiP (přímé MP4 + bezztrátový FFmpeg remux do paměti pro .MKV)
+  // Okamžitý systémový iOS PiP bez čekání a bez mezikroku
   // ===========================================================================
 
   Future<void> _handlePipButton() async {
-    if (_preparingPip || _isSystemPipActive) return;
+    if (_isSystemPipActive) return;
     HapticFeedback.mediumImpact();
 
-    // Záložní in-app PiP pokud systémový iOS PiP není podporován (např. simulátor)
-    if (!Platform.isIOS && !_pipSupported) { _enterInAppPipFallback(); return; }
+    if (!_pipSupported && !Platform.isIOS) {
+      _enterInAppPipFallback();
+      return;
+    }
 
     _hudTimer?.cancel();
-    if (_isDirectAvPlayerStream) {
-      await _startDirectMp4SystemPip();
-    } else {
-      await _startMkvRemuxSystemPip();
-    }
-  }
+    final curPos = _positionNotifier.value;
 
-  Future<void> _startDirectMp4SystemPip() async {
-    setState(() => _preparingPip = true);
     try {
-      final curPos = _positionNotifier.value;
-      _pipBaseOffset = Duration.zero;
       await _player.pause();
-      await _nativePip.initialize(widget.resolved.url);
-      await _nativePip.setAutoPipEnabled(true);
-      await _nativePip.seekTo(curPos);
-      if (!mounted) return;
-      setState(() {
-        _isSystemPipActive = true;
-        _preparingPip = false;
-      });
-      await _nativePip.startPiP();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSystemPipActive = false;
-        _preparingPip = false;
-      });
-      await _player.play();
-      _showCenterToast('PiP se nepodařilo spustit', Icons.error_outline_rounded);
-    }
-  }
-
-  Future<void> _startMkvRemuxSystemPip() async {
-    setState(() => _preparingPip = true);
-    try {
-      if (!_ffmpegInitialized) {
-        await FFmpegKitExtended.initialize();
-        _ffmpegInitialized = true;
+      if (_isDirectAvPlayerStream) {
+        _pipBaseOffset = Duration.zero;
+        await _nativePip.seekTo(curPos);
+      } else {
+        await _prepareLocalMkvServer();
+        _pipBaseOffset = curPos;
+        if (_localRemuxBaseUrl != null) {
+          await _nativePip
+              .initialize('$_localRemuxBaseUrl?t=${curPos.inSeconds}');
+        }
       }
-      await _stopMkvRemuxServer();
-
-      final startPos = _positionNotifier.value;
-      _pipBaseOffset = startPos;
-      await _player.pause();
-
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      _localServer = server;
-      final port = server.port;
-
-      server.listen((HttpRequest request) async {
-        if (request.uri.path != '/stream.mp4') {
-          request.response.statusCode = HttpStatus.notFound;
-          await request.response.close();
-          return;
-        }
-
-        request.response.statusCode = HttpStatus.ok;
-        request.response.headers
-            .set(HttpHeaders.contentTypeHeader, 'video/mp4');
-        request.response.headers
-            .set(HttpHeaders.connectionHeader, 'keep-alive');
-        request.response.headers
-            .set(HttpHeaders.cacheControlHeader, 'no-cache');
-
-        if (request.method.toUpperCase() == 'HEAD') {
-          await request.response.close();
-          return;
-        }
-
-        // Ukončit případný předchozí FFmpeg probe požadavek
-        await _cancelFfmpegOnly();
-
-        final String? pipePath = await FFmpegKitConfig.registerNewFFmpegPipe();
-        if (pipePath == null) {
-          request.response.statusCode = HttpStatus.internalServerError;
-          await request.response.close();
-          return;
-        }
-        _activePipePath = pipePath;
-
-        final startSec = startPos.inSeconds;
-        final safeUrl = widget.resolved.url.replaceAll('"', '\\"');
-        final cmd =
-            '-ss $startSec -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 '
-            '-i "$safeUrl" -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k '
-            '-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof "$pipePath"';
-
-        final session = await FFmpegKit.executeAsync(cmd);
-        _activeFfmpegSession = session;
-
-        try {
-          await request.response.addStream(File(pipePath).openRead());
-          await request.response.close();
-        } catch (_) {
-          // AVPlayer spojení uzavřel předčasně
-        } finally {
-          await _closePipeSafe(pipePath);
-        }
-      });
-
-      final localUrl = 'http://127.0.0.1:$port/stream.mp4';
-      await _nativePip.initialize(localUrl);
-      await _nativePip.setAutoPipEnabled(false);
-
-      if (!mounted) {
-        await _stopMkvRemuxServer();
-        return;
-      }
-      setState(() {
-        _isSystemPipActive = true;
-        _preparingPip = false;
-      });
+      if (!mounted) return;
+      setState(() => _isSystemPipActive = true);
       await _nativePip.startPiP();
     } catch (_) {
-      await _stopMkvRemuxServer();
       if (!mounted) return;
       setState(() {
         _isSystemPipActive = false;
-        _preparingPip = false;
         _pipBaseOffset = Duration.zero;
       });
       await _player.play();
-      _showCenterToast('Remux pro PiP selhal', Icons.error_outline_rounded);
+      _enterInAppPipFallback();
     }
+  }
+
+  Future<void> _handleAirPlayButton() async {
+    HapticFeedback.lightImpact();
+    _hudTimer?.cancel();
+    final nativeShown =
+        await AudioNowPlayingService.instance.showNativeAirPlayPicker();
+    if (!nativeShown && mounted) {
+      showCupertinoModalPopup<void>(
+        context: context,
+        builder: (ctx) => CupertinoActionSheet(
+          title: const Text('AirPlay & Externí výstup'),
+          message: const Text(
+            'Vyberte AirPlay zařízení v Ovládacím centru iPhonu (přejeďte prstem z pravého horního rohu) nebo otevřete stream přímo v Outplayeru.',
+          ),
+          actions: [
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openSourcesSheet();
+              },
+              child: const Text('Přepnout do Outplayer / VLC'),
+            ),
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Zavřít'),
+          ),
+        ),
+      ).whenComplete(() {
+        if (mounted && _showControls) _resetHudTimer();
+      });
+    } else if (mounted && _showControls) {
+      _resetHudTimer();
+    }
+  }
+
+  void _openSourcesSheet() {
+    HapticFeedback.lightImpact();
+    _hudTimer?.cancel();
+    showStreamPickerSheet(
+      context,
+      widget.ctx,
+      replaceCurrentPlayer: true,
+    ).whenComplete(() {
+      if (mounted && _showControls) _resetHudTimer();
+    });
   }
 
   Future<void> _exitSystemPip({required bool resumeInApp}) async {
@@ -795,7 +879,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       await _nativePip.pause();
     } catch (_) {}
 
-    await _stopMkvRemuxServer();
+    if (!_isDirectAvPlayerStream) {
+      await _cancelFfmpegOnly();
+    }
 
     final rawTarget = _pipBaseOffset + pipPos;
     final targetPos = rawTarget < Duration.zero
@@ -811,12 +897,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (mounted) {
       setState(() {
         _isSystemPipActive = false;
-        _preparingPip = false;
         _showControls = true;
       });
     }
 
-    if (_isDirectAvPlayerStream && _pipSupported) {
+    if (_pipSupported) {
       try {
         await _nativePip.setAutoPipEnabled(true);
       } catch (_) {}
@@ -864,6 +949,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     await _cancelFfmpegOnly();
     final srv = _localServer;
     _localServer = null;
+    _localRemuxBaseUrl = null;
     if (srv != null) {
       try {
         await srv.close(force: true);
@@ -879,6 +965,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hudTimer?.cancel();
     _saveTimer?.cancel();
     _centerToastTimer?.cancel();
+    _zoomBadgeTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _sleepTimer?.cancel();
     for (final s in _subs) {
@@ -894,7 +981,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         stream: widget.stream,
         resolved: widget.resolved,
         appState: _appState,
-        boxFit: _aspectMode.boxFit,
+        videoScale: _videoScale,
         playbackSpeed: _playbackSpeed,
         volume: _volume,
         subDelaySec: _subDelaySec,
@@ -936,7 +1023,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _centerToastLabel = label;
       _centerToastIcon = icon;
     });
-    _centerToastTimer = Timer(const Duration(milliseconds: 1200), () {
+    _centerToastTimer = Timer(const Duration(milliseconds: 1100), () {
       if (mounted) {
         setState(() {
           _centerToastLabel = null;
@@ -946,18 +1033,24 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  void _setAspectMode(_AspectMode mode) {
-    if (_aspectMode == mode) return;
-    HapticFeedback.selectionClick();
-    setState(() => _aspectMode = mode);
-    _showCenterToast('Poměr stran: ${mode.label}', mode.icon);
-    if (_showControls) _resetHudTimer();
+  void _showZoomBadge(double scale, {bool autoHide = true}) {
+    _zoomBadgeTimer?.cancel();
+    final pct = (scale * 100).round();
+    final text = scale <= 1.02 ? 'Přizpůsobit (100 %)' : 'Vyplnit ($pct %)';
+    setState(() => _zoomBadgeText = text);
+    if (autoHide) {
+      _zoomBadgeTimer = Timer(const Duration(seconds: 1), () {
+        if (mounted) setState(() => _zoomBadgeText = null);
+      });
+    }
   }
 
-  void _cycleAspectMode() {
-    final values = _AspectMode.values;
-    final next = values[(_aspectMode.index + 1) % values.length];
-    _setAspectMode(next);
+  void _toggleZoomPreset() {
+    HapticFeedback.selectionClick();
+    final next = _videoScale > 1.08 ? 1.0 : 1.28;
+    setState(() => _videoScale = next);
+    _showZoomBadge(next, autoHide: true);
+    if (_showControls) _resetHudTimer();
   }
 
   void _seekRelative(int seconds, {bool showRipple = false}) {
@@ -987,16 +1080,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     final w = MediaQuery.of(context).size.width;
     if (pos == null || w <= 0) return;
 
-    if (pos.dx < w * 0.35) {
-      _seekRelative(-5, showRipple: true);
-    } else if (pos.dx > w * 0.65) {
-      _seekRelative(5, showRipple: true);
+    if (pos.dx < w / 3) {
+      _seekRelative(-10, showRipple: true);
+    } else if (pos.dx > (w * 2) / 3) {
+      _seekRelative(10, showRipple: true);
     } else {
       HapticFeedback.lightImpact();
       _player.playOrPause();
       _showCenterToast(
         _isPlaying ? 'Pozastaveno' : 'Přehrávání',
-        _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        _isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
       );
     }
   }
@@ -1011,18 +1104,20 @@ class _PlayerScreenState extends State<PlayerScreen>
     _dragStartPos = _positionNotifier.value;
     _dragStartBrightness = _brightness;
     _dragStartVolume = _volume;
-    _pinchLastScale = 1.0;
+    _pinchStartScale = _videoScale;
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
     if (_isLocked || _isSystemPipActive) return;
     final size = MediaQuery.of(context).size;
 
-    if (details.pointerCount >= 2) {
-      if (_dragAxis != _DragAxis.pinch) {
-        setState(() => _dragAxis = _DragAxis.pinch);
-      }
-      _pinchLastScale = details.scale;
+    if (details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) {
+      final nextScale = (_pinchStartScale * details.scale).clamp(1.0, 1.35);
+      setState(() {
+        _dragAxis = _DragAxis.pinch;
+        _videoScale = nextScale;
+      });
+      _showZoomBadge(nextScale, autoHide: false);
       return;
     }
 
@@ -1081,11 +1176,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       _scrubTargetNotifier.value = null;
       _player.seek(target);
     } else if (finishedAxis == _DragAxis.pinch) {
-      if (_pinchLastScale > 1.15) {
-        _setAspectMode(_AspectMode.cover);
-      } else if (_pinchLastScale < 0.85) {
-        _setAspectMode(_AspectMode.fit);
-      }
+      HapticFeedback.selectionClick();
+      final snapped = _videoScale < 1.03 ? 1.0 : _videoScale;
+      setState(() => _videoScale = snapped);
+      _showZoomBadge(snapped, autoHide: true);
     }
     setState(() => _dragAxis = _DragAxis.none);
     if (_showControls) _resetHudTimer();
@@ -1129,11 +1223,13 @@ class _PlayerScreenState extends State<PlayerScreen>
           Navigator.of(context).pop();
         }
       });
-      _showCenterToast('Časovač vypnutí: $minutes min', Icons.bedtime_rounded);
+      _showCenterToast(
+          'Časovač vypnutí: $minutes min', CupertinoIcons.moon_fill);
     } else if (atEpisodeEnd) {
-      _showCenterToast('Vypnout po konci epizody', Icons.bedtime_rounded);
+      _showCenterToast(
+          'Vypnout po konci epizody', CupertinoIcons.moon_fill);
     } else {
-      _showCenterToast('Časovač vypnut', Icons.bedtime_off_rounded);
+      _showCenterToast('Časovač vypnut', CupertinoIcons.moon);
     }
   }
 
@@ -1179,6 +1275,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       overview: nextEp.overview,
       altTitles: widget.ctx.altTitles,
       seasonEpisodes: widget.ctx.seasonEpisodes,
+      vodInfo: widget.ctx.vodInfo,
     );
     final nav = Navigator.of(context);
     nav.pop();
@@ -1217,6 +1314,44 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  String _formatLangName(String? rawLang) {
+    final l = (rawLang ?? '').trim().toLowerCase();
+    if (l.isEmpty) return '';
+    if (l == 'cs' || l == 'ces' || l == 'cze' || l == 'czech') return 'Čeština';
+    if (l == 'sk' || l == 'slk' || l == 'slo' || l == 'slovak') {
+      return 'Slovenština';
+    }
+    if (l == 'en' || l == 'eng' || l == 'english') return 'Angličtina';
+    if (l == 'de' || l == 'ger' || l == 'deu') return 'Němčina';
+    if (l == 'fr' || l == 'fra' || l == 'fre') return 'Francouzština';
+    if (l == 'es' || l == 'spa') return 'Španělština';
+    if (l == 'pl' || l == 'pol') return 'Polština';
+    return rawLang!.toUpperCase();
+  }
+
+  String _formatTrackLabel({
+    required String? title,
+    required String? language,
+    required String id,
+    required int fallbackIndex,
+    required bool isDuplicateLangWithoutTitle,
+    required String prefixFallback,
+  }) {
+    final t = (title ?? '').trim();
+    final langNice = _formatLangName(language);
+    if (t.isNotEmpty && langNice.isNotEmpty) {
+      if (t.toLowerCase() == langNice.toLowerCase()) return langNice;
+      return '$langNice • $t';
+    }
+    if (t.isNotEmpty) return t;
+    if (langNice.isNotEmpty) {
+      return isDuplicateLangWithoutTitle
+          ? '$langNice • Stopa $fallbackIndex'
+          : langNice;
+    }
+    return '$prefixFallback $id';
+  }
+
   void _openAudioAndSubtitleSheet() {
     _hudTimer?.cancel();
     showModalBottomSheet<void>(
@@ -1228,20 +1363,27 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          final isLandscape =
+              MediaQuery.of(ctx).orientation == Orientation.landscape;
+
           Widget pillBtn(String label, bool active, VoidCallback onTap) {
             return GestureDetector(
               onTap: () {
+                HapticFeedback.selectionClick();
                 onTap();
                 setModalState(() {});
               },
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
                   color: active ? Colors.white : NetflixTheme.bgElevated,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                      color: active ? Colors.white : Colors.white12),
+                    color: active ? Colors.white : NetflixTheme.borderSubtle,
+                    width: 0.7,
+                  ),
                 ),
                 child: Text(
                   label,
@@ -1255,255 +1397,366 @@ class _PlayerScreenState extends State<PlayerScreen>
             );
           }
 
-          return SafeArea(
-            child: DraggableScrollableSheet(
-              expand: false,
-              initialChildSize: 0.82,
-              minChildSize: 0.5,
-              maxChildSize: 0.94,
-              builder: (_, scrollCtrl) => ListView(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-                children: [
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  const Text(
-                    'Zvuk a titulky',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'Zvuková stopa & Zesílení dialogů',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: NetflixTheme.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      pillBtn('Hlasitost 100 %', (_volume - 100).abs() < 5,
-                          () => _setVolumePreset(100.0)),
-                      pillBtn('Zesílit 150 %', (_volume - 150).abs() < 5,
-                          () => _setVolumePreset(150.0)),
-                      pillBtn('Max 200 %', (_volume - 200).abs() < 5,
-                          () => _setVolumePreset(200.0)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ..._tracks.audio
-                      .where((tr) => tr.id != 'no' && tr.id != 'auto')
-                      .map((tr) {
-                    final selected = tr == _activeAudio;
-                    final label = [
-                      if ((tr.title ?? '').isNotEmpty) tr.title!,
-                      if ((tr.language ?? '').isNotEmpty)
-                        tr.language!.toUpperCase(),
-                    ].join(' • ');
-                    return ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        selected
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_off,
-                        color: selected
-                            ? NetflixTheme.netflixRed
-                            : Colors.white54,
-                      ),
-                      title: Text(
-                        label.isNotEmpty ? label : 'Stopa ${tr.id}',
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                      onTap: () {
-                        _player.setAudioTrack(tr);
-                        setModalState(() {});
-                      },
-                    );
-                  }),
-                  const Divider(height: 26),
-                  const Text(
-                    'Titulky',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: NetflixTheme.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      _activeSub == SubtitleTrack.no()
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_off,
-                      color: _activeSub == SubtitleTrack.no()
-                          ? NetflixTheme.netflixRed
-                          : Colors.white54,
-                    ),
-                    title: const Text('Vypnuto',
-                        style: TextStyle(color: Colors.white)),
-                    onTap: () {
-                      _player.setSubtitleTrack(SubtitleTrack.no());
-                      setModalState(() {});
-                    },
-                  ),
-                  ..._tracks.subtitle
-                      .where((tr) => tr.id != 'no' && tr.id != 'auto')
-                      .map((tr) {
-                    final selected = tr == _activeSub;
-                    final label = [
-                      if ((tr.title ?? '').isNotEmpty) tr.title!,
-                      if ((tr.language ?? '').isNotEmpty)
-                        tr.language!.toUpperCase(),
-                    ].join(' • ');
-                    return ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        selected
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_off,
-                        color: selected
-                            ? NetflixTheme.netflixRed
-                            : Colors.white54,
-                      ),
-                      title: Text(
-                        label.isNotEmpty ? label : 'Titulky ${tr.id}',
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                      onTap: () {
-                        _player.setSubtitleTrack(tr);
-                        setModalState(() {});
-                      },
-                    );
-                  }),
-                  const Divider(height: 26),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Synchronizace titulků',
+          Widget trackCheckRow({
+            required String label,
+            required bool selected,
+            required VoidCallback onTap,
+          }) {
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onTap();
+                setModalState(() {});
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                margin: const EdgeInsets.only(bottom: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? Colors.white.withValues(alpha: 0.11)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                          color: NetflixTheme.textSecondary,
+                          color: selected ? Colors.white : Colors.white70,
+                          fontSize: 14,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
                         ),
                       ),
-                      Text(
-                        '${_subDelaySec >= 0 ? '+' : ''}${_subDelaySec.toStringAsFixed(1)} s',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
+                    ),
+                    if (selected)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 10),
+                        child: Icon(
+                          CupertinoIcons.checkmark_alt,
+                          color: NetflixTheme.iosBlue,
+                          size: 19,
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      pillBtn('-0.5 s', false, () => _shiftSubDelay(-0.5)),
-                      pillBtn('-0.1 s', false, () => _shiftSubDelay(-0.1)),
-                      pillBtn('0.0 s (Reset)', _subDelaySec == 0.0,
-                          () => _shiftSubDelay(0.0)),
-                      pillBtn('+0.1 s', false, () => _shiftSubDelay(0.1)),
-                      pillBtn('+0.5 s', false, () => _shiftSubDelay(0.5)),
-                    ],
-                  ),
-                  const Divider(height: 26),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          final audioTracks = _tracks.audio
+              .where((tr) => tr.id != 'no' && tr.id != 'auto')
+              .toList();
+          final subTracks = _tracks.subtitle
+              .where((tr) => tr.id != 'no' && tr.id != 'auto')
+              .toList();
+
+          final audioLangCounts = <String, int>{};
+          for (final tr in audioTracks) {
+            final l = _formatLangName(tr.language);
+            if (l.isNotEmpty) {
+              audioLangCounts[l] = (audioLangCounts[l] ?? 0) + 1;
+            }
+          }
+
+          final subLangCounts = <String, int>{};
+          for (final tr in subTracks) {
+            final l = _formatLangName(tr.language);
+            if (l.isNotEmpty) {
+              subLangCounts[l] = (subLangCounts[l] ?? 0) + 1;
+            }
+          }
+
+          final audioSection = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Zvuková stopa & Zesílení dialogů',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: NetflixTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  pillBtn('100 %', (_volume - 100).abs() < 5,
+                      () => _setVolumePreset(100.0)),
+                  pillBtn('Zesílit 150 %', (_volume - 150).abs() < 5,
+                      () => _setVolumePreset(150.0)),
+                  pillBtn('Max 200 %', (_volume - 200).abs() < 5,
+                      () => _setVolumePreset(200.0)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (audioTracks.isEmpty)
+                const Text(
+                  'Výchozí zvuková stopa',
+                  style: TextStyle(
+                      color: NetflixTheme.textMuted, fontSize: 13),
+                )
+              else
+                ...List.generate(audioTracks.length, (i) {
+                  final tr = audioTracks[i];
+                  final langNice = _formatLangName(tr.language);
+                  final isDup = (audioLangCounts[langNice] ?? 0) > 1 &&
+                      (tr.title ?? '').trim().isEmpty;
+                  final label = _formatTrackLabel(
+                    title: tr.title,
+                    language: tr.language,
+                    id: tr.id,
+                    fallbackIndex: i + 1,
+                    isDuplicateLangWithoutTitle: isDup,
+                    prefixFallback: 'Zvuková stopa',
+                  );
+                  return trackCheckRow(
+                    label: label,
+                    selected: tr == _activeAudio,
+                    onTap: () => _player.setAudioTrack(tr),
+                  );
+                }),
+            ],
+          );
+
+          final subtitleSection = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Titulky',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: NetflixTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              trackCheckRow(
+                label: 'Vypnuto',
+                selected: _activeSub == SubtitleTrack.no(),
+                onTap: () => _player.setSubtitleTrack(SubtitleTrack.no()),
+              ),
+              ...List.generate(subTracks.length, (i) {
+                final tr = subTracks[i];
+                final langNice = _formatLangName(tr.language);
+                final isDup = (subLangCounts[langNice] ?? 0) > 1 &&
+                    (tr.title ?? '').trim().isEmpty;
+                final label = _formatTrackLabel(
+                  title: tr.title,
+                  language: tr.language,
+                  id: tr.id,
+                  fallbackIndex: i + 1,
+                  isDuplicateLangWithoutTitle: isDup,
+                  prefixFallback: 'Titulky',
+                );
+                return trackCheckRow(
+                  label: label,
+                  selected: tr == _activeSub,
+                  onTap: () => _player.setSubtitleTrack(tr),
+                );
+              }),
+              const Divider(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
                   const Text(
-                    'Vzhled titulků',
+                    'Synchronizace titulků',
                     style: TextStyle(
-                      fontSize: 14.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w800,
                       color: NetflixTheme.textSecondary,
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  const Text('Velikost písma',
-                      style: TextStyle(
-                          color: NetflixTheme.textMuted, fontSize: 12)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final entry in const [
-                        ('Malé (18)', 18.0),
-                        ('Střední (24)', 24.0),
-                        ('Velké (30)', 30.0),
-                        ('Obří (36)', 36.0),
-                      ])
-                        pillBtn(entry.$1, _subFontSize == entry.$2, () {
-                          setState(() => _subFontSize = entry.$2);
-                          _saveSubtitlePrefs();
-                        }),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Styl písma',
-                      style: TextStyle(
-                          color: NetflixTheme.textMuted, fontSize: 12)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _SubFontMode.values
-                        .map((m) => pillBtn(m.label, _subFontMode == m, () {
-                              setState(() => _subFontMode = m);
-                              _saveSubtitlePrefs();
-                            }))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Barva textu',
-                      style: TextStyle(
-                          color: NetflixTheme.textMuted, fontSize: 12)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: List.generate(
-                      _subColors.length,
-                      (i) => pillBtn(_subColorNames[i], _subColorIdx == i, () {
-                        setState(() => _subColorIdx = i);
-                        _saveSubtitlePrefs();
-                      }),
+                  Text(
+                    '${_subDelaySec >= 0 ? '+' : ''}${_subDelaySec.toStringAsFixed(1)} s',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text('Pozadí titulků',
-                      style: TextStyle(
-                          color: NetflixTheme.textMuted, fontSize: 12)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _SubBgMode.values
-                        .map((b) => pillBtn(b.label, _subBgMode == b, () {
-                              setState(() => _subBgMode = b);
-                              _saveSubtitlePrefs();
-                            }))
-                        .toList(),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  pillBtn('-0.5 s', false, () => _shiftSubDelay(-0.5)),
+                  pillBtn('-0.1 s', false, () => _shiftSubDelay(-0.1)),
+                  pillBtn('0.0 s', _subDelaySec == 0.0,
+                      () => _shiftSubDelay(0.0)),
+                  pillBtn('+0.1 s', false, () => _shiftSubDelay(0.1)),
+                  pillBtn('+0.5 s', false, () => _shiftSubDelay(0.5)),
+                ],
+              ),
+              const Divider(height: 24),
+              const Text(
+                'Vzhled titulků',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: NetflixTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text('Velikost písma',
+                  style:
+                      TextStyle(color: NetflixTheme.textMuted, fontSize: 12)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in const [
+                    ('Malé', 18.0),
+                    ('Střední', 24.0),
+                    ('Velké', 30.0),
+                    ('Obří', 36.0),
+                  ])
+                    pillBtn(entry.$1, _subFontSize == entry.$2, () {
+                      setState(() => _subFontSize = entry.$2);
+                      _saveSubtitlePrefs();
+                    }),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text('Styl & Barva',
+                  style:
+                      TextStyle(color: NetflixTheme.textMuted, fontSize: 12)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ..._SubFontMode.values
+                      .map((m) => pillBtn(m.label, _subFontMode == m, () {
+                            setState(() => _subFontMode = m);
+                            _saveSubtitlePrefs();
+                          })),
+                  ...List.generate(
+                    _subColors.length,
+                    (i) => pillBtn(_subColorNames[i], _subColorIdx == i, () {
+                      setState(() => _subColorIdx = i);
+                      _saveSubtitlePrefs();
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text('Pozadí titulků',
+                  style:
+                      TextStyle(color: NetflixTheme.textMuted, fontSize: 12)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _SubBgMode.values
+                    .map((b) => pillBtn(b.label, _subBgMode == b, () {
+                          setState(() => _subBgMode = b);
+                          _saveSubtitlePrefs();
+                        }))
+                    .toList(),
+              ),
+            ],
+          );
+
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * (isLandscape ? 0.88 : 0.82),
+              child: Column(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 10, bottom: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 16, 10),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Zvuk a titulky',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            Navigator.of(ctx).pop();
+                          },
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.xmark,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: isLandscape
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  physics: const BouncingScrollPhysics(),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 14, 14, 24),
+                                  child: audioSection,
+                                ),
+                              ),
+                              Container(
+                                width: 0.6,
+                                color: NetflixTheme.borderSubtle,
+                              ),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  physics: const BouncingScrollPhysics(),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 14, 20, 24),
+                                  child: subtitleSection,
+                                ),
+                              ),
+                            ],
+                          )
+                        : SingleChildScrollView(
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                audioSection,
+                                const Divider(height: 28),
+                                subtitleSection,
+                              ],
+                            ),
+                          ),
                   ),
                 ],
               ),
@@ -1539,7 +1792,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                   color: active ? Colors.white : NetflixTheme.bgElevated,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                      color: active ? Colors.white : Colors.white12),
+                    color: active ? Colors.white : NetflixTheme.borderSubtle,
+                    width: 0.7,
+                  ),
                 ),
                 child: Text(
                   label,
@@ -1555,7 +1810,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
           return SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+              padding: const EdgeInsets.fromLTRB(20, 10, 18, 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1564,22 +1819,55 @@ class _PlayerScreenState extends State<PlayerScreen>
                     child: Container(
                       width: 38,
                       height: 4,
-                      margin: const EdgeInsets.only(bottom: 16),
+                      margin: const EdgeInsets.only(bottom: 10),
                       decoration: BoxDecoration(
                         color: Colors.white24,
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),
                   ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Rychlost & Časovač',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          Navigator.of(ctx).pop();
+                        },
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            CupertinoIcons.xmark,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
                   const Text(
                     'Rychlost přehrávání',
                     style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: NetflixTheme.textSecondary,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -1588,16 +1876,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                             () => _setSpeed(r)))
                         .toList(),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 18),
                   const Text(
                     'Časovač vypnutí (Sleep Timer)',
                     style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: NetflixTheme.textSecondary,
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -1654,7 +1942,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         color: (color ?? Colors.white).withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(5),
         border: Border.all(
-            color: (color ?? Colors.white).withValues(alpha: 0.25), width: 0.7),
+            color: (color ?? Colors.white).withValues(alpha: 0.25), width: 0.6),
       ),
       child: Text(
         label,
@@ -1673,6 +1961,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hudTimer?.cancel();
     _saveTimer?.cancel();
     _centerToastTimer?.cancel();
+    _zoomBadgeTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _sleepTimer?.cancel();
     _pipEventSub?.cancel();
@@ -1683,6 +1972,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _subs.clear();
 
+    unawaited(WakelockPlus.disable());
+    AudioNowPlayingService.instance.clear();
     unawaited(_stopMkvRemuxServer());
     unawaited(() async {
       try {
@@ -1711,8 +2002,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final maxMs =
         _duration.inMilliseconds.toDouble().clamp(1.0, double.infinity);
 
-    // Čistá obrazovka při aktivním systémovém PiP nebo přípravě FFmpeg remuxu
-    if (_isSystemPipActive || _preparingPip) {
+    if (_isSystemPipActive) {
       return Scaffold(
         backgroundColor: Colors.black,
         body: SafeArea(
@@ -1722,73 +2012,74 @@ class _PlayerScreenState extends State<PlayerScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (_preparingPip) ...[
-                    const CircularProgressIndicator(
-                        color: NetflixTheme.netflixRed),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Připravuji systémový Obraz v obraze...',
-                      style: TextStyle(
+                  const Icon(
+                    CupertinoIcons.rectangle_on_rectangle,
+                    color: Colors.white70,
+                    size: 52,
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Přehrává se v okně Obraz v obraze',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.ctx.displayTitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: NetflixTheme.textSecondary,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  GestureDetector(
+                    onTap: _returnFromSystemPipToFullscreen,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 12),
+                      decoration: BoxDecoration(
                         color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                              CupertinoIcons.arrow_up_left_arrow_down_right,
+                              color: Colors.black,
+                              size: 17),
+                          SizedBox(width: 8),
+                          Text(
+                            'Vrátit zpět na celou obrazovku',
+                            style: TextStyle(
+                              color: Colors.black,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ] else ...[
-                    const Icon(
-                      Icons.picture_in_picture_alt_rounded,
-                      color: Colors.white70,
-                      size: 54,
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Přehrává se v okně Obraz v obraze',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      widget.ctx.displayTitle,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: NetflixTheme.textSecondary,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                    ElevatedButton.icon(
-                      onPressed: _returnFromSystemPipToFullscreen,
-                      icon: const Icon(Icons.fullscreen_rounded,
-                          color: Colors.black),
-                      label: const Text(
-                        'Vrátit zpět na celou obrazovku',
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 20, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text(
+                  ),
+                  const SizedBox(height: 12),
+                  GestureDetector(
+                    onTap: () => Navigator.of(context).pop(),
+                    child: const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text(
                         'Ukončit přehrávání',
-                        style: TextStyle(color: NetflixTheme.textSecondary),
+                        style: TextStyle(
+                          color: NetflixTheme.textSecondary,
+                          fontSize: 14,
+                        ),
                       ),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
@@ -1803,14 +2094,19 @@ class _PlayerScreenState extends State<PlayerScreen>
         fit: StackFit.expand,
         children: [
           Positioned.fill(
-            child: LayoutBuilder(
-              builder: (_, constraints) => Video(
-                controller: _controller,
-                width: constraints.maxWidth,
-                height: constraints.maxHeight,
-                fit: _aspectMode.boxFit,
-                controls: NoVideoControls,
-                subtitleViewConfiguration: _buildSubtitleConfig(),
+            child: ClipRect(
+              child: Transform.scale(
+                scale: _videoScale,
+                child: LayoutBuilder(
+                  builder: (_, constraints) => Video(
+                    controller: _controller,
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    fit: BoxFit.contain,
+                    controls: NoVideoControls,
+                    subtitleViewConfiguration: _buildSubtitleConfig(),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1858,8 +2154,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_isBuffering && _dragAxis != _DragAxis.horizontal)
             const Center(
               child: IgnorePointer(
-                child:
-                    CircularProgressIndicator(color: NetflixTheme.netflixRed),
+                child: CupertinoActivityIndicator(radius: 16),
               ),
             ),
 
@@ -1901,35 +2196,35 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: IgnorePointer(
                   child: TweenAnimationBuilder<double>(
                     key: ValueKey(_doubleTapFeedbackSec),
-                    tween: Tween(begin: 0.82, end: 1.0),
+                    tween: Tween(begin: 0.84, end: 1.0),
                     duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutBack,
+                    curve: Curves.easeOutCubic,
                     builder: (_, scale, child) =>
                         Transform.scale(scale: scale, child: child),
                     child: Container(
-                      width: 104,
-                      height: 104,
+                      width: 102,
+                      height: 102,
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.74),
                         shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white24, width: 1.2),
+                        border: Border.all(color: Colors.white24, width: 1),
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
                             _doubleTapFeedbackSec! < 0
-                                ? Icons.replay_5_rounded
-                                : Icons.forward_5_rounded,
+                                ? CupertinoIcons.gobackward_10
+                                : CupertinoIcons.goforward_10,
                             color: Colors.white,
-                            size: 36,
+                            size: 32,
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 3),
                           Text(
-                            _doubleTapFeedbackSec! < 0 ? '-5 s' : '+5 s',
+                            _doubleTapFeedbackSec! < 0 ? '-10 s' : '+10 s',
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 14,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -2011,12 +2306,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                     children: [
                       Icon(
                         _dragAxis == _DragAxis.verticalLeft
-                            ? Icons.brightness_6_rounded
+                            ? CupertinoIcons.sun_max_fill
                             : (_volume <= 1
-                                ? Icons.volume_off_rounded
-                                : Icons.volume_up_rounded),
+                                ? CupertinoIcons.speaker_slash_fill
+                                : CupertinoIcons.speaker_2_fill),
                         color: Colors.white,
-                        size: 22,
+                        size: 20,
                       ),
                       const SizedBox(width: 12),
                       SizedBox(
@@ -2052,6 +2347,50 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
+          // iOS frosted glass štítek při gestu Pinch-to-Zoom
+          if (_zoomBadgeText != null)
+            Center(
+              child: IgnorePointer(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0x9916161A),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          width: 0.7,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            CupertinoIcons.arrow_up_left_arrow_down_right,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _zoomBadgeText!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           if (_centerToastLabel != null)
             Center(
               child: IgnorePointer(
@@ -2067,7 +2406,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (_centerToastIcon != null) ...[
-                        Icon(_centerToastIcon, color: Colors.white, size: 19),
+                        Icon(_centerToastIcon, color: Colors.white, size: 18),
                         const SizedBox(width: 8),
                       ],
                       Text(
@@ -2112,6 +2451,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
+          // Horní lišta: čistě Zpět, Název+tagy, PiP, AirPlay, Zámek, Zdroje/Kvalita
           Positioned(
             top: 0,
             left: 0,
@@ -2133,10 +2473,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: Row(
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                              color: Colors.white),
-                          onPressed: () => Navigator.of(context).pop(),
+                        _TopIconBtn(
+                          icon: CupertinoIcons.chevron_back,
+                          tooltip: 'Zpět',
+                          onTap: () => Navigator.of(context).pop(),
                         ),
                         Expanded(
                           child: Row(
@@ -2165,19 +2505,20 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ],
                           ),
                         ),
-                        IconButton(
+                        _TopIconBtn(
+                          icon: CupertinoIcons.rectangle_on_rectangle,
                           tooltip: 'Obraz v obraze (PiP)',
-                          icon: const Icon(
-                              Icons.picture_in_picture_alt_rounded,
-                              color: Colors.white,
-                              size: 21),
-                          onPressed: _handlePipButton,
+                          onTap: _handlePipButton,
                         ),
-                        IconButton(
-                          tooltip: 'Zamknout dotyky',
-                          icon: const Icon(Icons.lock_open_rounded,
-                              color: Colors.white, size: 21),
-                          onPressed: () {
+                        _TopIconBtn(
+                          icon: Icons.airplay_rounded,
+                          tooltip: 'AirPlay',
+                          onTap: _handleAirPlayButton,
+                        ),
+                        _TopIconBtn(
+                          icon: CupertinoIcons.lock_open,
+                          tooltip: 'Zamknout obrazovku',
+                          onTap: () {
                             HapticFeedback.lightImpact();
                             setState(() {
                               _isLocked = true;
@@ -2185,45 +2526,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                             });
                           },
                         ),
-                        IconButton(
-                          tooltip: 'Rychlost a časovač',
-                          icon: const Icon(Icons.speed_rounded,
-                              color: Colors.white, size: 22),
-                          onPressed: _openSpeedAndSleepSheet,
-                        ),
-                        GestureDetector(
-                          onTap: _cycleAspectMode,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: Colors.white24),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(_aspectMode.icon,
-                                    color: Colors.white, size: 16),
-                                const SizedBox(width: 5),
-                                Text(
-                                  _aspectMode.label,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Zvuk a titulky',
-                          icon: const Icon(Icons.subtitles_rounded,
-                              color: Colors.white, size: 22),
-                          onPressed: _openAudioAndSubtitleSheet,
+                        _TopIconBtn(
+                          icon: CupertinoIcons.layers,
+                          tooltip: 'Zdroje / Kvalita',
+                          onTap: _openSourcesSheet,
                         ),
                       ],
                     ),
@@ -2233,6 +2539,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
+          // Středové ovládání (±10s a Play/Pause)
           Center(
             child: IgnorePointer(
               ignoring:
@@ -2247,31 +2554,37 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      iconSize: 42,
-                      color: Colors.white,
-                      icon: const Icon(Icons.replay_5_rounded),
-                      onPressed: () => _seekRelative(-5, showRipple: true),
+                    GestureDetector(
+                      onTap: () => _seekRelative(-10, showRipple: true),
+                      child: const Padding(
+                        padding: EdgeInsets.all(10),
+                        child: Icon(CupertinoIcons.gobackward_10,
+                            color: Colors.white, size: 36),
+                      ),
                     ),
                     const SizedBox(width: 34),
-                    IconButton(
-                      iconSize: 68,
-                      color: Colors.white,
-                      icon: Icon(_isPlaying
-                          ? Icons.pause_circle_filled_rounded
-                          : Icons.play_circle_filled_rounded),
-                      onPressed: () {
+                    GestureDetector(
+                      onTap: () {
                         HapticFeedback.lightImpact();
                         _player.playOrPause();
                         _resetHudTimer();
                       },
+                      child: Icon(
+                        _isPlaying
+                            ? CupertinoIcons.pause_circle_fill
+                            : CupertinoIcons.play_circle_fill,
+                        color: Colors.white,
+                        size: 66,
+                      ),
                     ),
                     const SizedBox(width: 34),
-                    IconButton(
-                      iconSize: 42,
-                      color: Colors.white,
-                      icon: const Icon(Icons.forward_5_rounded),
-                      onPressed: () => _seekRelative(5, showRipple: true),
+                    GestureDetector(
+                      onTap: () => _seekRelative(10, showRipple: true),
+                      child: const Padding(
+                        padding: EdgeInsets.all(10),
+                        child: Icon(CupertinoIcons.goforward_10,
+                            color: Colors.white, size: 36),
+                      ),
                     ),
                   ],
                 ),
@@ -2279,6 +2592,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
+          // Spodní lišta (osu + Zvuk a titulky, Rychlost, jediné Originál/Vyplnit vpravo)
           Positioned(
             bottom: 0,
             left: 0,
@@ -2385,30 +2699,84 @@ class _PlayerScreenState extends State<PlayerScreen>
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                TextButton.icon(
-                                  onPressed: _openAudioAndSubtitleSheet,
-                                  icon: const Icon(Icons.audiotrack_rounded,
-                                      color: Colors.white, size: 17),
-                                  label: const Text('Zvuk a titulky',
-                                      style: TextStyle(
-                                          color: Colors.white, fontSize: 12.5)),
+                                GestureDetector(
+                                  onTap: _openAudioAndSubtitleSheet,
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(CupertinoIcons.captions_bubble,
+                                            color: Colors.white, size: 17),
+                                        SizedBox(width: 6),
+                                        Text('Zvuk a titulky',
+                                            style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                  ),
                                 ),
-                                TextButton.icon(
-                                  onPressed: _cycleAspectMode,
-                                  icon: Icon(_aspectMode.icon,
-                                      color: Colors.white70, size: 17),
-                                  label: Text(_aspectMode.label,
-                                      style: const TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 12.5)),
+                                const SizedBox(width: 6),
+                                GestureDetector(
+                                  onTap: _openSpeedAndSleepSheet,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(CupertinoIcons.speedometer,
+                                            color: Colors.white70, size: 17),
+                                        const SizedBox(width: 5),
+                                        Text('${_playbackSpeed}x',
+                                            style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                            Text(
-                              '${_playbackSpeed}x • ${widget.stream.language}',
-                              style: const TextStyle(
-                                color: NetflixTheme.textSecondary,
-                                fontSize: 12,
+                            GestureDetector(
+                              onTap: _toggleZoomPreset,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 11, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: Colors.white24,
+                                    width: 0.7,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      CupertinoIcons
+                                          .arrow_up_left_arrow_down_right,
+                                      color: Colors.white,
+                                      size: 13.5,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _videoScale > 1.08
+                                          ? 'Vyplnit'
+                                          : 'Originál',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ],
@@ -2421,69 +2789,51 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          if (_showSkipIntroState &&
+          // Kompaktní plovoucí iOS tlačítko "Další díl" 25 s před koncem epizody
+          if (_nextEpisodeRemainingSec >= 0 &&
               !_isLocked &&
               _dragAxis == _DragAxis.none)
             Positioned(
               right: 22,
-              bottom: 94,
+              bottom: 88,
               child: SafeArea(
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    setState(() {
-                      _introSkipped = true;
-                      _showSkipIntroState = false;
-                    });
-                    _seekRelative(85);
-                  },
-                  icon: const Icon(Icons.fast_forward_rounded,
-                      color: Colors.white, size: 18),
-                  label: const Text(
-                    'Přeskočit znělku',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black.withValues(alpha: 0.78),
-                    side: const BorderSide(color: Colors.white30),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 15, vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-
-          if (_showNextEpisodeState &&
-              !_isLocked &&
-              _dragAxis == _DragAxis.none)
-            Positioned(
-              right: 22,
-              bottom: 94,
-              child: SafeArea(
-                child: ElevatedButton.icon(
-                  onPressed: _goToNextEpisode,
-                  icon:
-                      const Icon(Icons.play_arrow_rounded, color: Colors.black),
-                  label: Text(
-                    'Další díl • E${_nextEpisode!.episode.toString().padLeft(2, '0')}',
-                    style: const TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13.5,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 11),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                child: GestureDetector(
+                  onTap: _goToNextEpisode,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 15, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.4),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(CupertinoIcons.play_fill,
+                                color: Colors.black, size: 15),
+                            const SizedBox(width: 7),
+                            Text(
+                              'Další díl • ${_nextEpisodeRemainingSec}s',
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -2495,8 +2845,8 @@ class _PlayerScreenState extends State<PlayerScreen>
               top: 22,
               left: 22,
               child: SafeArea(
-                child: ElevatedButton.icon(
-                  onPressed: () {
+                child: GestureDetector(
+                  onTap: () {
                     HapticFeedback.lightImpact();
                     setState(() {
                       _isLocked = false;
@@ -2504,25 +2854,58 @@ class _PlayerScreenState extends State<PlayerScreen>
                     });
                     _resetHudTimer();
                   },
-                  icon: const Icon(Icons.lock_rounded,
-                      color: Colors.black, size: 18),
-                  label: const Text(
-                    'Odemknout',
-                    style: TextStyle(
-                        color: Colors.black, fontWeight: FontWeight.w800),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white.withValues(alpha: 0.92),
+                  child: Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 9),
-                    shape: RoundedRectangleBorder(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.92),
                       borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(CupertinoIcons.lock_fill,
+                            color: Colors.black, size: 16),
+                        SizedBox(width: 6),
+                        Text(
+                          'Odemknout',
+                          style: TextStyle(
+                              color: Colors.black, fontWeight: FontWeight.w800),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _TopIconBtn extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _TopIconBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+          child: Icon(icon, color: Colors.white, size: 21),
+        ),
       ),
     );
   }

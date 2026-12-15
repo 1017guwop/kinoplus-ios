@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
-import '../services/storage_service.dart';
 import '../theme/netflix_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -21,6 +22,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _ptEmailCtrl;
   late TextEditingController _ptPassCtrl;
   late TextEditingController _traktClientCtrl;
+
+  bool _showTmdbKey = false;
+  bool _showWsUser = false;
+  bool _showWsPass = false;
+  bool _showPtEmail = false;
+  bool _showPtPass = false;
+  bool _showTraktId = false;
 
   late bool _ptEnabled;
   late int _prefLang;
@@ -43,6 +51,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _traktVerifyUrl;
   Timer? _traktPollTimer;
   bool _initialized = false;
+
+  static const Map<int, String> _langOptions = {
+    0: 'Český dabing (CZ)',
+    1: 'Slovenský dabing (SK)',
+    2: 'Originál s titulky',
+  };
+
+  static const Map<int, String> _qualOptions = {
+    0: 'Auto (nejvyšší možná)',
+    1: '4K UHD',
+    2: '1080p Full HD',
+    3: '720p HD',
+  };
+
+  static const Map<int, String> _subModeOptions = {
+    0: 'Automaticky u cizojazyčných',
+    1: 'Vždy hledat CZ/SK titulky',
+    2: 'Vypnuto',
+  };
 
   @override
   void didChangeDependencies() {
@@ -105,18 +132,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveAndClose() async {
+    HapticFeedback.mediumImpact();
     final appState = AppStateScope.of(context);
     await appState.storage.saveAllowLandscape(_allowLandscape);
     final next = _buildSettingsFromForm(appState.settings);
     await appState.updateSettings(next);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Nastavení bylo uloženo do iPhonu')),
-    );
+    NetflixTheme.showIosToast(context, 'Nastavení bylo uloženo do iPhonu');
     Navigator.of(context).pop();
   }
 
   Future<void> _verifyWebshare() async {
+    HapticFeedback.lightImpact();
     final appState = AppStateScope.of(context);
     final draft = _buildSettingsFromForm(appState.settings);
     setState(() {
@@ -129,7 +156,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _wsStatus = '${res['username']}: ${res['info']}';
         _wsColor = res['vip'] == true
-            ? NetflixTheme.matchGreen
+            ? NetflixTheme.iosGreen
             : const Color(0xFFFACC15);
       });
     } catch (e) {
@@ -142,6 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _verifyPrehrajto() async {
+    HapticFeedback.lightImpact();
     final appState = AppStateScope.of(context);
     final draft = _buildSettingsFromForm(appState.settings);
     setState(() {
@@ -154,7 +182,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _ptStatus = res['info'].toString();
         _ptColor = res['premium'] == true
-            ? NetflixTheme.matchGreen
+            ? NetflixTheme.iosGreen
             : (res['logged_in'] == true
                 ? const Color(0xFFFACC15)
                 : NetflixTheme.netflixRed);
@@ -169,6 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _startTraktAuth() async {
+    HapticFeedback.lightImpact();
     final appState = AppStateScope.of(context);
     final draft = _buildSettingsFromForm(appState.settings);
     try {
@@ -200,315 +229,431 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _traktUserCode = null;
               _traktVerifyUrl = null;
             });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                  content: Text('Trakt.tv propojeno (${sess.username})')),
+            NetflixTheme.showIosToast(
+              context,
+              'Trakt.tv propojeno (${sess.username})',
             );
           }
         } catch (_) {}
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: NetflixTheme.netflixRed,
-        ),
+      NetflixTheme.showIosToast(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
       );
     }
+  }
+
+  void _showPickerSheet<T>({
+    required String title,
+    required T currentValue,
+    required Map<T, String> options,
+    required ValueChanged<T> onSelected,
+  }) {
+    HapticFeedback.selectionClick();
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(title),
+        actions: options.entries.map((entry) {
+          final selected = entry.key == currentValue;
+          return CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              HapticFeedback.selectionClick();
+              onSelected(entry.key);
+            },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  entry.value,
+                  style: TextStyle(
+                    color: selected ? NetflixTheme.iosBlue : Colors.white,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    fontSize: 17,
+                  ),
+                ),
+                if (selected) ...[
+                  const SizedBox(width: 8),
+                  const Icon(
+                    CupertinoIcons.checkmark_alt,
+                    color: NetflixTheme.iosBlue,
+                    size: 18,
+                  ),
+                ],
+              ],
+            ),
+          );
+        }).toList(),
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Zrušit'),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
+    final bottomPad = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
       backgroundColor: NetflixTheme.bgBlack,
       appBar: AppBar(
-        backgroundColor: NetflixTheme.bgBlack,
+        backgroundColor: NetflixTheme.bgDeep,
+        surfaceTintColor: Colors.transparent,
+        leading: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            HapticFeedback.lightImpact();
+            Navigator.of(context).pop();
+          },
+          child: const Icon(CupertinoIcons.chevron_back,
+              color: Colors.white, size: 24),
+        ),
         title: const Text('Nastavení KinoPlus'),
         actions: [
-          TextButton(
-            onPressed: _saveAndClose,
-            child: const Text(
-              'Uložit',
-              style: TextStyle(
-                color: NetflixTheme.netflixRed,
-                fontWeight: FontWeight.w800,
-                fontSize: 16,
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _saveAndClose,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Text(
+                'Uložit',
+                style: TextStyle(
+                  color: NetflixTheme.netflixRed,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16.5,
+                ),
               ),
             ),
           ),
         ],
       ),
-      body: ListView(
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
-        children: [
-          _sectionCard(
-            'Rozhraní aplikace',
-            [
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                    'Povolit otáčení celé aplikace na šířku (Landscape)'),
-                subtitle: const Text(
-                  'Kromě přehrávače se bude otáčet i celý katalog a detaily.',
-                  style: TextStyle(
-                      color: NetflixTheme.textMuted, fontSize: 12),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: ListView(
+          physics: const BouncingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            (bottomPad > 0 ? bottomPad : 20) + 28,
+          ),
+          children: [
+            _sectionCard(
+              'Rozhraní aplikace',
+              [
+                _iosSwitchRow(
+                  title: 'Povolit otáčení aplikace na šířku (Landscape)',
+                  subtitle:
+                      'Kromě přehrávače se bude otáčet i celý katalog a detaily.',
+                  value: _allowLandscape,
+                  onChanged: (v) async {
+                    setState(() => _allowLandscape = v);
+                    await appState.storage.saveAllowLandscape(v);
+                  },
                 ),
-                value: _allowLandscape,
-                onChanged: (v) async {
-                  setState(() => _allowLandscape = v);
-                  await appState.storage.saveAllowLandscape(v);
-                },
-              ),
-            ],
-          ),
-          _sectionCard(
-            'TMDB API (Katalog filmů a seriálů)',
-            [
-              _textField(
-                  _tmdbCtrl, 'TMDB API klíč (v3 nebo Read Access Token)'),
-            ],
-          ),
-          _sectionCard(
-            'Webshare.cz',
-            [
-              _textField(_wsUserCtrl, 'Uživatelské jméno nebo e-mail'),
-              const SizedBox(height: 10),
-              _textField(_wsPassCtrl, 'Heslo', obscure: true),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: _verifyWebshare,
-                    child: const Text('Ověřit Webshare VIP'),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _wsStatus,
-                      style: TextStyle(color: _wsColor, fontSize: 12.5),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          _sectionCard(
-            'Přehraj.to',
-            [
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Povolit vyhledávání na Přehraj.to'),
-                value: _ptEnabled,
-                onChanged: (v) => setState(() => _ptEnabled = v),
-              ),
-              _textField(_ptEmailCtrl, 'E-mail k Přehraj.to'),
-              const SizedBox(height: 10),
-              _textField(_ptPassCtrl, 'Heslo k Přehraj.to', obscure: true),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: _verifyPrehrajto,
-                    child: const Text('Ověřit Premium účet'),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _ptStatus,
-                      style: TextStyle(color: _ptColor, fontSize: 12.5),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          _sectionCard(
-            'Přehrávání, Jazyk a Filtry',
-            [
-              _dropdownRow<int>(
-                'Preferovaný jazyk streamů',
-                _prefLang,
-                const {
-                  0: 'Český dabing (CZ)',
-                  1: 'Slovenský dabing (SK)',
-                  2: 'Originál s titulky',
-                },
-                (v) => setState(() => _prefLang = v),
-              ),
-              const SizedBox(height: 10),
-              _dropdownRow<int>(
-                'Preferovaná kvalita',
-                _prefQual,
-                const {
-                  0: 'Auto (nejvyšší možná)',
-                  1: '4K UHD',
-                  2: '1080p Full HD',
-                  3: '720p HD',
-                },
-                (v) => setState(() => _prefQual = v),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Automaticky spustit nejlepší stream'),
-                value: _autoPlayBest,
-                onChanged: (v) => setState(() => _autoPlayBest = v),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Skrýt Dolby Vision (DoVi)'),
-                value: _filterDovi,
-                onChanged: (v) => setState(() => _filterDovi = v),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Skrýt HDR streamy'),
-                value: _filterHdr,
-                onChanged: (v) => setState(() => _filterHdr = v),
-              ),
-            ],
-          ),
-          _sectionCard(
-            'Titulky',
-            [
-              _dropdownRow<int>(
-                'Režim titulků',
-                _subMode,
-                const {
-                  0: 'Automaticky u cizojazyčných',
-                  1: 'Vždy hledat CZ/SK titulky',
-                  2: 'Vypnuto',
-                },
-                (v) => setState(() => _subMode = v),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Preferovat české titulky před slovenskými'),
-                value: _preferCzSubs,
-                onChanged: (v) => setState(() => _preferCzSubs = v),
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Automaticky hledat titulky na pozadí'),
-                value: _autoBgSubs,
-                onChanged: (v) => setState(() => _autoBgSubs = v),
-              ),
-            ],
-          ),
-          _sectionCard(
-            'Trakt.tv',
-            [
-              _textField(_traktClientCtrl,
-                  'Trakt Client ID (nepovinné – výchozí je předvyplněno)'),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Odesílat průběh přehrávání (Scrobbling)'),
-                value: _traktScrobble,
-                onChanged: (v) => setState(() => _traktScrobble = v),
-              ),
-              if (appState.traktSession != null) ...[
-                Text(
-                  'Propojeno: ${appState.traktSession!.username}',
-                  style: const TextStyle(
-                      color: NetflixTheme.matchGreen,
-                      fontWeight: FontWeight.w700),
+              ],
+            ),
+            _sectionCard(
+              'TMDB API (Katalog filmů a seriálů)',
+              [
+                _secretField(
+                  controller: _tmdbCtrl,
+                  placeholder: 'TMDB API klíč (v3 nebo Read Access Token)',
+                  visible: _showTmdbKey,
+                  onToggleVisible: () =>
+                      setState(() => _showTmdbKey = !_showTmdbKey),
                 ),
-                const SizedBox(height: 8),
+              ],
+            ),
+            _sectionCard(
+              'Webshare.cz',
+              [
+                _secretField(
+                  controller: _wsUserCtrl,
+                  placeholder: 'Uživatelské jméno nebo e-mail',
+                  visible: _showWsUser,
+                  onToggleVisible: () =>
+                      setState(() => _showWsUser = !_showWsUser),
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _wsPassCtrl,
+                  placeholder: 'Heslo k Webshare.cz',
+                  visible: _showWsPass,
+                  onToggleVisible: () =>
+                      setState(() => _showWsPass = !_showWsPass),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
-                    ElevatedButton(
-                      onPressed: () => appState.syncTrakt(),
-                      child: const Text('Synchronizovat'),
-                    ),
+                    _iosOutlineBtn('Ověřit Webshare VIP', _verifyWebshare),
                     const SizedBox(width: 10),
-                    OutlinedButton(
-                      onPressed: () => appState.setTraktSession(null),
-                      child: const Text('Odpojit'),
+                    Expanded(
+                      child: Text(
+                        _wsStatus,
+                        style: TextStyle(color: _wsColor, fontSize: 12.5),
+                      ),
                     ),
                   ],
                 ),
-              ] else
-                ElevatedButton(
-                  onPressed: _startTraktAuth,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: NetflixTheme.netflixRed,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text('Propojit s Trakt.tv'),
+              ],
+            ),
+            _sectionCard(
+              'Přehraj.to',
+              [
+                _iosSwitchRow(
+                  title: 'Povolit vyhledávání na Přehraj.to',
+                  value: _ptEnabled,
+                  onChanged: (v) => setState(() => _ptEnabled = v),
                 ),
-              if (_traktUserCode != null) ...[
+                const Divider(height: 18),
+                _secretField(
+                  controller: _ptEmailCtrl,
+                  placeholder: 'E-mail k Přehraj.to',
+                  visible: _showPtEmail,
+                  onToggleVisible: () =>
+                      setState(() => _showPtEmail = !_showPtEmail),
+                ),
+                const SizedBox(height: 10),
+                _secretField(
+                  controller: _ptPassCtrl,
+                  placeholder: 'Heslo k Přehraj.to',
+                  visible: _showPtPass,
+                  onToggleVisible: () =>
+                      setState(() => _showPtPass = !_showPtPass),
+                ),
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.black38,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.white24),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          if (_traktVerifyUrl != null) {
-                            launchUrl(Uri.parse(_traktVerifyUrl!),
-                                mode: LaunchMode.externalApplication);
-                          }
-                        },
-                        child: Text(
-                          'Otevřít $_traktVerifyUrl a zadat kód:',
-                          style: const TextStyle(
-                              color: Colors.lightBlueAccent,
-                              decoration: TextDecoration.underline),
-                        ),
+                Row(
+                  children: [
+                    _iosOutlineBtn('Ověřit Premium účet', _verifyPrehrajto),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _ptStatus,
+                        style: TextStyle(color: _ptColor, fontSize: 12.5),
                       ),
-                      const SizedBox(height: 6),
-                      SelectableText(
-                        _traktUserCode!,
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 3,
-                          color: NetflixTheme.matchGreen,
-                        ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            _sectionCard(
+              'Přehrávání, Jazyk a Filtry',
+              [
+                _iosPickerRow<int>(
+                  label: 'Preferovaný jazyk streamů',
+                  value: _prefLang,
+                  options: _langOptions,
+                  onChanged: (v) => setState(() => _prefLang = v),
+                ),
+                const Divider(height: 18),
+                _iosPickerRow<int>(
+                  label: 'Preferovaná kvalita',
+                  value: _prefQual,
+                  options: _qualOptions,
+                  onChanged: (v) => setState(() => _prefQual = v),
+                ),
+                const Divider(height: 18),
+                _iosSwitchRow(
+                  title: 'Automaticky spustit nejlepší stream',
+                  value: _autoPlayBest,
+                  onChanged: (v) => setState(() => _autoPlayBest = v),
+                ),
+                const Divider(height: 18),
+                _iosSwitchRow(
+                  title: 'Skrýt Dolby Vision (DoVi)',
+                  value: _filterDovi,
+                  onChanged: (v) => setState(() => _filterDovi = v),
+                ),
+                const Divider(height: 18),
+                _iosSwitchRow(
+                  title: 'Skrýt HDR streamy',
+                  value: _filterHdr,
+                  onChanged: (v) => setState(() => _filterHdr = v),
+                ),
+              ],
+            ),
+            _sectionCard(
+              'Titulky',
+              [
+                _iosPickerRow<int>(
+                  label: 'Režim titulků',
+                  value: _subMode,
+                  options: _subModeOptions,
+                  onChanged: (v) => setState(() => _subMode = v),
+                ),
+                const Divider(height: 18),
+                _iosSwitchRow(
+                  title: 'Preferovat české titulky před slovenskými',
+                  value: _preferCzSubs,
+                  onChanged: (v) => setState(() => _preferCzSubs = v),
+                ),
+                const Divider(height: 18),
+                _iosSwitchRow(
+                  title: 'Automaticky hledat titulky na pozadí',
+                  value: _autoBgSubs,
+                  onChanged: (v) => setState(() => _autoBgSubs = v),
+                ),
+              ],
+            ),
+            _sectionCard(
+              'Trakt.tv',
+              [
+                _secretField(
+                  controller: _traktClientCtrl,
+                  placeholder:
+                      'Trakt Client ID (nepovinné – výchozí je předvyplněno)',
+                  visible: _showTraktId,
+                  onToggleVisible: () =>
+                      setState(() => _showTraktId = !_showTraktId),
+                ),
+                const Divider(height: 20),
+                _iosSwitchRow(
+                  title: 'Odesílat průběh přehrávání (Scrobbling)',
+                  value: _traktScrobble,
+                  onChanged: (v) => setState(() => _traktScrobble = v),
+                ),
+                const SizedBox(height: 12),
+                if (appState.traktSession != null) ...[
+                  Text(
+                    'Propojeno: ${appState.traktSession!.username}',
+                    style: const TextStyle(
+                      color: NetflixTheme.iosGreen,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      _iosPrimarySmallBtn(
+                        'Synchronizovat',
+                        () {
+                          HapticFeedback.lightImpact();
+                          appState.syncTrakt();
+                        },
+                      ),
+                      const SizedBox(width: 10),
+                      _iosOutlineBtn(
+                        'Odpojit',
+                        () {
+                          HapticFeedback.lightImpact();
+                          appState.setTraktSession(null);
+                        },
                       ),
                     ],
                   ),
-                ),
+                ] else
+                  _iosPrimarySmallBtn(
+                    'Propojit s Trakt.tv',
+                    _startTraktAuth,
+                    color: NetflixTheme.netflixRed,
+                  ),
+                if (_traktUserCode != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: NetflixTheme.bgDeep,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: NetflixTheme.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            if (_traktVerifyUrl != null) {
+                              launchUrl(Uri.parse(_traktVerifyUrl!),
+                                  mode: LaunchMode.externalApplication);
+                            }
+                          },
+                          child: Text(
+                            'Otevřít $_traktVerifyUrl a zadat kód:',
+                            style: const TextStyle(
+                              color: NetflixTheme.iosBlue,
+                              decoration: TextDecoration.underline,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          _traktUserCode!,
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 3,
+                            color: NetflixTheme.iosGreen,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: () async {
-              await appState.clearAllCaches();
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('Mezipaměť aplikace byla vymazána')),
-              );
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white70,
-              side: const BorderSide(color: Colors.white24),
             ),
-            child: const Text('Vymazat lokální mezipaměť'),
-          ),
-          const SizedBox(height: 12),
-          ElevatedButton(
-            onPressed: _saveAndClose,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: NetflixTheme.netflixRed,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
+            const SizedBox(height: 4),
+            GestureDetector(
+              onTap: () async {
+                HapticFeedback.lightImpact();
+                await appState.clearAllCaches();
+                if (!mounted) return;
+                NetflixTheme.showIosToast(
+                    context, 'Mezipaměť aplikace byla vymazána');
+              },
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                decoration: BoxDecoration(
+                  color: NetflixTheme.bgElevated,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: NetflixTheme.borderSubtle, width: 0.7),
+                ),
+                alignment: Alignment.center,
+                child: const Text(
+                  'Vymazat lokální mezipaměť',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ),
-            child: const Text('Uložit nastavení',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-          ),
-        ],
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: _saveAndClose,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                  color: NetflixTheme.netflixRed,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: const Text(
+                  'Uložit nastavení',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15.5,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -516,11 +661,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _sectionCard(String title, List<Widget> children) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: NetflixTheme.bgElevated,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: NetflixTheme.borderSubtle),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: NetflixTheme.borderSubtle, width: 0.7),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -530,7 +675,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: const TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.w800,
-              fontSize: 15,
+              fontSize: 15.5,
+              letterSpacing: -0.2,
             ),
           ),
           const SizedBox(height: 12),
@@ -540,69 +686,206 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _textField(TextEditingController ctrl, String label,
-      {bool obscure = false}) {
-    return TextField(
-      controller: ctrl,
-      obscureText: obscure,
+  Widget _iosSwitchRow({
+    required String title,
+    String? subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              if (subtitle != null && subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: NetflixTheme.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        CupertinoSwitch(
+          value: value,
+          activeTrackColor: NetflixTheme.iosGreen,
+          onChanged: (v) {
+            HapticFeedback.selectionClick();
+            onChanged(v);
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _secretField({
+    required TextEditingController controller,
+    required String placeholder,
+    required bool visible,
+    required VoidCallback onToggleVisible,
+  }) {
+    return CupertinoTextField(
+      controller: controller,
+      obscureText: !visible,
       autocorrect: false,
       enableSuggestions: false,
-      style: const TextStyle(color: Colors.white, fontSize: 14),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle:
-            const TextStyle(color: NetflixTheme.textSecondary, fontSize: 13),
-        filled: true,
-        fillColor: Colors.black45,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide.none,
+      placeholder: placeholder,
+      placeholderStyle: const TextStyle(
+        color: NetflixTheme.textMuted,
+        fontSize: 13.5,
+      ),
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 14,
+      ),
+      cursorColor: NetflixTheme.netflixRed,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      decoration: BoxDecoration(
+        color: NetflixTheme.bgDeep,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: NetflixTheme.borderSubtle,
+          width: 0.7,
         ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      ),
+      suffix: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onToggleVisible();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          child: Icon(
+            visible ? CupertinoIcons.eye_slash_fill : CupertinoIcons.eye_fill,
+            color: NetflixTheme.textSecondary,
+            size: 18,
+          ),
+        ),
       ),
     );
   }
 
-  Widget _dropdownRow<T>(
-    String label,
-    T value,
-    Map<T, String> options,
-    ValueChanged<T> onChanged,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
+  Widget _iosPickerRow<T>({
+    required String label,
+    required T value,
+    required Map<T, String> options,
+    required ValueChanged<T> onChanged,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _showPickerSheet<T>(
+        title: label,
+        currentValue: value,
+        options: options,
+        onSelected: onChanged,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    options[value] ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: NetflixTheme.textSecondary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                const Icon(
+                  CupertinoIcons.chevron_up_chevron_down,
+                  color: NetflixTheme.textMuted,
+                  size: 14,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _iosOutlineBtn(String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.16),
+            width: 0.7,
+          ),
+        ),
+        child: Text(
           label,
-          style:
-              const TextStyle(color: NetflixTheme.textSecondary, fontSize: 13),
-        ),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: Colors.black45,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: DropdownButton<T>(
-            isExpanded: true,
-            value: value,
-            dropdownColor: NetflixTheme.bgElevated,
-            underline: const SizedBox.shrink(),
-            style: const TextStyle(color: Colors.white, fontSize: 14),
-            items: options.entries
-                .map((e) => DropdownMenuItem<T>(
-                      value: e.key,
-                      child: Text(e.value),
-                    ))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) onChanged(v);
-            },
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
           ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _iosPrimarySmallBtn(
+    String label,
+    VoidCallback onTap, {
+    Color color = Colors.white,
+  }) {
+    final isWhite = color == Colors.white;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9.5),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isWhite ? Colors.black : Colors.white,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     );
   }
 }

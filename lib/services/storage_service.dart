@@ -4,6 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 
+class _MemCacheEntry {
+  final Map<String, dynamic> data;
+  final int expiresAtMs;
+  const _MemCacheEntry(this.data, this.expiresAtMs);
+}
+
 class StorageService {
   static const _kSettings = 'kinoplus_settings_v1';
   static const _kWatchlist = 'kinoplus_watchlist_v1';
@@ -15,7 +21,7 @@ class StorageService {
   static const _kWatchedEpisodes = 'kinoplus_watched_episodes_v1';
   static const _kAllowLandscape = 'kinoplus_allow_landscape_v1';
 
-  static const _kTmdbCache = 'kinoplus_tmdb_cache_v1';
+  static const _kTmdbCache = 'kinoplus_tmdb_cache_v2';
   static const _kTmdbListCache = 'kinoplus_tmdb_list_cache_v1';
   static const _kTmdbPersonCache = 'kinoplus_tmdb_person_cache_v1';
   static const _kWsBadgeCache = 'kinoplus_ws_badge_cache_v1';
@@ -29,10 +35,39 @@ class StorageService {
   late final SharedPreferences _prefs;
 
   final Map<String, Map<String, dynamic>> _memCaches = {};
+  final Map<String, _MemCacheEntry> _apiShortTtlCache = {};
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     allowLandscapeNotifier.value = _prefs.getBool(_kAllowLandscape) ?? false;
+  }
+
+  Map<String, dynamic>? getApiMemCache(String key) {
+    final entry = _apiShortTtlCache[key];
+    if (entry == null) return null;
+    if (DateTime.now().millisecondsSinceEpoch > entry.expiresAtMs) {
+      _apiShortTtlCache.remove(key);
+      return null;
+    }
+    return entry.data;
+  }
+
+  void setApiMemCache(
+    String key,
+    Map<String, dynamic> data, {
+    Duration ttl = const Duration(minutes: 5),
+  }) {
+    if (_apiShortTtlCache.length > 250) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _apiShortTtlCache.removeWhere((_, v) => now > v.expiresAtMs);
+      if (_apiShortTtlCache.length > 250) {
+        _apiShortTtlCache.remove(_apiShortTtlCache.keys.first);
+      }
+    }
+    _apiShortTtlCache[key] = _MemCacheEntry(
+      data,
+      DateTime.now().millisecondsSinceEpoch + ttl.inMilliseconds,
+    );
   }
 
   bool loadAllowLandscape() {
@@ -47,7 +82,8 @@ class StorageService {
     await applyPreferredOrientation();
   }
 
-  static Future<void> applyPreferredOrientation({bool forceLandscape = false}) {
+  static Future<void> applyPreferredOrientation(
+      {bool forceLandscape = false}) {
     if (forceLandscape) {
       return SystemChrome.setPreferredOrientations(const [
         DeviceOrientation.landscapeLeft,
@@ -284,6 +320,7 @@ class StorageService {
 
   Future<void> clearAllCaches() async {
     _memCaches.clear();
+    _apiShortTtlCache.clear();
     await Future.wait([
       _prefs.remove(_kTmdbCache),
       _prefs.remove(_kTmdbListCache),

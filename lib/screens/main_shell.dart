@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -57,7 +58,7 @@ class _MainShellState extends State<MainShell> {
     if (session == null || !mounted) return;
     HapticFeedback.mediumImpact();
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      CupertinoPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => PlayerScreen(
           ctx: session.ctx,
@@ -91,7 +92,7 @@ class _MainShellState extends State<MainShell> {
     final double curY = (_pipDragOffset?.dy ?? snapY).clamp(minY, maxY);
 
     return Scaffold(
-      backgroundColor: const Color(0xFF000000),
+      backgroundColor: NetflixTheme.bgBlack,
       extendBody: true,
       body: Stack(
         children: [
@@ -99,30 +100,29 @@ class _MainShellState extends State<MainShell> {
             index: _tabIndex,
             children: [
               ColoredBox(
-                color: const Color(0xFF000000),
+                color: NetflixTheme.bgBlack,
                 child: HomeScreen(onOpenSearchTab: () => _switchTab(2)),
               ),
               const ColoredBox(
-                color: Color(0xFF000000),
+                color: NetflixTheme.bgBlack,
                 child: NewsHotScreen(),
               ),
               const ColoredBox(
-                color: Color(0xFF000000),
+                color: NetflixTheme.bgBlack,
                 child: SearchScreen(),
               ),
               const ColoredBox(
-                color: Color(0xFF000000),
+                color: NetflixTheme.bgBlack,
                 child: MyNetflixScreen(),
               ),
             ],
           ),
-
           if (pipSession != null)
             AnimatedPositioned(
               duration: _pipDragOffset == null
                   ? const Duration(milliseconds: 280)
                   : Duration.zero,
-              curve: Curves.easeOutQuart,
+              curve: Curves.easeOutCubic,
               left: curX,
               top: curY,
               width: pipW,
@@ -161,7 +161,7 @@ class _MainShellState extends State<MainShell> {
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: Colors.white.withValues(alpha: 0.24),
-                      width: 1,
+                      width: 0.8,
                     ),
                     boxShadow: [
                       BoxShadow(
@@ -193,7 +193,8 @@ class _MainShellState extends State<MainShell> {
                                   top: 4,
                                   left: 4,
                                   child: _pipBtn(
-                                    Icons.open_in_full_rounded,
+                                    CupertinoIcons
+                                        .arrow_up_left_arrow_down_right,
                                     _maximizePip,
                                   ),
                                 ),
@@ -201,19 +202,19 @@ class _MainShellState extends State<MainShell> {
                                   top: 4,
                                   right: 4,
                                   child: _pipBtn(
-                                    Icons.close_rounded,
+                                    CupertinoIcons.xmark,
                                     () => PipController.instance.closePip(),
                                   ),
                                 ),
                                 Center(
                                   child: _pipBtn(
                                     PipController.instance.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
+                                        ? CupertinoIcons.pause_fill
+                                        : CupertinoIcons.play_fill,
                                     () => PipController.instance
                                         .togglePlayPause(),
-                                    size: 28,
-                                    pad: 8,
+                                    size: 24,
+                                    pad: 9,
                                   ),
                                 ),
                               ],
@@ -234,26 +235,31 @@ class _MainShellState extends State<MainShell> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(28),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
             child: Container(
-              height: 64,
+              height: 62,
               decoration: BoxDecoration(
                 color: const Color(0xCC121216),
                 borderRadius: BorderRadius.circular(28),
                 border: Border.all(
                   color: Colors.white.withValues(alpha: 0.12),
-                  width: 0.8,
+                  width: 0.7,
                 ),
               ),
               child: Row(
                 children: [
-                  _navItem(0, Icons.home_outlined, Icons.home_rounded, 'Domů'),
-                  _navItem(1, Icons.local_fire_department_outlined,
-                      Icons.local_fire_department_rounded, 'Novinky'),
                   _navItem(
-                      2, Icons.search_rounded, Icons.search_rounded, 'Hledat'),
-                  _navItem(3, Icons.person_outline_rounded,
-                      Icons.person_rounded, 'Můj Netflix'),
+                      0, CupertinoIcons.house, CupertinoIcons.house_fill, 'Domů'),
+                  _navItem(1, CupertinoIcons.flame, CupertinoIcons.flame_fill,
+                      'Novinky'),
+                  _navItem(2, CupertinoIcons.search, CupertinoIcons.search,
+                      'Hledat'),
+                  _navItem(
+                    3,
+                    CupertinoIcons.person_crop_circle,
+                    CupertinoIcons.person_crop_circle_fill,
+                    'Můj profil',
+                  ),
                 ],
               ),
             ),
@@ -266,7 +272,7 @@ class _MainShellState extends State<MainShell> {
   Widget _pipBtn(
     IconData icon,
     VoidCallback onTap, {
-    double size = 18,
+    double size = 16,
     double pad = 6,
   }) {
     return GestureDetector(
@@ -297,9 +303,9 @@ class _MainShellState extends State<MainShell> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             AnimatedScale(
-              scale: active ? 1.12 : 1.0,
+              scale: active ? 1.08 : 1.0,
               duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutQuart,
+              curve: Curves.easeOutCubic,
               child: Icon(
                 active ? activeIcon : icon,
                 color: active ? Colors.white : NetflixTheme.textMuted,
@@ -313,8 +319,8 @@ class _MainShellState extends State<MainShell> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: active ? Colors.white : NetflixTheme.textMuted,
-                fontSize: 10,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                fontSize: 10.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                 letterSpacing: -0.1,
               ),
             ),

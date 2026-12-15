@@ -1,7 +1,53 @@
 import 'dart:convert';
 
 const String kDefaultDeviceUuid = 'a7b8c9d0-4e5f-4a1b-9c2d-8e7f6a5b4c3d';
-const String kDefaultTraktClientId = 'jDqTydgrO1NtN2py17wi8Ng4kcIEiCEHfwXEP0QBb_Q';
+const String kDefaultTraktClientId =
+    'jDqTydgrO1NtN2py17wi8Ng4kcIEiCEHfwXEP0QBb_Q';
+
+class VodInfo {
+  final bool isOnVod;
+  final String vodDate; // YYYY-MM-DD
+  final String vodLabel;
+
+  const VodInfo({
+    required this.isOnVod,
+    this.vodDate = '',
+    this.vodLabel = '',
+  });
+
+  String get formattedDateFull {
+    if (vodDate.isEmpty) return '';
+    final parts = vodDate.split('-');
+    if (parts.length != 3) return vodDate;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (y == null || m == null || d == null) return vodDate;
+    return '$d. $m. $y';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'is_on_vod': isOnVod,
+        'vod_date': vodDate,
+        'vod_label': vodLabel,
+      };
+
+  factory VodInfo.fromJson(Map<String, dynamic> json) => VodInfo(
+        isOnVod: json['is_on_vod'] == true,
+        vodDate: (json['vod_date'] ?? '').toString(),
+        vodLabel: (json['vod_label'] ?? '').toString(),
+      );
+
+  static VodInfo? tryParse(dynamic raw) {
+    if (raw is Map<String, dynamic>) return VodInfo.fromJson(raw);
+    if (raw is Map) {
+      return VodInfo.fromJson(
+        raw.map((k, v) => MapEntry(k.toString(), v)),
+      );
+    }
+    return null;
+  }
+}
 
 class AppSettings {
   final String tmdbApiKey;
@@ -56,8 +102,9 @@ class AppSettings {
 
   bool get hasTmdbKey => tmdbApiKey.trim().isNotEmpty;
 
-  String get effectiveTraktClientId =>
-      traktClientId.trim().isNotEmpty ? traktClientId.trim() : kDefaultTraktClientId;
+  String get effectiveTraktClientId => traktClientId.trim().isNotEmpty
+      ? traktClientId.trim()
+      : kDefaultTraktClientId;
 
   String get effectiveDeviceUuid =>
       deviceUuid.trim().length >= 16 ? deviceUuid.trim() : kDefaultDeviceUuid;
@@ -184,6 +231,7 @@ class MediaItem {
   final double rating;
   final List<String> langTags;
   final bool hasCzDub;
+  final VodInfo? vodInfo;
 
   // Epizoda / historie přehrávání
   final int? season;
@@ -225,6 +273,7 @@ class MediaItem {
     this.rating = 0.0,
     this.langTags = const [],
     this.hasCzDub = false,
+    this.vodInfo,
     this.season,
     this.episode,
     this.episodeTitle = '',
@@ -251,6 +300,16 @@ class MediaItem {
   String get bestPoster =>
       poster.isNotEmpty ? poster : (landscape.isNotEmpty ? landscape : fanart);
 
+  bool get showCatalogVodBadge {
+    if (mediaType != 'movie' || vodInfo == null || !vodInfo!.isOnVod) {
+      return false;
+    }
+    final y = int.tryParse(year.trim());
+    if (y == null) return false;
+    final curY = DateTime.now().year;
+    return y >= curY - 1;
+  }
+
   MediaItem copyWith({
     int? id,
     String? mediaType,
@@ -271,6 +330,7 @@ class MediaItem {
     double? rating,
     List<String>? langTags,
     bool? hasCzDub,
+    VodInfo? vodInfo,
     int? season,
     int? episode,
     String? episodeTitle,
@@ -308,6 +368,7 @@ class MediaItem {
       rating: rating ?? this.rating,
       langTags: langTags ?? this.langTags,
       hasCzDub: hasCzDub ?? this.hasCzDub,
+      vodInfo: vodInfo ?? this.vodInfo,
       season: season ?? this.season,
       episode: episode ?? this.episode,
       episodeTitle: episodeTitle ?? this.episodeTitle,
@@ -347,6 +408,7 @@ class MediaItem {
         'rating': rating,
         'lang_tags': langTags,
         'has_cz_dub': hasCzDub,
+        if (vodInfo != null) 'vod_info': vodInfo!.toJson(),
         'season': season,
         'episode': episode,
         'episode_title': episodeTitle,
@@ -388,6 +450,7 @@ class MediaItem {
       rating: double.tryParse(json['rating']?.toString() ?? '0') ?? 0.0,
       langTags: List<String>.from((json['lang_tags'] ?? const []) as List),
       hasCzDub: json['has_cz_dub'] == true,
+      vodInfo: VodInfo.tryParse(json['vod_info']),
       season: json['season'] != null
           ? int.tryParse(json['season'].toString())
           : null,
@@ -546,6 +609,7 @@ class RawFileEntry {
   final String type;
   final String source; // 'webshare' | 'prehrajto'
   final String ptPath;
+  final DateTime? uploadedAt;
 
   const RawFileEntry({
     required this.ident,
@@ -557,6 +621,7 @@ class RawFileEntry {
     this.type = '',
     this.source = 'webshare',
     this.ptPath = '',
+    this.uploadedAt,
   });
 }
 
@@ -584,6 +649,9 @@ class StreamItem {
   final String source;
   final String ptPath;
   final bool isSampleFallback;
+  final DateTime? uploadedAt;
+  final bool isPreVodSuspect;
+  final bool isPostVodVerified;
 
   const StreamItem({
     required this.ident,
@@ -609,9 +677,17 @@ class StreamItem {
     this.source = 'webshare',
     this.ptPath = '',
     this.isSampleFallback = false,
+    this.uploadedAt,
+    this.isPreVodSuspect = false,
+    this.isPostVodVerified = false,
   });
 
-  StreamItem copyWith({bool? isSampleFallback}) {
+  StreamItem copyWith({
+    bool? isSampleFallback,
+    bool? isPreVodSuspect,
+    bool? isPostVodVerified,
+    DateTime? uploadedAt,
+  }) {
     return StreamItem(
       ident: ident,
       name: name,
@@ -636,6 +712,9 @@ class StreamItem {
       source: source,
       ptPath: ptPath,
       isSampleFallback: isSampleFallback ?? this.isSampleFallback,
+      uploadedAt: uploadedAt ?? this.uploadedAt,
+      isPreVodSuspect: isPreVodSuspect ?? this.isPreVodSuspect,
+      isPostVodVerified: isPostVodVerified ?? this.isPostVodVerified,
     );
   }
 }
@@ -675,6 +754,7 @@ class PlayContext {
   final String overview;
   final List<String> altTitles;
   final List<TvEpisode> seasonEpisodes;
+  final VodInfo? vodInfo;
 
   const PlayContext({
     required this.mediaType,
@@ -695,6 +775,7 @@ class PlayContext {
     this.overview = '',
     this.altTitles = const [],
     this.seasonEpisodes = const [],
+    this.vodInfo,
   });
 
   factory PlayContext.fromMediaItem(
@@ -711,7 +792,8 @@ class PlayContext {
       tmdbId: item.id,
       imdbId: item.imdbId,
       titleCs: item.title,
-      titleOrig: item.originalTitle.isNotEmpty ? item.originalTitle : item.title,
+      titleOrig:
+          item.originalTitle.isNotEmpty ? item.originalTitle : item.title,
       year: item.year,
       season: season ?? item.season,
       episode: episode ?? item.episode,
@@ -727,6 +809,7 @@ class PlayContext {
       overview: item.overview,
       altTitles: item.altTitles,
       seasonEpisodes: seasonEpisodes,
+      vodInfo: item.vodInfo,
     );
   }
 

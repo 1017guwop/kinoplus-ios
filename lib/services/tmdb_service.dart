@@ -76,25 +76,34 @@ class TmdbService {
     String tmdbPath, {
     Map<String, String>? queryParams,
     bool useListCache = true,
+    bool useMemTtlCache = true,
   }) async {
     final apiKey = settings.tmdbApiKey.trim();
     if (apiKey.isEmpty) {
       throw Exception('Zadejte TMDB API klíč v nastavení.');
     }
 
+    final memKey = _buildListCacheKey(tmdbPath, queryParams);
+    if (useMemTtlCache) {
+      final memHit = _storage.getApiMemCache(memKey);
+      if (memHit != null) return memHit;
+    }
+
     final canCache = useListCache && !_detailPathRe.hasMatch(tmdbPath);
-    String? cacheKey;
     Map<String, dynamic>? listCache;
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
     if (canCache) {
-      cacheKey = _buildListCacheKey(tmdbPath, queryParams);
       listCache = _storage.loadTmdbListCache();
-      final entry = listCache[cacheKey];
+      final entry = listCache[memKey];
       if (entry is Map<String, dynamic> &&
           ((entry['expires_at'] as num?)?.toInt() ?? 0) > nowSec &&
           entry['data'] is Map<String, dynamic>) {
-        return Map<String, dynamic>.from(entry['data'] as Map);
+        final cachedMap = Map<String, dynamic>.from(entry['data'] as Map);
+        if (useMemTtlCache) {
+          _storage.setApiMemCache(memKey, cachedMap);
+        }
+        return cachedMap;
       }
     }
 
@@ -115,8 +124,11 @@ class TmdbService {
         options: Options(headers: headers),
       );
       final payload = resp.data ?? const <String, dynamic>{};
-      if (canCache && listCache != null && cacheKey != null) {
-        listCache[cacheKey] = {
+      if (useMemTtlCache) {
+        _storage.setApiMemCache(memKey, payload);
+      }
+      if (canCache && listCache != null) {
+        listCache[memKey] = {
           'expires_at': nowSec + listCacheTtlSec,
           'data': payload,
         };
@@ -130,6 +142,89 @@ class TmdbService {
       throw Exception(
           'TMDB chyba (${e.response?.statusCode ?? e.message ?? "síť"})');
     }
+  }
+
+  static VodInfo? parseVodInfo(
+    Map<String, dynamic> details, {
+    String mediaType = 'movie',
+  }) {
+    if (mediaType != 'movie') return null;
+
+    final relDates = details['release_dates'];
+    final results =
+        (relDates is Map ? relDates['results'] : null) as List<dynamic>? ??
+            const [];
+
+    const preferredRegions = ['US', 'CZ', 'SK', 'GB'];
+    final preferredDates = <DateTime>[];
+    final anyDates = <DateTime>[];
+
+    for (final regionEntry in results.whereType<Map>()) {
+      final iso = (regionEntry['iso_3166_1'] ?? '').toString().toUpperCase();
+      final isPref = preferredRegions.contains(iso);
+      final entries = regionEntry['release_dates'];
+      if (entries is! List) continue;
+
+      for (final rd in entries.whereType<Map>()) {
+        final type = int.tryParse((rd['type'] ?? '0').toString()) ?? 0;
+        if (type != 4 && type != 5) continue; // 4 = Digital/VOD, 5 = Physical
+        final rawDate = (rd['release_date'] ?? '').toString().trim();
+        if (rawDate.length < 10) continue;
+        final dateOnlyStr = rawDate.substring(0, 10);
+        final dt = DateTime.tryParse(dateOnlyStr);
+        if (dt == null) continue;
+        final normalized = DateTime(dt.year, dt.month, dt.day);
+        if (isPref) {
+          preferredDates.add(normalized);
+        } else {
+          anyDates.add(normalized);
+        }
+      }
+    }
+
+    final pool = preferredDates.isNotEmpty ? preferredDates : anyDates;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    if (pool.isNotEmpty) {
+      pool.sort();
+      final earliest = pool.first;
+      final isoDate =
+          '${earliest.year}-${earliest.month.toString().padLeft(2, '0')}-${earliest.day.toString().padLeft(2, '0')}';
+      if (!earliest.isAfter(today)) {
+        return VodInfo(
+          isOnVod: true,
+          vodDate: isoDate,
+          vodLabel: 'Na VOD',
+        );
+      } else {
+        final dateLabel = earliest.year == now.year
+            ? '${earliest.day}. ${earliest.month}.'
+            : '${earliest.day}. ${earliest.month}. ${earliest.year}';
+        return VodInfo(
+          isOnVod: false,
+          vodDate: isoDate,
+          vodLabel: 'VOD od $dateLabel',
+        );
+      }
+    }
+
+    // Pokud nejsou záznamy type 4/5, posoudíme dle data premiéry v kinech
+    final relStr = (details['release_date'] ?? '').toString().trim();
+    if (relStr.length >= 10) {
+      final relDt = DateTime.tryParse(relStr.substring(0, 10));
+      if (relDt != null) {
+        final diffDays = today.difference(relDt).inDays;
+        if (diffDays <= 240) {
+          return const VodInfo(
+            isOnVod: false,
+            vodDate: '',
+            vodLabel: 'Pouze v kinech',
+          );
+        }
+      }
+    }
+    return null;
   }
 
   static String selectBestTmdbLogo(
@@ -166,8 +261,10 @@ class TmdbService {
       final rA = langRank(a['iso_639_1']);
       final rB = langRank(b['iso_639_1']);
       if (rA != rB) return rB.compareTo(rA);
-      final pngA = a['file_path'].toString().toLowerCase().endsWith('.png') ? 1 : 0;
-      final pngB = b['file_path'].toString().toLowerCase().endsWith('.png') ? 1 : 0;
+      final pngA =
+          a['file_path'].toString().toLowerCase().endsWith('.png') ? 1 : 0;
+      final pngB =
+          b['file_path'].toString().toLowerCase().endsWith('.png') ? 1 : 0;
       if (pngA != pngB) return pngB.compareTo(pngA);
       final vaA = (a['vote_average'] as num?)?.toDouble() ?? 0.0;
       final vaB = (b['vote_average'] as num?)?.toDouble() ?? 0.0;
@@ -183,7 +280,8 @@ class TmdbService {
   static List<String> _extractAlternativeTitles(Map<String, dynamic> details) {
     final altBlock = details['alternative_titles'];
     if (altBlock is! Map) return const [];
-    final rawList = (altBlock['titles'] ?? altBlock['results'] ?? const []) as List;
+    final rawList =
+        (altBlock['titles'] ?? altBlock['results'] ?? const []) as List;
     const allowedRegions = {'CZ', 'SK', 'US', 'GB'};
     final titles = <String>[];
     final seen = <String>{};
@@ -276,6 +374,7 @@ class TmdbService {
     final imdbId = (details['imdb_id'] ?? extIds['imdb_id'] ?? '').toString();
     final releaseDate =
         (details['release_date'] ?? details['first_air_date'] ?? '').toString();
+    final vodInfo = parseVodInfo(details, mediaType: mediaType);
 
     var bPath = (details['backdrop_path'] ?? '').toString();
     if (bPath.isEmpty && imagesMap != null) {
@@ -300,7 +399,9 @@ class TmdbService {
       'poster': pPath.isNotEmpty ? '$imgPoster$pPath' : '',
       'fanart': bPath.isNotEmpty ? '$imgBackdrop$bPath' : '',
       'landscape': bPath.isNotEmpty ? '$imgLandscape$bPath' : '',
+      if (vodInfo != null) 'vod_info': vodInfo.toJson(),
       'af_images_ok': true,
+      'vod_ok': true,
       'expires_at': nowSec + cacheTtlSec,
     };
   }
@@ -319,16 +420,20 @@ class TmdbService {
         ((cached['expires_at'] as num?)?.toInt() ?? 0) > nowSec &&
         cached.containsKey('alt_titles') &&
         cached.containsKey('imdb_id') &&
-        cached['af_images_ok'] == true) {
+        cached['af_images_ok'] == true &&
+        cached['vod_ok'] == true) {
       return cached;
     }
 
+    final appendStr = mediaType == 'movie'
+        ? 'external_ids,alternative_titles,images,release_dates'
+        : 'external_ids,alternative_titles,images';
     final details = await fetchTmdb(
       settings,
       '/$mediaType/$tmdbId',
-      queryParams: const {
+      queryParams: {
         'language': 'cs-CZ',
-        'append_to_response': 'external_ids,alternative_titles,images',
+        'append_to_response': appendStr,
         'include_image_language': 'cs,sk,en,null',
       },
     );
@@ -336,6 +441,41 @@ class TmdbService {
     cache[cacheKey] = fields;
     await _storage.saveTmdbCache(cache);
     return fields;
+  }
+
+  Future<List<MediaItem>> enrichCatalogVodInfoParallel(
+    AppSettings settings,
+    List<MediaItem> items,
+  ) async {
+    if (items.isEmpty || !settings.hasTmdbKey) return items;
+    final curYear = DateTime.now().year;
+    final out = List<MediaItem>.from(items);
+    final indices = <int>[];
+
+    for (int i = 0; i < out.length; i++) {
+      final it = out[i];
+      if (it.mediaType != 'movie' || it.id <= 0 || it.vodInfo != null) continue;
+      final y = int.tryParse(it.year.trim());
+      if (y != null && y >= curYear - 1) {
+        indices.add(i);
+      }
+    }
+    if (indices.isEmpty) return out;
+
+    for (int start = 0; start < indices.length; start += 6) {
+      final chunk = indices.skip(start).take(6);
+      await Future.wait(chunk.map((idx) async {
+        final it = out[idx];
+        try {
+          final det = await getDetailCached(settings, 'movie', it.id);
+          final vod = VodInfo.tryParse(det['vod_info']);
+          if (vod != null) {
+            out[idx] = it.copyWith(vodInfo: vod);
+          }
+        } catch (_) {}
+      }));
+    }
+    return out;
   }
 
   Future<List<MediaItem>> getRecommendations(
@@ -380,13 +520,15 @@ class TmdbService {
     String mediaType,
     int tmdbId,
   ) async {
+    final appendStr = mediaType == 'movie'
+        ? 'external_ids,alternative_titles,images,credits,videos,release_dates'
+        : 'external_ids,alternative_titles,images,credits,videos';
     final details = await fetchTmdb(
       settings,
       '/$mediaType/$tmdbId',
-      queryParams: const {
+      queryParams: {
         'language': 'cs-CZ',
-        'append_to_response':
-            'external_ids,alternative_titles,images,credits,videos',
+        'append_to_response': appendStr,
         'include_image_language': 'cs,sk,en,null',
       },
       useListCache: false,
@@ -397,6 +539,7 @@ class TmdbService {
     cache['$mediaType:$tmdbId'] = fields;
     await _storage.saveTmdbCache(cache);
 
+    final vodInfo = VodInfo.tryParse(fields['vod_info']);
     var item = normalizeItem(details, forcedType: mediaType).copyWith(
       imdbId: (fields['imdb_id'] ?? '').toString(),
       duration: (fields['duration'] as int?) ?? 0,
@@ -417,6 +560,7 @@ class TmdbService {
       landscape: ((fields['landscape'] ?? '').toString().isNotEmpty)
           ? fields['landscape'].toString()
           : null,
+      vodInfo: vodInfo,
     );
 
     final credits = (details['credits'] is Map)
@@ -481,11 +625,13 @@ class TmdbService {
       }
     }
 
-    var ytVideos = (((details['videos'] as Map?)?['results'] ?? const []) as List)
-        .whereType<Map<String, dynamic>>()
-        .where((v) =>
-            v['site'] == 'YouTube' && (v['key'] ?? '').toString().isNotEmpty)
-        .toList();
+    var ytVideos =
+        (((details['videos'] as Map?)?['results'] ?? const []) as List)
+            .whereType<Map<String, dynamic>>()
+            .where((v) =>
+                v['site'] == 'YouTube' &&
+                (v['key'] ?? '').toString().isNotEmpty)
+            .toList();
     if (ytVideos.isEmpty) {
       try {
         final enVids = await fetchTmdb(
@@ -519,7 +665,8 @@ class TmdbService {
 
     if (settings.hasWebshareCreds) {
       try {
-        final enriched = await _webshare.enrichLanguagesParallel(settings, [item]);
+        final enriched =
+            await _webshare.enrichLanguagesParallel(settings, [item]);
         if (enriched.isNotEmpty) item = enriched.first;
       } catch (_) {}
     }
@@ -561,9 +708,8 @@ class TmdbService {
         airDate: (ep['air_date'] ?? '').toString(),
         duration: rt > 0 ? rt * 60 : 0,
         runtimeMin: rt,
-        rating: va is num
-            ? double.parse(va.toDouble().toStringAsFixed(1))
-            : 0.0,
+        rating:
+            va is num ? double.parse(va.toDouble().toStringAsFixed(1)) : 0.0,
         still: sp.isNotEmpty ? '$imgLandscape$sp' : '',
       ));
     }
@@ -731,7 +877,8 @@ class TmdbService {
           return null;
         }
       }));
-      for (final entry in fetched.whereType<MapEntry<String, Map<String, dynamic>>>()) {
+      for (final entry
+          in fetched.whereType<MapEntry<String, Map<String, dynamic>>>()) {
         cache[entry.key] = entry.value;
         detailsMap[entry.key] = entry.value;
       }
@@ -767,7 +914,10 @@ class TmdbService {
         poster: pp.isNotEmpty ? '$imgPerson$pp' : '',
         fanart: fanart,
         department: dept,
-        plot: (det['biography'] ?? '').toString().replaceAll(_multiSpaceRe, ' ').trim(),
+        plot: (det['biography'] ?? '')
+            .toString()
+            .replaceAll(_multiSpaceRe, ' ')
+            .trim(),
       );
     }).toList();
   }
@@ -1028,7 +1178,8 @@ class TmdbService {
           .toList();
 
       if (batch.isNotEmpty) {
-        final enriched = await _webshare.enrichLanguagesParallel(settings, batch);
+        final enriched =
+            await _webshare.enrichLanguagesParallel(settings, batch);
         for (final it in enriched) {
           seenIds.add(it.id);
           if (it.hasCzDub || it.langTags.contains('CZ')) {
@@ -1194,8 +1345,9 @@ class TmdbService {
         var raw = ((data['results'] ?? const []) as List)
             .whereType<Map<String, dynamic>>()
             .toList();
-        var results =
-            raw.where((r) => (r['poster_path'] ?? '').toString().isNotEmpty).toList();
+        var results = raw
+            .where((r) => (r['poster_path'] ?? '').toString().isNotEmpty)
+            .toList();
         if (results.isEmpty && raw.isNotEmpty) results = raw;
 
         if (results.isEmpty && tip.year.isNotEmpty) {
@@ -1241,6 +1393,7 @@ class TmdbService {
             rating: item.rating == 0.0
                 ? ((detail['rating'] as num?)?.toDouble() ?? 0.0)
                 : item.rating,
+            vodInfo: VodInfo.tryParse(detail['vod_info']),
           );
         } catch (_) {}
         return item;
@@ -1249,7 +1402,6 @@ class TmdbService {
       }
     }
 
-    // Batch po 8 paralelních požadavcích
     final matched = List<MediaItem?>.filled(tips.length, null);
     for (int start = 0; start < tips.length; start += 8) {
       final end = (start + 8).clamp(0, tips.length);

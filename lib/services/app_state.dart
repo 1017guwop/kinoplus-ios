@@ -141,6 +141,7 @@ class AppState extends ChangeNotifier {
             rating: (det['rating'] as num?)?.toDouble() ?? candidate.rating,
             altTitles:
                 List<String>.from((det['alt_titles'] ?? const []) as List),
+            vodInfo: VodInfo.tryParse(det['vod_info']),
           );
           if (settings.hasWebshareCreds && heroItem != null) {
             final enriched =
@@ -153,7 +154,6 @@ class AppState extends ChangeNotifier {
       loadingHome = false;
       notifyListeners();
 
-      // Paralelní dohledání štítků jazyků na kartách a dabovaných novinek na pozadí
       unawaited(_enrichHomeBadgesAndDubbed());
     } catch (e) {
       homeError = e.toString().replaceFirst('Exception: ', '');
@@ -181,16 +181,34 @@ class AppState extends ChangeNotifier {
         } catch (_) {}
       }
     }
-    if (settings.hasTmdbKey && movieGenres.isEmpty) {
+
+    if (settings.hasTmdbKey) {
       try {
-        final res = await Future.wait([
-          tmdb.getGenres(settings, mediaType: 'movie'),
-          tmdb.getGenres(settings, mediaType: 'tv'),
+        final enrichedVod = await Future.wait([
+          tmdb.enrichCatalogVodInfoParallel(settings, newReleases),
+          tmdb.enrichCatalogVodInfoParallel(settings, trending),
+          if (dubbedReleases.isNotEmpty)
+            tmdb.enrichCatalogVodInfoParallel(settings, dubbedReleases),
         ]);
-        movieGenres = res[0];
-        tvGenres = res[1];
+        newReleases = enrichedVod[0];
+        trending = enrichedVod[1];
+        if (enrichedVod.length > 2) {
+          dubbedReleases = enrichedVod[2];
+        }
         notifyListeners();
       } catch (_) {}
+
+      if (movieGenres.isEmpty) {
+        try {
+          final res = await Future.wait([
+            tmdb.getGenres(settings, mediaType: 'movie'),
+            tmdb.getGenres(settings, mediaType: 'tv'),
+          ]);
+          movieGenres = res[0];
+          tvGenres = res[1];
+          notifyListeners();
+        } catch (_) {}
+      }
     }
   }
 
@@ -301,6 +319,7 @@ class AppState extends ChangeNotifier {
         duration: ctx.duration,
         overview: ctx.overview,
         altTitles: ctx.altTitles,
+        vodInfo: ctx.vodInfo,
         historyKey: key,
         playedAt: DateTime.now().millisecondsSinceEpoch,
         resumePositionSec: positionSec,
@@ -336,9 +355,8 @@ class AppState extends ChangeNotifier {
     if (clean.isEmpty) return;
     searchHistory = [
       {'mode': mode, 'query': clean},
-      ...searchHistory.where((h) =>
-          !(h['mode'] == mode &&
-              (h['query'] ?? '').toLowerCase() == clean.toLowerCase())),
+      ...searchHistory.where((h) => !(h['mode'] == mode &&
+          (h['query'] ?? '').toLowerCase() == clean.toLowerCase())),
     ].take(20).toList();
     await storage.saveSearchHistory(searchHistory);
     notifyListeners();
@@ -359,8 +377,7 @@ class AppState extends ChangeNotifier {
   Future<void> syncTrakt({bool silent = false}) async {
     if (traktSession == null) return;
     try {
-      final res =
-          await trakt.syncAll(settings, traktSession, watchlist, tmdb);
+      final res = await trakt.syncAll(settings, traktSession, watchlist, tmdb);
       if (res.session != null) {
         traktSession = res.session;
         await storage.saveTraktSession(traktSession);
@@ -400,6 +417,7 @@ class AppState extends ChangeNotifier {
       try {
         final det =
             await tmdb.getDetailCached(settings, ctx.mediaType, ctx.tmdbId);
+        final vod = ctx.vodInfo ?? VodInfo.tryParse(det['vod_info']);
         enrichedCtx = PlayContext(
           mediaType: ctx.mediaType,
           tmdbId: ctx.tmdbId,
@@ -425,10 +443,12 @@ class AppState extends ChangeNotifier {
               ? ctx.altTitles
               : List<String>.from((det['alt_titles'] ?? const []) as List),
           seasonEpisodes: ctx.seasonEpisodes,
+          vodInfo: vod,
         );
       } catch (_) {}
     }
 
+    final vodDate = enrichedCtx.vodInfo?.vodDate ?? '';
     final futures = <Future<List<StreamItem>>>[];
     if (wsOk) {
       futures.add(webshare.searchStreams(
@@ -441,6 +461,7 @@ class AppState extends ChangeNotifier {
         episode: enrichedCtx.episode,
         altTitles: enrichedCtx.altTitles,
         durationSec: enrichedCtx.duration,
+        vodDate: vodDate,
       ));
     }
     if (ptOk) {
@@ -455,6 +476,7 @@ class AppState extends ChangeNotifier {
             episode: enrichedCtx.episode,
             altTitles: enrichedCtx.altTitles,
             durationSec: enrichedCtx.duration,
+            vodDate: vodDate,
           )
           .catchError((_) => <StreamItem>[]));
     }

@@ -242,8 +242,10 @@ class StreamParser {
     final raw = (filename ?? '').trim();
     final noExt = raw.replaceAll(videoSubExtRe, '');
     final noLeading = noExt.replaceFirst(leadingBracketsRe, '').trim();
-    final spaced =
-        noLeading.replaceAll(sceneSepRe, ' ').replaceAll(multiSpaceRe, ' ').trim();
+    final spaced = noLeading
+        .replaceAll(sceneSepRe, ' ')
+        .replaceAll(multiSpaceRe, ' ')
+        .trim();
     if (spaced.isEmpty) return '';
     for (final m in sceneCutRe.allMatches(spaced)) {
       if (m.start == 0) continue;
@@ -871,6 +873,7 @@ class StreamParser {
     int durationSec = 0,
     String mediaType = 'movie',
     int prefLangMode = 0,
+    String vodDate = '',
   }) {
     final name = raw.name;
     final isKinorip = detectKinorip(name);
@@ -892,6 +895,23 @@ class StreamParser {
     final prefQualityMatch =
         (prefQuality != 'Auto' && resolution == prefQuality) ? 1 : 0;
 
+    bool isPreVodSuspect = false;
+    bool isPostVodVerified = false;
+    final vodDt = vodDate.trim().isNotEmpty ? DateTime.tryParse(vodDate.trim()) : null;
+    if (mediaType == 'movie' && vodDt != null && raw.uploadedAt != null) {
+      final upDay = DateTime(
+        raw.uploadedAt!.year,
+        raw.uploadedAt!.month,
+        raw.uploadedAt!.day,
+      );
+      final vodDay = DateTime(vodDt.year, vodDt.month, vodDt.day);
+      if (upDay.isBefore(vodDay.subtract(const Duration(days: 3)))) {
+        isPreVodSuspect = true;
+      } else {
+        isPostVodVerified = true;
+      }
+    }
+
     int score = langRank * 1000 +
         prefQualityMatch * 200 +
         resRank * 50 +
@@ -901,6 +921,8 @@ class StreamParser {
         score += 5000;
       }
     }
+    if (isPostVodVerified) score += 20000;
+    if (isPreVodSuspect) score -= 50000;
     if (isKinorip) score -= 100000;
 
     final audioShort = (language == 'CZ dabing' || language == 'CZ+Tit')
@@ -924,8 +946,9 @@ class StreamParser {
       isDovi: tech['is_dovi'] as bool,
       isHdr: tech['is_hdr'] as bool,
       isKinorip: isKinorip,
-      sourceShort:
-          raw.source == 'prehrajto' ? 'Přehraj.to' : (tech['source_short'] as String),
+      sourceShort: raw.source == 'prehrajto'
+          ? 'Přehraj.to'
+          : (tech['source_short'] as String),
       isDolby: tech['is_dolby'] as bool,
       langRank: langRank,
       resRank: resRank,
@@ -933,6 +956,9 @@ class StreamParser {
       score: score,
       source: raw.source,
       ptPath: raw.ptPath,
+      uploadedAt: raw.uploadedAt,
+      isPreVodSuspect: isPreVodSuspect,
+      isPostVodVerified: isPostVodVerified,
     );
   }
 
@@ -954,6 +980,7 @@ class StreamParser {
     bool hideDovi = true,
     bool hideHdr = false,
     bool bypassVideoFilters = false,
+    String vodDate = '',
   }) {
     final seenIdents = <String>{};
     final int minSize =
@@ -1003,6 +1030,7 @@ class StreamParser {
         durationSec: durationSec,
         mediaType: mediaType,
         prefLangMode: prefLangMode,
+        vodDate: vodDate,
       );
 
       if (filterDovi && stream.isDovi) continue;
@@ -1026,11 +1054,21 @@ class StreamParser {
     final kA = a.isKinorip ? 0 : 1;
     final kB = b.isKinorip ? 0 : 1;
     if (kA != kB) return kB.compareTo(kA);
+
+    final preA = a.isPreVodSuspect ? 0 : 1;
+    final preB = b.isPreVodSuspect ? 0 : 1;
+    if (preA != preB) return preB.compareTo(preA);
+
     if (a.langRank != b.langRank) return b.langRank.compareTo(a.langRank);
     if (a.prefQualityMatch != b.prefQualityMatch) {
       return b.prefQualityMatch.compareTo(a.prefQualityMatch);
     }
     if (a.resRank != b.resRank) return b.resRank.compareTo(a.resRank);
+
+    final postA = a.isPostVodVerified ? 1 : 0;
+    final postB = b.isPostVodVerified ? 1 : 0;
+    if (postA != postB) return postB.compareTo(postA);
+
     final brA = (a.bitrateMbps * 1000).round();
     final brB = (b.bitrateMbps * 1000).round();
     if (brA != brB) return brB.compareTo(brA);

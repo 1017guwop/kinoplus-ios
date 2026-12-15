@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:palette_generator/palette_generator.dart';
@@ -92,11 +93,11 @@ class _HeroBillboardState extends State<HeroBillboard> {
     final mq = MediaQuery.of(context);
     final topPad = mq.padding.top;
     final isLandscape = mq.size.width > mq.size.height;
-    final heroHeight = isLandscape ? 305.0 : 465.0;
+    final heroHeight = isLandscape ? 300.0 : 445.0;
 
     return RepaintBoundary(
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 600),
+        duration: const Duration(milliseconds: 550),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -104,13 +105,13 @@ class _HeroBillboardState extends State<HeroBillboard> {
             end: Alignment.bottomCenter,
             colors: [
               _ambientColor,
-              _ambientColor.withValues(alpha: 0.30),
+              _ambientColor.withValues(alpha: 0.28),
               NetflixTheme.bgBlack,
             ],
             stops: const [0.0, 0.56, 1.0],
           ),
         ),
-        padding: EdgeInsets.only(top: topPad + 112, bottom: 10),
+        padding: EdgeInsets.only(top: topPad + 102, bottom: 2),
         child: Column(
           children: [
             SizedBox(
@@ -137,8 +138,8 @@ class _HeroBillboardState extends State<HeroBillboard> {
 
                   return Padding(
                     padding: EdgeInsets.symmetric(
-                        horizontal: isLandscape ? 48 : 20),
-                    child: GestureDetector(
+                        horizontal: isLandscape ? 48 : 18),
+                    child: _IosPressCard(
                       onTap: () {
                         HapticFeedback.lightImpact();
                         widget.onInfo(item, heroTag);
@@ -146,7 +147,10 @@ class _HeroBillboardState extends State<HeroBillboard> {
                       child: Container(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: Colors.white12, width: 1),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            width: 0.8,
+                          ),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: Stack(
@@ -165,7 +169,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                           memCacheWidth:
                                               isLandscape ? 960 : 640,
                                           fadeInDuration: const Duration(
-                                              milliseconds: 250),
+                                              milliseconds: 220),
                                           errorWidget: (_, __, ___) =>
                                               Image.asset(
                                             'assets/fanart.jpg',
@@ -228,7 +232,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                     child: item.clearlogo.isNotEmpty
                                         ? ConstrainedBox(
                                             constraints: const BoxConstraints(
-                                                maxWidth: 235, maxHeight: 70),
+                                                maxWidth: 235, maxHeight: 68),
                                             child: CachedNetworkImage(
                                               imageUrl: item.clearlogo,
                                               fit: BoxFit.contain,
@@ -239,8 +243,8 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                                 maxLines: 2,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
-                                                  fontSize: 28,
-                                                  fontWeight: FontWeight.w900,
+                                                  fontSize: 27,
+                                                  fontWeight: FontWeight.w800,
                                                   letterSpacing: -0.6,
                                                   color: Colors.white,
                                                 ),
@@ -253,8 +257,8 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
-                                              fontSize: 28,
-                                              fontWeight: FontWeight.w900,
+                                              fontSize: 27,
+                                              fontWeight: FontWeight.w800,
                                               letterSpacing: -0.6,
                                               color: Colors.white,
                                             ),
@@ -281,70 +285,32 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                   Row(
                                     children: [
                                       Expanded(
-                                        child: ElevatedButton.icon(
-                                          onPressed: () {
+                                        child: _HeroActionButton(
+                                          backgroundColor: Colors.white,
+                                          foregroundColor: Colors.black,
+                                          icon: CupertinoIcons.play_fill,
+                                          label: 'Přehrát',
+                                          onTap: () {
                                             HapticFeedback.mediumImpact();
                                             widget.onPlay(item, heroTag);
                                           },
-                                          icon: const Icon(
-                                              Icons.play_arrow_rounded,
-                                              color: Colors.black,
-                                              size: 24),
-                                          label: const Text(
-                                            'Přehrát',
-                                            style: TextStyle(
-                                              color: Colors.black,
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 15,
-                                            ),
-                                          ),
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: Colors.white,
-                                            foregroundColor: Colors.black,
-                                            elevation: 0,
-                                            padding: const EdgeInsets.symmetric(
-                                                vertical: 11),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
-                                        child: ElevatedButton.icon(
-                                          onPressed: () {
+                                        child: _HeroActionButton(
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: 0.16),
+                                          foregroundColor: Colors.white,
+                                          icon: inWl
+                                              ? CupertinoIcons.checkmark_alt
+                                              : CupertinoIcons.plus,
+                                          label:
+                                              inWl ? 'V seznamu' : 'Můj seznam',
+                                          onTap: () {
                                             HapticFeedback.lightImpact();
                                             appState.toggleWatchlist(item);
                                           },
-                                          icon: Icon(
-                                            inWl
-                                                ? Icons.check_rounded
-                                                : Icons.add_rounded,
-                                            color: Colors.white,
-                                            size: 21,
-                                          ),
-                                          label: Text(
-                                            inWl ? 'V seznamu' : 'Můj seznam',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 14.5,
-                                            ),
-                                          ),
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: Colors.white
-                                                .withValues(alpha: 0.16),
-                                            foregroundColor: Colors.white,
-                                            elevation: 0,
-                                            padding: const EdgeInsets.symmetric(
-                                                vertical: 11),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                          ),
                                         ),
                                       ),
                                     ],
@@ -361,7 +327,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
               ),
             ),
             if (widget.items.length > 1) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: List.generate(widget.items.length, (i) {
@@ -381,6 +347,97 @@ class _HeroBillboardState extends State<HeroBillboard> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IosPressCard extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+
+  const _IosPressCard({required this.child, required this.onTap});
+
+  @override
+  State<_IosPressCard> createState() => _IosPressCardState();
+}
+
+class _IosPressCardState extends State<_IosPressCard> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _HeroActionButton extends StatefulWidget {
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _HeroActionButton({
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  State<_HeroActionButton> createState() => _HeroActionButtonState();
+}
+
+class _HeroActionButtonState extends State<_HeroActionButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          decoration: BoxDecoration(
+            color: widget.backgroundColor,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(widget.icon, color: widget.foregroundColor, size: 19),
+              const SizedBox(width: 6),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: widget.foregroundColor,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14.5,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -149,6 +149,20 @@ class WebshareService {
     return int.tryParse(txt) ?? def;
   }
 
+  static DateTime? _parseXmlDate(XmlElement node) {
+    for (final tag in const ['inserted', 'created', 'uploaded', 'date']) {
+      final raw = xmlText(node, tag);
+      if (raw.isEmpty) continue;
+      final asInt = int.tryParse(raw);
+      if (asInt != null && asInt > 946684800) {
+        return DateTime.fromMillisecondsSinceEpoch(asInt * 1000, isUtc: true);
+      }
+      final parsed = DateTime.tryParse(raw.replaceFirst(' ', 'T'));
+      if (parsed != null) return parsed;
+    }
+    return null;
+  }
+
   static List<RawFileEntry> extractRawFilesFromXml(XmlDocument root) {
     final out = <RawFileEntry>[];
     for (final node in root.findAllElements('file')) {
@@ -164,6 +178,7 @@ class WebshareService {
         negativeVotes: xmlInt(node, 'negative_votes', 0),
         type: xmlText(node, 'type', ''),
         source: 'webshare',
+        uploadedAt: _parseXmlDate(node),
       ));
     }
     return out;
@@ -456,6 +471,7 @@ class WebshareService {
     int? episode,
     List<String> altTitles = const [],
     int durationSec = 0,
+    String vodDate = '',
   }) async {
     var token = await ensureToken(settings);
     final queries = StreamParser.buildWebshareSearchQueries(
@@ -482,7 +498,9 @@ class WebshareService {
       });
       final root = doc.rootElement;
       final st = xmlText(root, 'status').toUpperCase();
-      if (st != 'OK') return (st, xmlText(root, 'message', ''), <RawFileEntry>[]);
+      if (st != 'OK') {
+        return (st, xmlText(root, 'message', ''), <RawFileEntry>[]);
+      }
       return (st, '', extractRawFilesFromXml(doc));
     }
 
@@ -528,6 +546,7 @@ class WebshareService {
       durationSec: durationSec,
       hideDovi: settings.filterDovi,
       hideHdr: settings.filterHdr,
+      vodDate: vodDate,
     );
   }
 
@@ -638,7 +657,6 @@ class WebshareService {
       } catch (_) {}
     }
 
-    // Max 6 souběžných dotazů s tvrdým rozpočtem
     for (int start = 0; start < missingIdx.length; start += 6) {
       if (DateTime.now().isAfter(deadline)) break;
       final chunk = missingIdx.skip(start).take(6);
@@ -747,7 +765,8 @@ class WebshareService {
       episode: episode,
       preferCz: preferCz,
     );
-    final czSk = subs.where((s) => s['language'] == 'CZ' || s['language'] == 'SK').toList();
+    final czSk =
+        subs.where((s) => s['language'] == 'CZ' || s['language'] == 'SK').toList();
     return czSk.isNotEmpty ? czSk.first : null;
   }
 

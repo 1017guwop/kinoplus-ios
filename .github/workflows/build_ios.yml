@@ -28,7 +28,7 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Configure Info.plist, Podfile and disable codesign
+      - name: Configure Info.plist, Podfile, AppDelegate (AirPlay + AudioSession) and disable codesign
         run: |
           python3 - << 'PY'
           import plistlib, os, re
@@ -37,15 +37,18 @@ jobs:
           with open(plist_path, "rb") as f:
               pl = plistlib.load(f)
 
+          pl["CFBundleDevelopmentRegion"] = "cs"
           pl["CFBundleDisplayName"] = "KinoPlus"
           pl["CFBundleName"] = "KinoPlus"
           pl["NSAppTransportSecurity"] = {"NSAllowsArbitraryLoads": True}
+          pl["NSLocalNetworkUsageDescription"] = "Aplikace využívá lokální síťové připojení pro plynulé přehrávání videa a AirPlay."
           pl["CADisableMinimumFrameDurationOnPhone"] = True
-          pl["UIBackgroundModes"] = ["audio"]
+          pl["UIViewControllerBasedStatusBarAppearance"] = False
+          pl["UIStatusBarStyle"] = "UIStatusBarStyleLightContent"
           pl["UIBackgroundModes"] = ["audio"]
 
           schemes = list(pl.get("LSApplicationQueriesSchemes", []))
-          for s in ["outplayer", "vlc", "infuse"]:
+          for s in ["outplayer", "vlc", "infuse", "https", "http"]:
               if s not in schemes:
                   schemes.append(s)
           pl["LSApplicationQueriesSchemes"] = schemes
@@ -86,23 +89,82 @@ jobs:
               pbx = re.sub(r'DEVELOPMENT_TEAM = [^;]+;', 'DEVELOPMENT_TEAM = "";', pbx)
               with open(pbx_path, "w", encoding="utf-8") as f:
                   f.write(pbx)
+
           app_del = "ios/Runner/AppDelegate.swift"
-          if os.path.exists(app_del):
-              with open(app_del, "r", encoding="utf-8") as f:
-                  swift = f.read()
-              if "import AVFoundation" not in swift:
-                  swift = "import AVFoundation\n" + swift
-              session_code = """
+          swift_code = """import Flutter
+          import UIKit
+          import AVFoundation
+          import AVKit
+
+          @main
+          @objc class AppDelegate: FlutterAppDelegate {
+            private var airPlayPicker: AVRoutePickerView?
+
+            override func application(
+              _ application: UIApplication,
+              didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+            ) -> Bool {
               do {
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-                try AVAudioSession.sharedInstance().setActive(true)
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(
+                  .playback,
+                  mode: .moviePlayback,
+                  options: [.allowAirPlay, .allowBluetooth]
+                )
+                try session.setActive(true)
               } catch {
                 print("AVAudioSession error: \\(error)")
               }
+
+              GeneratedPluginRegistrant.register(with: self)
+
+              if let controller = window?.rootViewController as? FlutterViewController {
+                let mediaChannel = FlutterMethodChannel(
+                  name: "cz.kinoplus/ios_media",
+                  binaryMessenger: controller.binaryMessenger
+                )
+                mediaChannel.setMethodCallHandler { [weak self] call, result in
+                  if call.method == "showAirPlayPicker" {
+                    DispatchQueue.main.async {
+                      guard let self = self,
+                            let rootView = self.window?.rootViewController?.view else {
+                        result(false)
+                        return
+                      }
+                      if self.airPlayPicker == nil {
+                        let picker = AVRoutePickerView(
+                          frame: CGRect(x: -100, y: -100, width: 1, height: 1)
+                        )
+                        picker.isHidden = true
+                        picker.prioritizesVideoDevices = true
+                        rootView.addSubview(picker)
+                        self.airPlayPicker = picker
+                      }
+                      var triggered = false
+                      if let picker = self.airPlayPicker {
+                        for subview in picker.subviews {
+                          if let btn = subview as? UIButton {
+                            btn.sendActions(for: .touchUpInside)
+                            triggered = true
+                            break
+                          }
+                        }
+                      }
+                      result(triggered)
+                    }
+                  } else {
+                    result(FlutterMethodNotImplemented)
+                  }
+                }
+              }
+
+              return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+            }
+          }
           """
-              swift = swift.replace("GeneratedPluginRegistrant.register(with: self)", session_code.strip() + "\n    GeneratedPluginRegistrant.register(with: self)")
+          if os.path.exists(app_del):
               with open(app_del, "w", encoding="utf-8") as f:
-                  f.write(swift)
+                  f.write("\n".join(line[10:] if line.startswith("          ") else line for line in swift_code.splitlines()) + "\n")
           PY
 
       - name: Build iOS Release (No Codesign)

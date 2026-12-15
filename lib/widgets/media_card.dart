@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,7 +25,7 @@ class _ShimmerSkeletonState extends State<ShimmerSkeleton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1300),
+    duration: const Duration(milliseconds: 1250),
   )..repeat();
 
   @override
@@ -49,15 +50,89 @@ class _ShimmerSkeletonState extends State<ShimmerSkeleton>
                   begin: Alignment(v - 1, -0.2),
                   end: Alignment(v + 1, 0.2),
                   colors: const [
-                    Color(0xFF131318),
-                    Color(0xFF21212A),
-                    Color(0xFF131318),
+                    Color(0xFF141418),
+                    Color(0xFF22222A),
+                    Color(0xFF141418),
                   ],
                 ),
               ),
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class PersonInitialsAvatar extends StatelessWidget {
+  final String name;
+  final String imageUrl;
+  final double size;
+  final double borderWidth;
+
+  const PersonInitialsAvatar({
+    super.key,
+    required this.name,
+    required this.imageUrl,
+    this.size = 76,
+    this.borderWidth = 1.0,
+  });
+
+  static String _extractInitials(String rawName) {
+    final parts = rawName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) {
+      return parts.first.substring(0, 1).toUpperCase();
+    }
+    final first = parts.first.substring(0, 1).toUpperCase();
+    final last = parts.last.substring(0, 1).toUpperCase();
+    return '$first$last';
+  }
+
+  Widget _initialsFallback() {
+    return Container(
+      color: const Color(0xFF1A1A20),
+      alignment: Alignment.center,
+      child: Text(
+        _extractInitials(name),
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.86),
+          fontSize: (size * 0.34).clamp(13.0, 32.0),
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFF1A1A20),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: borderWidth,
+        ),
+      ),
+      child: ClipOval(
+        child: imageUrl.isNotEmpty
+            ? CachedNetworkImage(
+                imageUrl: imageUrl,
+                memCacheWidth: (size * 3).round(),
+                fit: BoxFit.cover,
+                fadeInDuration: const Duration(milliseconds: 200),
+                placeholder: (_, __) => _initialsFallback(),
+                errorWidget: (_, __, ___) => _initialsFallback(),
+              )
+            : _initialsFallback(),
       ),
     );
   }
@@ -100,6 +175,18 @@ class _MediaCardState extends State<MediaCard> {
     return 'zbývá $remMin min';
   }
 
+  Widget _buildFallbackPoster() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+        Container(
+          color: Colors.black.withValues(alpha: 0.35),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
@@ -110,20 +197,18 @@ class _MediaCardState extends State<MediaCard> {
     final isLive = item.csfdStatus == 'live';
     final aspect = widget.portrait ? (2 / 3) : (16 / 9);
     final hasRank = widget.rankNumber != null;
+    final showVodBadge = item.showCatalogVodBadge && !isCsfd;
 
     Widget imageWidget = imgUrl.isNotEmpty
         ? CachedNetworkImage(
             imageUrl: imgUrl,
             fit: BoxFit.cover,
-            fadeInDuration: const Duration(milliseconds: 250),
+            fadeInDuration: const Duration(milliseconds: 220),
             memCacheWidth: widget.portrait ? 340 : 560,
             placeholder: (_, __) => Container(color: NetflixTheme.bgCard),
-            errorWidget: (_, __, ___) => Image.asset(
-              'assets/fanart.jpg',
-              fit: BoxFit.cover,
-            ),
+            errorWidget: (_, __, ___) => _buildFallbackPoster(),
           )
-        : Image.asset('assets/fanart.jpg', fit: BoxFit.cover);
+        : _buildFallbackPoster();
 
     if (widget.heroTag != null) {
       imageWidget = Hero(
@@ -132,13 +217,17 @@ class _MediaCardState extends State<MediaCard> {
       );
     }
 
+    final double progressRatio = item.resumeDurationSec > 0
+        ? (item.resumePositionSec / item.resumeDurationSec).clamp(0.03, 1.0)
+        : 0.05;
+
     return RepaintBoundary(
       child: GestureDetector(
         onTapDown: (_) => setState(() => _pressed = true),
         onTapCancel: () => setState(() => _pressed = false),
         onTapUp: (_) => setState(() => _pressed = false),
         onTap: () {
-          HapticFeedback.selectionClick();
+          HapticFeedback.lightImpact();
           widget.onTap();
         },
         onLongPress: widget.onLongPress == null
@@ -148,7 +237,7 @@ class _MediaCardState extends State<MediaCard> {
                 widget.onLongPress!();
               },
         child: AnimatedScale(
-          scale: _pressed ? 0.95 : 1.0,
+          scale: _pressed ? 0.96 : 1.0,
           duration: const Duration(milliseconds: 120),
           curve: Curves.easeOutCubic,
           child: SizedBox(
@@ -183,34 +272,64 @@ class _MediaCardState extends State<MediaCard> {
                                       end: Alignment.bottomCenter,
                                       colors: [
                                         Colors.transparent,
-                                        Colors.black.withValues(alpha: 0.88),
+                                        Colors.black.withValues(alpha: 0.90),
                                       ],
-                                      stops: const [0.42, 1.0],
+                                      stops: const [0.38, 1.0],
                                     ),
                                   ),
                                 ),
                               ),
-                            if (item.langTags.isNotEmpty)
+                            if (item.langTags.isNotEmpty || showVodBadge)
                               Positioned(
                                 top: 6,
                                 left: 6,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2.5),
-                                  decoration: BoxDecoration(
-                                    color: NetflixTheme.badgeBackground(
-                                        item.langTags.first),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: Text(
-                                    item.langTags.first,
-                                    style: TextStyle(
-                                      color: NetflixTheme.badgeTextColor(
-                                          item.langTags.first),
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (item.langTags.isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2.5),
+                                        decoration: BoxDecoration(
+                                          color: NetflixTheme.badgeBackground(
+                                              item.langTags.first),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          item.langTags.first,
+                                          style: TextStyle(
+                                            color: NetflixTheme.badgeTextColor(
+                                                item.langTags.first),
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    if (showVodBadge) ...[
+                                      if (item.langTags.isNotEmpty)
+                                        const SizedBox(width: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 5.5, vertical: 2.5),
+                                        decoration: BoxDecoration(
+                                          color: NetflixTheme.badgeBackground(
+                                              'VOD'),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          'VOD',
+                                          style: TextStyle(
+                                            color: NetflixTheme.badgeTextColor(
+                                                'VOD'),
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             if (watched && !isCsfd)
@@ -218,17 +337,17 @@ class _MediaCardState extends State<MediaCard> {
                                 top: 6,
                                 right: 6,
                                 child: Container(
-                                  width: 18,
-                                  height: 18,
+                                  width: 19,
+                                  height: 19,
                                   decoration: BoxDecoration(
-                                    color: NetflixTheme.matchGreen
-                                        .withValues(alpha: 0.94),
+                                    color: NetflixTheme.iosGreen
+                                        .withValues(alpha: 0.95),
                                     shape: BoxShape.circle,
                                   ),
                                   child: const Icon(
-                                    Icons.check_rounded,
+                                    CupertinoIcons.checkmark_alt,
                                     color: Colors.black,
-                                    size: 12,
+                                    size: 12.5,
                                   ),
                                 ),
                               ),
@@ -238,15 +357,15 @@ class _MediaCardState extends State<MediaCard> {
                                   width: 40,
                                   height: 40,
                                   decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.65),
+                                    color: Colors.black.withValues(alpha: 0.62),
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                        color: Colors.white70, width: 1.4),
+                                        color: Colors.white70, width: 1.2),
                                   ),
                                   child: const Icon(
-                                    Icons.play_arrow_rounded,
+                                    CupertinoIcons.play_fill,
                                     color: Colors.white,
-                                    size: 24,
+                                    size: 19,
                                   ),
                                 ),
                               ),
@@ -281,16 +400,18 @@ class _MediaCardState extends State<MediaCard> {
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
+                                        if (item.csfdStart.isNotEmpty)
+                                          const SizedBox(width: 4),
                                       ],
-                                      Text(
-                                        item.csfdStart,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
+                                      if (item.csfdStart.isNotEmpty)
+                                        Text(
+                                          item.csfdStart,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
-                                      ),
                                     ],
                                   ),
                                 ),
@@ -322,7 +443,7 @@ class _MediaCardState extends State<MediaCard> {
                                           'PRÁVĚ BĚŽÍ',
                                           style: TextStyle(
                                             color: Colors.white,
-                                            fontSize: 8.5,
+                                            fontSize: 9,
                                             fontWeight: FontWeight.w900,
                                           ),
                                         ),
@@ -341,8 +462,9 @@ class _MediaCardState extends State<MediaCard> {
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               color: Colors.white,
-                                              fontSize: 11.5,
+                                              fontSize: 12.5,
                                               fontWeight: FontWeight.w700,
+                                              letterSpacing: -0.2,
                                             ),
                                           ),
                                         ),
@@ -356,7 +478,7 @@ class _MediaCardState extends State<MediaCard> {
                                               style: const TextStyle(
                                                 color:
                                                     NetflixTheme.textSecondary,
-                                                fontSize: 10,
+                                                fontSize: 11,
                                                 fontWeight: FontWeight.w600,
                                               ),
                                             ),
@@ -379,18 +501,14 @@ class _MediaCardState extends State<MediaCard> {
                                                   NetflixTheme.netflixRed),
                                         ),
                                       ),
-                                    ] else if (widget.showProgress &&
-                                        item.resumeDurationSec > 0 &&
-                                        item.resumePositionSec > 0) ...[
+                                    ] else if (widget.showProgress) ...[
                                       const SizedBox(height: 5),
                                       ClipRRect(
                                         borderRadius:
                                             BorderRadius.circular(999),
                                         child: LinearProgressIndicator(
-                                          value: (item.resumePositionSec /
-                                                  item.resumeDurationSec)
-                                              .clamp(0.02, 1.0),
-                                          minHeight: 3,
+                                          value: progressRatio,
+                                          minHeight: 3.5,
                                           backgroundColor: Colors.white24,
                                           valueColor:
                                               const AlwaysStoppedAnimation<

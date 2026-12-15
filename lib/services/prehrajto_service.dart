@@ -17,8 +17,9 @@ class PrehrajtoService {
 
   static final RegExp _aTagRe =
       RegExp(r'<a\b([^>]*)>(.*?)</a>', caseSensitive: false, dotAll: true);
-  static final RegExp _hrefRe =
-      RegExp(r'''href\s*=\s*(?:["']([^"']*)["']|([^\s>]+))''', caseSensitive: false);
+  static final RegExp _hrefRe = RegExp(
+      r'''href\s*=\s*(?:["']([^"']*)["']|([^\s>]+))''',
+      caseSensitive: false);
   static final RegExp _headerLinksRe = RegExp(
     r'''<ul\b[^>]*class\s*=\s*["'][^"']*header__links[^"']*["'][^>]*>(.*?)</ul>''',
     caseSensitive: false,
@@ -87,12 +88,14 @@ class PrehrajtoService {
   static final RegExp _res480Re = RegExp(r'\b480p?\b');
   static final RegExp _res360Re = RegExp(r'\b360p?\b');
   static final RegExp _resNumRe = RegExp(r'\b(\d{3,4})p\b');
-  static final RegExp _jsKeysRe = RegExp(r'([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:');
+  static final RegExp _jsKeysRe =
+      RegExp(r'([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:');
   static final RegExp _jsSingleQRe = RegExp(r"'([^'\\]*(?:\\.[^'\\]*)*)'");
   static final RegExp _jsTrailingCommaRe = RegExp(r',\s*([\]}])');
   static final RegExp _objBlockRe = RegExp(r'\{([^{}]+)\}', dotAll: true);
-  static final RegExp _objFileRe =
-      RegExp(r'''["']?(?:file|src|url)["']?\s*:\s*["']([^"']+)["']''', caseSensitive: false);
+  static final RegExp _objFileRe = RegExp(
+      r'''["']?(?:file|src|url)["']?\s*:\s*["']([^"']+)["']''',
+      caseSensitive: false);
   static final RegExp _objLabelRe = RegExp(
       r'''["']?(?:label|res|quality|size)["']?\s*:\s*["']([^"']*)["']''',
       caseSensitive: false);
@@ -111,6 +114,8 @@ class PrehrajtoService {
   static final RegExp _videoSrcTagRe = RegExp(
       r'''<video\b[^>]*src\s*=\s*["']([^"']+)["']''',
       caseSensitive: false);
+  static final RegExp _isoDateAttrRe =
+      RegExp(r'(\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?)');
 
   final StorageService _storage;
   final Dio _dio = Dio(
@@ -192,8 +197,14 @@ class PrehrajtoService {
     }
   }
 
-  Future<(int, Map<String, List<String>>, Uint8List, Map<String, String>, String)>
-      requestEx(
+  Future<
+      (
+        int,
+        Map<String, List<String>>,
+        Uint8List,
+        Map<String, String>,
+        String
+      )> requestEx(
     String method,
     String url, {
     dynamic data,
@@ -219,8 +230,8 @@ class PrehrajtoService {
             jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
       }
       if (currentData is Map<String, dynamic>) {
-        reqHeaders.putIfAbsent(
-            'Content-Type', () => 'application/x-www-form-urlencoded; charset=UTF-8');
+        reqHeaders.putIfAbsent('Content-Type',
+            () => 'application/x-www-form-urlencoded; charset=UTF-8');
         currentData = currentData.entries
             .map((e) =>
                 '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value.toString())}')
@@ -247,10 +258,7 @@ class PrehrajtoService {
           await resp.data?.stream.listen((_) {}).cancel();
         } catch (_) {}
 
-        if (allowRedirects &&
-            status >= 300 &&
-            status < 400 &&
-            hop < 5) {
+        if (allowRedirects && status >= 300 && status < 400 && hop < 5) {
           final loc = resp.headers.value('location');
           if (loc != null && loc.isNotEmpty) {
             currentUrl = Uri.parse(currentUrl).resolve(loc).toString();
@@ -279,10 +287,7 @@ class PrehrajtoService {
         _mergeSetCookies(resp.headers['set-cookie'], jar);
         final status = resp.statusCode ?? 0;
 
-        if (allowRedirects &&
-            status >= 300 &&
-            status < 400 &&
-            hop < 5) {
+        if (allowRedirects && status >= 300 && status < 400 && hop < 5) {
           final loc = resp.headers.value('location');
           if (loc != null && loc.isNotEmpty) {
             currentUrl = Uri.parse(currentUrl).resolve(loc).toString();
@@ -414,7 +419,8 @@ class PrehrajtoService {
     final email = settings.prehrajtoEmail.trim();
     final password = settings.prehrajtoPassword;
     if (email.isEmpty || password.isEmpty) {
-      throw Exception('Nejprve zadejte e-mail a heslo pro Přehraj.to v nastavení.');
+      throw Exception(
+          'Nejprve zadejte e-mail a heslo pro Přehraj.to v nastavení.');
     }
     await clearSession();
     final status = await login(email, password);
@@ -469,6 +475,12 @@ class PrehrajtoService {
     return (numVal * (mult[unit] ?? 1)).round();
   }
 
+  static DateTime? _extractDateFromCard(String innerHtml) {
+    final m = _isoDateAttrRe.firstMatch(innerHtml);
+    if (m == null) return null;
+    return DateTime.tryParse(m.group(1)!.replaceFirst(' ', 'T'));
+  }
+
   static List<RawFileEntry> parseSearchResults(String htmlText) {
     final results = <RawFileEntry>[];
     final seenPaths = <String>{};
@@ -495,6 +507,7 @@ class PrehrajtoService {
         name: normName,
         size: sizeBytes,
         source: 'prehrajto',
+        uploadedAt: _extractDateFromCard(inner),
       ));
     }
 
@@ -585,6 +598,7 @@ class PrehrajtoService {
     int? episode,
     List<String> altTitles = const [],
     int durationSec = 0,
+    String vodDate = '',
   }) async {
     if (!settings.hasPrehrajtoCreds) return [];
     final sessionInfo = await ensureSession(
@@ -647,6 +661,7 @@ class PrehrajtoService {
       durationSec: durationSec,
       hideDovi: settings.filterDovi,
       hideHdr: settings.filterHdr,
+      vodDate: vodDate,
     );
   }
 
@@ -683,7 +698,8 @@ class PrehrajtoService {
       } catch (_) {
         try {
           var jsNorm = rawBlock
-              .replaceAllMapped(_jsKeysRe, (km) => '${km.group(1)}"${km.group(2)}":')
+              .replaceAllMapped(
+                  _jsKeysRe, (km) => '${km.group(1)}"${km.group(2)}":')
               .replaceAllMapped(_jsSingleQRe, (qm) => jsonEncode(qm.group(1)))
               .replaceAllMapped(_jsTrailingCommaRe, (cm) => cm.group(1)!);
           final parsed = jsonDecode(jsNorm);
@@ -769,7 +785,8 @@ class PrehrajtoService {
     } catch (_) {
       try {
         final jsNorm = rawBlock
-            .replaceAllMapped(_jsKeysRe, (km) => '${km.group(1)}"${km.group(2)}":')
+            .replaceAllMapped(
+                _jsKeysRe, (km) => '${km.group(1)}"${km.group(2)}":')
             .replaceAllMapped(_jsSingleQRe, (qm) => jsonEncode(qm.group(1)))
             .replaceAllMapped(_jsTrailingCommaRe, (cm) => cm.group(1)!);
         final parsed = jsonDecode(jsNorm);
@@ -889,7 +906,9 @@ class PrehrajtoService {
         low.contains('header__links') ||
         low.contains('prihlasit') ||
         low.contains('prihlaseni');
-    return hasLoginMarkers || extractedVideoUrl == null || extractedVideoUrl.isEmpty;
+    return hasLoginMarkers ||
+        extractedVideoUrl == null ||
+        extractedVideoUrl.isEmpty;
   }
 
   Future<(String, String, Map<String, String>)> getStreamInfo(
@@ -897,7 +916,8 @@ class PrehrajtoService {
     String ptPath,
   ) async {
     if (!settings.hasPrehrajtoCreds) {
-      throw Exception('Zdroj Přehraj.to není povolen nebo nemá nastavené přihlášení.');
+      throw Exception(
+          'Zdroj Přehraj.to není povolen nebo nemá nastavené přihlášení.');
     }
 
     var cleanPath = Uri.tryParse(ptPath)?.path ?? ptPath;
@@ -926,8 +946,7 @@ class PrehrajtoService {
       }
 
       try {
-        final (dlStatus, dlHeaders, _, dlCookies, dlFinalUrl) =
-            await requestEx(
+        final (dlStatus, dlHeaders, _, dlCookies, dlFinalUrl) = await requestEx(
           'GET',
           '$cleanUrl?do=download',
           cookies: cookies,

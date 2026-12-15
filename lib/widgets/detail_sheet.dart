@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -25,7 +26,7 @@ Future<void> showTitleDetailModal(
       opaque: false,
       barrierDismissible: true,
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      transitionDuration: const Duration(milliseconds: 320),
+      transitionDuration: const Duration(milliseconds: 340),
       reverseTransitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (_, __, ___) => _TitleDetailModalRoute(
         mediaType: mediaType,
@@ -36,20 +37,17 @@ Future<void> showTitleDetailModal(
       transitionsBuilder: (_, animation, __, child) {
         final curved = CurvedAnimation(
           parent: animation,
-          curve: Curves.fastOutSlowIn,
-          reverseCurve: Curves.easeInQuad,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
         );
         return FadeTransition(
           opacity: curved,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0, 0.10),
+              begin: const Offset(0, 0.14),
               end: Offset.zero,
             ).animate(curved),
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-              child: child,
-            ),
+            child: child,
           ),
         );
       },
@@ -91,7 +89,7 @@ class _TitleDetailModalRoute extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             child: Material(
-              color: Colors.transparent,
+              type: MaterialType.transparency,
               child: _TitleDetailSheetBody(
                 mediaType: mediaType,
                 tmdbId: tmdbId,
@@ -189,16 +187,17 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
     }
   }
 
-  void _playMain() {
+  void _openStreamsMain() {
     final item = _detail?.item ?? widget.fallback;
     if (item == null) return;
+    HapticFeedback.lightImpact();
     if (item.mediaType == 'tv') {
       if (_episodes.isNotEmpty) {
         _playEpisode(_episodes.first);
       } else {
         showStreamPickerSheet(
           context,
-          PlayContext.fromMediaItem(item, season: 1, episode: 1),
+          PlayContext.fromMediaItem(item, season: _selectedSeason, episode: 1),
         );
       }
     } else {
@@ -209,6 +208,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
   void _playEpisode(TvEpisode ep) {
     final item = _detail?.item ?? widget.fallback;
     if (item == null) return;
+    HapticFeedback.lightImpact();
     showStreamPickerSheet(
       context,
       PlayContext.fromMediaItem(
@@ -242,13 +242,14 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
     final bgUrl = item?.bestBackdrop ?? '';
     final mq = MediaQuery.of(context);
     final isLandscape = mq.size.width > mq.size.height;
+    final vod = item?.vodInfo;
 
     Widget headerImg = bgUrl.isNotEmpty
         ? CachedNetworkImage(
             imageUrl: bgUrl,
             fit: BoxFit.cover,
             memCacheWidth: 960,
-            fadeInDuration: const Duration(milliseconds: 250),
+            fadeInDuration: const Duration(milliseconds: 220),
             errorWidget: (_, __, ___) =>
                 Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
           )
@@ -268,7 +269,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
           child: Stack(
             children: [
               SizedBox(
-                height: isLandscape ? 200 : 255,
+                height: isLandscape ? 195 : 240,
                 width: double.infinity,
                 child: ShaderMask(
                   shaderCallback: (rect) => const LinearGradient(
@@ -300,16 +301,23 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                 top: 12,
                 right: 12,
                 child: GestureDetector(
-                  onTap: () => Navigator.of(context).pop(),
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).pop();
+                  },
                   child: Container(
                     width: 34,
                     height: 34,
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.65),
                       shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        width: 0.6,
+                      ),
                     ),
-                    child: const Icon(Icons.close_rounded,
-                        color: Colors.white, size: 19),
+                    child: const Icon(CupertinoIcons.xmark,
+                        color: Colors.white, size: 17),
                   ),
                 ),
               ),
@@ -318,9 +326,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
         ),
         if (_loading && item == null)
           const SliverFillRemaining(
-            child: Center(
-                child:
-                    CircularProgressIndicator(color: NetflixTheme.netflixRed)),
+            child: Center(child: CupertinoActivityIndicator(radius: 15)),
           )
         else if (_error != null && item == null)
           SliverFillRemaining(
@@ -332,17 +338,21 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
         else if (item != null)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                0,
+                18,
+                (mq.padding.bottom > 0 ? mq.padding.bottom : 18) + 22,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Skrytí duplicitního textového názvu, pokud existuje a načte se clearlogo
                   if (item.clearlogo.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.only(bottom: 8),
                       child: ConstrainedBox(
                         constraints:
-                            const BoxConstraints(maxWidth: 240, maxHeight: 62),
+                            const BoxConstraints(maxWidth: 240, maxHeight: 58),
                         child: CachedNetworkImage(
                           imageUrl: item.clearlogo,
                           fit: BoxFit.contain,
@@ -359,8 +369,6 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: _buildFallbackTitle(item.title),
                     ),
-
-                  const SizedBox(height: 4),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -372,13 +380,13 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
                             color:
-                                NetflixTheme.matchGreen.withValues(alpha: 0.16),
+                                NetflixTheme.iosGreen.withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             '${(item.rating * 10).round()} % shoda',
                             style: const TextStyle(
-                              color: NetflixTheme.matchGreen,
+                              color: NetflixTheme.iosGreen,
                               fontWeight: FontWeight.w800,
                               fontSize: 12.5,
                             ),
@@ -388,12 +396,35 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                         Text(item.year,
                             style: const TextStyle(
                                 color: NetflixTheme.textSecondary,
-                                fontSize: 13)),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600)),
                       if (item.duration > 0)
                         Text('${(item.duration / 60).round()} min',
                             style: const TextStyle(
                                 color: NetflixTheme.textSecondary,
-                                fontSize: 13)),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600)),
+                      if (vod != null && vod.vodLabel.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: vod.isOnVod
+                                ? NetflixTheme.badgeBackground('VOD')
+                                : NetflixTheme.iosAmber.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            vod.vodLabel,
+                            style: TextStyle(
+                              color: vod.isOnVod
+                                  ? NetflixTheme.badgeTextColor('VOD')
+                                  : NetflixTheme.iosAmber,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
                       ...item.langTags.map((tag) => Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 7, vertical: 3),
@@ -412,87 +443,71 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           )),
                     ],
                   ),
-                  const SizedBox(height: 16),
-
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        HapticFeedback.mediumImpact();
-                        _playMain();
-                      },
-                      icon: const Icon(Icons.play_arrow_rounded,
-                          color: Colors.black, size: 26),
-                      label: Text(
-                        item.mediaType == 'tv'
-                            ? 'Přehrát S${_selectedSeason.toString().padLeft(2, '0')}E01'
-                            : 'Přehrát',
-                        style: const TextStyle(
-                          color: Colors.black,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15.5,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 12.5),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
+                  const SizedBox(height: 14),
+                  _PrimaryPlayButton(
+                    label: item.mediaType == 'tv'
+                        ? 'Přehrát S${_selectedSeason.toString().padLeft(2, '0')}E01'
+                        : 'Přehrát',
+                    onTap: _openStreamsMain,
                   ),
-                  const SizedBox(height: 12),
-
+                  const SizedBox(height: 10),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      _actionIconBtn(
-                        icon: appState.isInWatchlist(item.mediaType, item.id)
-                            ? Icons.check_rounded
-                            : Icons.add_rounded,
-                        label: 'Můj seznam',
-                        onTap: () {
-                          HapticFeedback.lightImpact();
-                          appState.toggleWatchlist(item);
-                        },
+                      Expanded(
+                        child: _IosSecondaryActionBtn(
+                          icon: appState.isInWatchlist(item.mediaType, item.id)
+                              ? CupertinoIcons.checkmark_alt
+                              : CupertinoIcons.plus,
+                          label: appState.isInWatchlist(item.mediaType, item.id)
+                              ? 'V seznamu'
+                              : 'Můj seznam',
+                          active:
+                              appState.isInWatchlist(item.mediaType, item.id),
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            appState.toggleWatchlist(item);
+                          },
+                        ),
                       ),
-                      _actionIconBtn(
-                        icon: appState.isInFavorites(item.mediaType, item.id)
-                            ? Icons.favorite_rounded
-                            : Icons.favorite_border_rounded,
-                        label: 'Oblíbené',
-                        onTap: () {
-                          HapticFeedback.lightImpact();
-                          appState.toggleFavorite(item);
-                        },
-                      ),
-                      if ((_detail?.trailerKey ?? '').isNotEmpty)
-                        _actionIconBtn(
-                          icon: Icons.ondemand_video_rounded,
-                          label: 'Trailer',
-                          onTap: () => launchUrl(
-                            Uri.parse(
-                                'https://www.youtube.com/watch?v=${_detail!.trailerKey}'),
-                            mode: LaunchMode.externalApplication,
+                      if ((_detail?.trailerKey ?? '').isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _IosSecondaryActionBtn(
+                            icon: CupertinoIcons.film,
+                            label: 'Trailer',
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              launchUrl(
+                                Uri.parse(
+                                    'https://www.youtube.com/watch?v=${_detail!.trailerKey}'),
+                                mode: LaunchMode.externalApplication,
+                              );
+                            },
                           ),
                         ),
+                      ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _IosSecondaryActionBtn(
+                          icon: CupertinoIcons.layers,
+                          label: 'Zdroje',
+                          onTap: _openStreamsMain,
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-
+                  const SizedBox(height: 12),
                   if (item.overview.isNotEmpty)
                     Text(
                       item.overview,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
-                        height: 1.5,
+                        height: 1.48,
                       ),
                     ),
                   if (item.genres.isNotEmpty) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Text(
                       item.genres.take(4).join(' • '),
                       style: const TextStyle(
@@ -502,10 +517,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       ),
                     ),
                   ],
-
                   if (item.mediaType == 'tv' &&
                       (_detail?.seasons.isNotEmpty ?? false)) ...[
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     const Text(
                       'Epizody',
                       style: TextStyle(
@@ -553,7 +567,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                         },
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
                       child: _loadingEpisodes
@@ -571,9 +585,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                 final watched = appState.isEpisodeWatched(
                                     item.id, ep.season, ep.episode);
                                 return Padding(
-                                  padding: const EdgeInsets.only(bottom: 14),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(12),
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
                                     onTap: () => _playEpisode(ep),
                                     child: Row(
                                       crossAxisAlignment:
@@ -596,6 +610,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                     fadeInDuration:
                                                         const Duration(
                                                             milliseconds: 200),
+                                                    errorWidget: (_, __, ___) =>
+                                                        Image.asset(
+                                                            'assets/fanart.jpg',
+                                                            fit: BoxFit.cover),
                                                   )
                                                 else
                                                   Image.asset(
@@ -604,7 +622,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                 Center(
                                                   child: Container(
                                                     padding:
-                                                        const EdgeInsets.all(6),
+                                                        const EdgeInsets.all(7),
                                                     decoration: BoxDecoration(
                                                       color: Colors.black
                                                           .withValues(
@@ -615,9 +633,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                               Colors.white70),
                                                     ),
                                                     child: const Icon(
-                                                      Icons.play_arrow_rounded,
+                                                      CupertinoIcons.play_fill,
                                                       color: Colors.white,
-                                                      size: 19,
+                                                      size: 16,
                                                     ),
                                                   ),
                                                 ),
@@ -643,7 +661,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                         color: Colors.white,
                                                         fontWeight:
                                                             FontWeight.w700,
-                                                        fontSize: 13.5,
+                                                        fontSize: 14,
                                                       ),
                                                     ),
                                                   ),
@@ -652,11 +670,11 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                       padding: EdgeInsets.only(
                                                           left: 6),
                                                       child: Icon(
-                                                        Icons
-                                                            .check_circle_rounded,
+                                                        CupertinoIcons
+                                                            .checkmark_alt_circle_fill,
                                                         size: 16,
                                                         color: NetflixTheme
-                                                            .matchGreen,
+                                                            .iosGreen,
                                                       ),
                                                     ),
                                                 ],
@@ -667,7 +685,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                   style: const TextStyle(
                                                     color:
                                                         NetflixTheme.textMuted,
-                                                    fontSize: 11.5,
+                                                    fontSize: 12,
                                                   ),
                                                 ),
                                               if (ep.overview.isNotEmpty)
@@ -683,7 +701,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                     style: const TextStyle(
                                                       color: NetflixTheme
                                                           .textSecondary,
-                                                      fontSize: 12,
+                                                      fontSize: 12.5,
                                                       height: 1.35,
                                                     ),
                                                   ),
@@ -699,11 +717,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             ),
                     ),
                   ],
-
                   if (_detail != null &&
                       (_detail!.cast.isNotEmpty ||
                           _detail!.crew.isNotEmpty)) ...[
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
                     const Text(
                       'Obsazení a tvůrci',
                       style: TextStyle(
@@ -714,7 +731,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 126,
+                      height: 124,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         physics: const BouncingScrollPhysics(),
@@ -727,7 +744,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             onTap: () {
                               HapticFeedback.selectionClick();
                               Navigator.of(context).push(
-                                MaterialPageRoute(
+                                CupertinoPageRoute<void>(
+                                  fullscreenDialog: true,
                                   builder: (_) => PersonScreen(
                                     personId: person.id,
                                     initialName: person.name,
@@ -739,29 +757,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               width: 82,
                               child: Column(
                                 children: [
-                                  Container(
-                                    width: 76,
-                                    height: 76,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                          color: Colors.white12, width: 1),
-                                    ),
-                                    child: ClipOval(
-                                      child: person.profile.isNotEmpty
-                                          ? CachedNetworkImage(
-                                              imageUrl: person.profile,
-                                              memCacheWidth: 220,
-                                              fit: BoxFit.cover,
-                                              fadeInDuration: const Duration(
-                                                  milliseconds: 200),
-                                            )
-                                          : Container(
-                                              color: NetflixTheme.bgElevated,
-                                              child: const Icon(Icons.person,
-                                                  size: 32),
-                                            ),
-                                    ),
+                                  PersonInitialsAvatar(
+                                    name: person.name,
+                                    imageUrl: person.profile,
+                                    size: 74,
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
@@ -771,7 +770,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 11.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -782,7 +781,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       color: NetflixTheme.textMuted,
-                                      fontSize: 10.5,
+                                      fontSize: 11,
                                     ),
                                   ),
                                 ],
@@ -793,9 +792,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       ),
                     ),
                   ],
-
                   if (_detail != null && _detail!.similar.isNotEmpty) ...[
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
                     const Text(
                       'Podobné tituly',
                       style: TextStyle(
@@ -810,7 +808,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       physics: const NeverScrollableScrollPhysics(),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: isLandscape ? 5 : 3,
-                        childAspectRatio: 0.66,
+                        childAspectRatio: 2 / 3,
                         crossAxisSpacing: 10,
                         mainAxisSpacing: 12,
                       ),
@@ -844,31 +842,124 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
       ],
     );
   }
+}
 
-  Widget _actionIconBtn({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: Colors.white, size: 23),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                color: NetflixTheme.textSecondary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
+class _PrimaryPlayButton extends StatefulWidget {
+  final String label;
+  final VoidCallback onTap;
+  const _PrimaryPlayButton({required this.label, required this.onTap});
+
+  @override
+  State<_PrimaryPlayButton> createState() => _PrimaryPlayButtonState();
+}
+
+class _PrimaryPlayButtonState extends State<_PrimaryPlayButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 12.5),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(CupertinoIcons.play_fill,
+                  color: Colors.black, size: 19),
+              const SizedBox(width: 7),
+              Text(
+                widget.label,
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15.5,
+                  letterSpacing: -0.2,
+                ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IosSecondaryActionBtn extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+
+  const _IosSecondaryActionBtn({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+  });
+
+  @override
+  State<_IosSecondaryActionBtn> createState() => _IosSecondaryActionBtnState();
+}
+
+class _IosSecondaryActionBtnState extends State<_IosSecondaryActionBtn> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOutCubic,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9.5, horizontal: 10),
+          decoration: BoxDecoration(
+            color: widget.active
+                ? Colors.white.withValues(alpha: 0.16)
+                : NetflixTheme.bgElevated,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.09),
+              width: 0.6,
             ),
-          ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, color: Colors.white, size: 17),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
