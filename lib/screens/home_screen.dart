@@ -240,7 +240,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final mq = MediaQuery.of(context);
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
-    final headerHeight = topPad + 102;
+    final headerHeight = topPad + 102.0;
 
     return ColoredBox(
       color: NetflixTheme.bgBlack,
@@ -260,7 +260,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                 child: Container(
-                  padding: EdgeInsets.fromLTRB(16, topPad + 8, 12, 10),
+                  padding: EdgeInsets.fromLTRB(16, topPad + 8.0, 12, 10),
                   decoration: const BoxDecoration(
                     color: Color(0xBF0A0A0C),
                     border: Border(
@@ -410,7 +410,7 @@ class _HomeScreenState extends State<HomeScreen> {
       color: NetflixTheme.bgBlack,
       child: ListView(
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(20, topPad + 106, 20, bottomPad + 96),
+        padding: EdgeInsets.fromLTRB(20, topPad + 106.0, 20, bottomPad + 96.0),
         children: const [
           ShimmerSkeleton(aspectRatio: 0.72, borderRadius: 18),
           SizedBox(height: 18),
@@ -418,11 +418,11 @@ class _HomeScreenState extends State<HomeScreen> {
             height: 170,
             child: Row(
               children: [
-                Expanded(child: ShimmerSkeleton(aspectRatio: 2 / 3)),
+                Expanded(child: ShimmerSkeleton(aspectRatio: 2.0 / 3.0)),
                 SizedBox(width: 10),
-                Expanded(child: ShimmerSkeleton(aspectRatio: 2 / 3)),
+                Expanded(child: ShimmerSkeleton(aspectRatio: 2.0 / 3.0)),
                 SizedBox(width: 10),
-                Expanded(child: ShimmerSkeleton(aspectRatio: 2 / 3)),
+                Expanded(child: ShimmerSkeleton(aspectRatio: 2.0 / 3.0)),
               ],
             ),
           ),
@@ -442,8 +442,8 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(
           controller: _homeScroll,
           physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-              18, MediaQuery.of(context).padding.top + 120, 18, bottomPad + 96),
+          padding: EdgeInsets.fromLTRB(18,
+              MediaQuery.of(context).padding.top + 120.0, 18, bottomPad + 96.0),
           children: [
             Container(
               padding: const EdgeInsets.all(22),
@@ -565,9 +565,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final heroItems = _buildHeroItems(appState);
 
-    // Zjištění první viditelné sekce pod billboardem pro odstranění zbytečné mezery
     final hasHistory = appState.history.isNotEmpty;
     final hasWatchlist = appState.watchlist.isNotEmpty;
+    final double feedBottomHeight =
+        ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
 
     return ColoredBox(
       color: NetflixTheme.bgBlack,
@@ -603,7 +604,8 @@ class _HomeScreenState extends State<HomeScreen> {
             )
           else
             SliverToBoxAdapter(
-              child: SizedBox(height: MediaQuery.of(context).padding.top + 106),
+              child:
+                  SizedBox(height: MediaQuery.of(context).padding.top + 106.0),
             ),
           SliverToBoxAdapter(
             child: Column(
@@ -644,7 +646,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _buildCarousel(
                       'ČSFD TV tipy dne', 'home_csfd', appState.csfdTips,
                       portrait: false),
-                SizedBox(height: (bottomPad > 0 ? bottomPad : 12) + 88),
+                SizedBox(height: feedBottomHeight),
               ],
             ),
           ),
@@ -766,10 +768,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final isLandscape = mq.size.width > mq.size.height;
     final genres =
         _genreMediaType == 'tv' ? appState.tvGenres : appState.movieGenres;
-    final headerPad = topPad + 104;
+    final double headerPad = topPad + 104.0;
     final isCsfd = _activeFilter == 'csfd';
     final cols = isCsfd ? (isLandscape ? 3 : 2) : (isLandscape ? 5 : 3);
-    final gridBottomPad = (bottomPad > 0 ? bottomPad : 12) + 88;
+    final double gridBottomPad =
+        ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
+    final double ratio = (isCsfd ? (16.0 / 9.0) : (2.0 / 3.0)).toDouble();
 
     return ColoredBox(
       color: NetflixTheme.bgBlack,
@@ -846,13 +850,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: EdgeInsets.fromLTRB(16, 12, 16, gridBottomPad),
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: cols,
-                      childAspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+                      childAspectRatio: ratio,
                       crossAxisSpacing: 10,
                       mainAxisSpacing: 12,
                     ),
                     itemCount: 12,
                     itemBuilder: (_, __) => ShimmerSkeleton(
-                      aspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+                      aspectRatio: ratio,
                     ),
                   )
                 : _gridError != null && _gridItems.isEmpty
@@ -873,7 +877,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         padding: EdgeInsets.fromLTRB(16, 12, 16, gridBottomPad),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: cols,
-                          childAspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+                          childAspectRatio: ratio,
                           crossAxisSpacing: 10,
                           mainAxisSpacing: 12,
                         ),
@@ -881,7 +885,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemBuilder: (context, idx) {
                           if (idx >= _gridItems.length) {
                             return ShimmerSkeleton(
-                              aspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+                              aspectRatio: ratio,
                             );
                           }
                           final it = _gridItems[idx];

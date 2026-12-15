@@ -1,0 +1,41 @@
+Ještě přikládám můj GitHub Actions workflow soubor (`.github/workflows/build_ios.yml`), přes který se celá iOS aplikace sestavuje (složku `ios/` v repozitáři nemám, generuje se až při buildu).
+
+Zkontroluj prosím tento workflow vůči všem `.dart` souborům, které jsi teď vygeneroval (hlavně `player_screen.dart` a `audio_now_playing_service.dart`), a uprav ho tak, aby na 100 % fungovalo:
+1. Okamžitý systémový **Picture-in-Picture (PiP)** u všech formátů (MP4, MKV, AVI, MOV i AC3/DTS) a automatický přechod do PiP při odchodu na plochu iPhonu.
+2. Nativní **AirPlay** picker (`AVRoutePickerView`), **Lock Screen / Dynamic Island** ovládání (`audio_service` / `MPNowPlayingInfoCenter`) a přehrávání na pozadí.
+3. Čistý build bez chyb v `flutter analyze` a `flutter build ios`.
+
+Vypiš prosím celý upravený workflow soubor v jednom čistém bloku ```yaml.
+
+Chci aplikaci **KinoPlus** (`kinoplus-ios` ve Flutteru) posunout vizuálně na úroveň **reálného Apple Liquid Glass designu (iOS 26 / visionOS styl)**, jaký dělají špičkoví iOS vývojáři.
+
+**Zlaté pravidlo proti přeplácanosti (Apple HIG Best Practices):**
+Liquid Glass použij **výhradně na plovoucí navigační a ovládací vrstvu** (plovoucí spodní Tab Bar kapsle, horní plovoucí pilulky kategorií, kulatá tlačítka a kapsle v přehrávači videa, sekundární tlačítka v detailu filmu a štítky gest). **Nikdy** nedávej sklo na samotné karty filmů, plakáty ani pozadí seznamů – ty musí zůstat ostré na čistém OLED pozadí (`#000000` / `#141418`), aby skleněná vrstva nad nimi měla z čeho v reálném čase lámat světlo a barvy.
+
+Proveď následující implementaci skutečného Liquid Glass efektu:
+
+### 1. Skutečný GPU Liquid Glass (Nativní `UIGlassEffect` + Flutter Impeller Fragment Shader)
+- Vytvoř znovupoužitelný widget **`LiquidGlassContainer`** (např. v `lib/widgets/liquid_glass.dart`), který nevyužívá jen obyčejné ploché rozmazání, ale **reálný optický efekt tekutého skla**:
+  1. **Primárně nativní iOS bridge (`UiKitView` / `UIVisualEffectView` s `UIGlassEffect` na iOS 26+):** Pokud aplikace běží na iOS 26+, použij nativní systémový `UIGlassEffect` (přes lehký nativní Swift `PlatformView` registrovaný v `AppDelegate.swift` / `.github/workflows/build_ios.yml`), který nativně na GPU počítá refrakci, adaptivní tónování podle obsahu pod sklem i reakci na dotyk.
+  2. **Fallback / Flutter Impeller Fragment Shader (`shaders/liquid_glass.frag` + `BackdropFilter`):** Pro starší verze iOS nebo prvky uvnitř Flutter stromu vytvoř skutečný **GLSL fragment shader** (zaregistrovaný v `pubspec.yaml` pod `shaders:`) v kombinaci s `BackdropFilter(ImageFilter.blur(sigmaX: 24, sigmaY: 24))`, který vykreslí:
+     - **Optickou refrakci (lom světla na zakřivených okrajích kapsle)** a jemnou chromatickou aberaci na hranách.
+     - **Spekulární světelný okraj (Specular Rim Light):** 1px gradientový rámeček (`LinearGradient` od `Colors.white.withOpacity(0.45)` vlevo nahoře přes `0.12` až po `0.25` vpravo dole), který simuluje odlesk světla na zkosené hraně skla.
+     - **Vnitřní hloubku a jemný difúzní stín** pod kapslí.
+
+### 2. Kam přesně Liquid Glass nasadit (a jak upravit prvky)
+- **Plovoucí spodní navigace (`lib/screens/main_shell.dart`):**
+  - Změň klasickou přilepenou spodní lištu na **plovoucí skleněnou kapsli (`StadiumBorder`)** vznášející se nad spodním okrajem (`SafeArea`), s tekutým přeléváním aktivní položky (animovaná vnitřní skleněná kapka `AnimatedPositioned` / `Curves.easeOutCubic` při přepnutí záložky *Domů*, *Novinky*, *Hledat*, *Můj profil*).
+- **Horní plovoucí lišta a pilulky kategorií (`lib/screens/home_screen.dart`):**
+  - Horní pilulky (`Filmy`, `Seriály`, `Novinky dabované`, `ČSFD tipy`, `Žánry`) a plovoucí tlačítka Zpět / Nastavení obal do `LiquidGlassContainer` s jemným stiskem (`scale: 0.95`) a haptickou odezvou.
+- **Ovládací prvky v přehrávači videa (`lib/screens/player_screen.dart`):**
+  - Kulatá tlačítka v horní liště (`Zpět`, `PiP`, `AirPlay`, `Zámek`, `Zdroje`), spodní ovládací kapsle i plovoucí štítky uprostřed obrazu (při *Pinch-to-Zoom* a *Double-Tap ±10s*) vykresli přes `LiquidGlassContainer`, aby se pod nimi barevně lámal běžící obraz filmu.
+- **Detail filmu (`lib/widgets/detail_sheet.dart`):**
+  - Hlavní tlačítko `Přehrát` nech čistě bílé (kvůli maximálnímu kontrastu), ale vedlejší tlačítka (`+ Můj seznam`, `Trailer`, `Zdroje`) a kulaté tlačítko zavření `✕` vpravo nahoře udělej jako **Liquid Glass**.
+
+### 3. Aktualizace CI/CD (`build_ios.yml`) a kontrola výkonu (120 FPS ProMotion)
+- Pokud přidáš nativní Swift `UIGlassEffect` view nebo GLSL shader, nezapomeň aktualizovat i `pubspec.yaml` a `.github/workflows/build_ios.yml` (s bezpečnou kontrolou `#if available(iOS 26.0, *)`, aby build v Xcode nikdy nespadl!).
+- Dbej na **120 FPS ProMotion plynulost**: nepoužívej více než 3–4 vrstvy `BackdropFilter` na jedné obrazovce současně, aby se iPhone při scrollování nezahříval a nesekal.
+
+### Pravidla formátování výstupu:
+- Postupuj **po 1–2 souborech na zprávu**, vždy kompletní kód bez zkracování (`// ...`) v čistých Markdown blocích kódu (` ```dart `, ` ```glsl `, ` ```yaml `).
+- Začni vytvořením shaderu **`shaders/liquid_glass.frag`**, widgetu **`lib/widgets/liquid_glass.dart`** a úpravou **`pubspec.yaml`**.

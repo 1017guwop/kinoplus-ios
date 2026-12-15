@@ -378,7 +378,9 @@ class _SearchScreenState extends State<SearchScreen> {
     int genreCols,
     double bottomPad,
   ) {
-    final gridBottomPad = (bottomPad > 0 ? bottomPad : 12) + 88;
+    final double gridBottomPad =
+        ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
+    const double posterRatio = 2.0 / 3.0;
 
     if (_loading && !hasResults) {
       return GridView.builder(
@@ -386,7 +388,7 @@ class _SearchScreenState extends State<SearchScreen> {
         padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: posterCols,
-          childAspectRatio: 2 / 3,
+          childAspectRatio: posterRatio,
           crossAxisSpacing: 10,
           mainAxisSpacing: 12,
         ),
@@ -441,7 +443,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   builder: (_, c) => PersonInitialsAvatar(
                     name: p.name,
                     imageUrl: p.poster,
-                    size: c.maxWidth.clamp(68.0, 112.0),
+                    size: c.maxWidth.clamp(68.0, 112.0).toDouble(),
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -479,7 +481,7 @@ class _SearchScreenState extends State<SearchScreen> {
       padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: posterCols,
-        childAspectRatio: 2 / 3,
+        childAspectRatio: posterRatio,
         crossAxisSpacing: 10,
         mainAxisSpacing: 12,
       ),

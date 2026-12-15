@@ -105,7 +105,9 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
     bool isCsfd,
     double bottomPad,
   ) {
-    final gridBottomPad = (bottomPad > 0 ? bottomPad : 12) + 88;
+    final double gridBottomPad =
+        ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
+    final double ratio = (isCsfd ? (16.0 / 9.0) : (2.0 / 3.0)).toDouble();
 
     if (appState.loadingHome && items.isEmpty) {
       return GridView.builder(
@@ -113,13 +115,13 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
         padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: cols,
-          childAspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+          childAspectRatio: ratio,
           crossAxisSpacing: 10,
           mainAxisSpacing: 12,
         ),
         itemCount: 12,
         itemBuilder: (_, __) => ShimmerSkeleton(
-          aspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+          aspectRatio: ratio,
         ),
       );
     }
@@ -159,7 +161,7 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
           sliver: SliverGrid(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: cols,
-              childAspectRatio: isCsfd ? (16 / 9) : (2 / 3),
+              childAspectRatio: ratio,
               crossAxisSpacing: 10,
               mainAxisSpacing: 12,
             ),

@@ -400,7 +400,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _ensureAudioSessionPlayback() async {
     try {
       final session = await AudioSession.instance;
-      await session.configure(const AudioSessionConfiguration(
+      await session.configure(AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playback,
         avAudioSessionCategoryOptions:
             AVAudioSessionCategoryOptions.allowAirPlay |
@@ -776,10 +776,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  // ===========================================================================
-  // Okamžitý systémový iOS PiP bez čekání a bez mezikroku
-  // ===========================================================================
-
   Future<void> _handlePipButton() async {
     if (_isSystemPipActive) return;
     HapticFeedback.mediumImpact();
@@ -1112,7 +1108,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     final size = MediaQuery.of(context).size;
 
     if (details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) {
-      final nextScale = (_pinchStartScale * details.scale).clamp(1.0, 1.35);
+      final nextScale =
+          (_pinchStartScale * details.scale).clamp(1.0, 1.35).toDouble();
       setState(() {
         _dragAxis = _DragAxis.pinch;
         _videoScale = nextScale;
@@ -1143,7 +1140,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     if (_dragAxis == _DragAxis.horizontal) {
-      final screenW = size.width.clamp(240.0, 2000.0);
+      final screenW = size.width.clamp(240.0, 2000.0).toDouble();
       final deltaSec = (_dragAccumDx / screenW) * 90.0;
       final raw =
           _dragStartPos + Duration(milliseconds: (deltaSec * 1000).round());
@@ -1152,15 +1149,15 @@ class _PlayerScreenState extends State<PlayerScreen>
           : (_duration > Duration.zero && raw > _duration ? _duration : raw);
       _scrubTargetNotifier.value = clamped;
     } else if (_dragAxis == _DragAxis.verticalLeft) {
-      final screenH = size.height.clamp(200.0, 1400.0);
+      final screenH = size.height.clamp(200.0, 1400.0).toDouble();
       final delta = -(_dragAccumDy / (screenH * 0.65));
       setState(() {
-        _brightness = (_dragStartBrightness + delta).clamp(0.25, 1.0);
+        _brightness = (_dragStartBrightness + delta).clamp(0.25, 1.0).toDouble();
       });
     } else if (_dragAxis == _DragAxis.verticalRight) {
-      final screenH = size.height.clamp(200.0, 1400.0);
+      final screenH = size.height.clamp(200.0, 1400.0).toDouble();
       final delta = -(_dragAccumDy / (screenH * 0.65)) * 200.0;
-      final nextVol = (_dragStartVolume + delta).clamp(0.0, 200.0);
+      final nextVol = (_dragStartVolume + delta).clamp(0.0, 200.0).toDouble();
       setState(() => _volume = nextVol);
       _player.setVolume(nextVol);
     }
@@ -1501,8 +1498,8 @@ class _PlayerScreenState extends State<PlayerScreen>
               if (audioTracks.isEmpty)
                 const Text(
                   'Výchozí zvuková stopa',
-                  style: TextStyle(
-                      color: NetflixTheme.textMuted, fontSize: 13),
+                  style:
+                      TextStyle(color: NetflixTheme.textMuted, fontSize: 13),
                 )
               else
                 ...List.generate(audioTracks.length, (i) {
@@ -1670,7 +1667,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
           return SafeArea(
             child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * (isLandscape ? 0.88 : 0.82),
+              height: MediaQuery.of(ctx).size.height *
+                  (isLandscape ? 0.88 : 0.82),
               child: Column(
                 children: [
                   Container(
@@ -2000,7 +1998,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   Widget build(BuildContext context) {
     final maxMs =
-        _duration.inMilliseconds.toDouble().clamp(1.0, double.infinity);
+        _duration.inMilliseconds.toDouble().clamp(1.0, double.infinity).toDouble();
 
     if (_isSystemPipActive) {
       return Scaffold(
@@ -2115,8 +2113,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             Positioned.fill(
               child: IgnorePointer(
                 child: Container(
-                  color: Colors.black
-                      .withValues(alpha: (1.0 - _brightness).clamp(0.0, 0.75)),
+                  color: Colors.black.withValues(
+                      alpha: (1.0 - _brightness).clamp(0.0, 0.75).toDouble()),
                 ),
               ),
             ),
@@ -2272,7 +2270,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(999),
                               child: LinearProgressIndicator(
-                                value: (posMs / maxMs).clamp(0.0, 1.0),
+                                value:
+                                    (posMs / maxMs).clamp(0.0, 1.0).toDouble(),
                                 minHeight: 4,
                                 backgroundColor: Colors.white24,
                                 valueColor:
@@ -2320,8 +2319,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                           borderRadius: BorderRadius.circular(999),
                           child: LinearProgressIndicator(
                             value: _dragAxis == _DragAxis.verticalLeft
-                                ? _brightness.clamp(0.0, 1.0)
-                                : (_volume / 200.0).clamp(0.0, 1.0),
+                                ? _brightness.clamp(0.0, 1.0).toDouble()
+                                : (_volume / 200.0).clamp(0.0, 1.0).toDouble(),
                             minHeight: 5,
                             backgroundColor: Colors.white24,
                             valueColor: const AlwaysStoppedAnimation<Color>(
@@ -2347,7 +2346,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // iOS frosted glass štítek při gestu Pinch-to-Zoom
           if (_zoomBadgeText != null)
             Center(
               child: IgnorePointer(
@@ -2451,7 +2449,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // Horní lišta: čistě Zpět, Název+tagy, PiP, AirPlay, Zámek, Zdroje/Kvalita
           Positioned(
             top: 0,
             left: 0,
@@ -2539,7 +2536,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // Středové ovládání (±10s a Play/Pause)
           Center(
             child: IgnorePointer(
               ignoring:
@@ -2592,7 +2588,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // Spodní lišta (osu + Zvuk a titulky, Rychlost, jediné Originál/Vyplnit vpravo)
           Positioned(
             bottom: 0,
             left: 0,
@@ -2623,7 +2618,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 final shown = scrubTarget ?? pos;
                                 final posMs = shown.inMilliseconds
                                     .toDouble()
-                                    .clamp(0.0, maxMs);
+                                    .clamp(0.0, maxMs)
+                                    .toDouble();
                                 final rem = _duration > shown
                                     ? _duration - shown
                                     : Duration.zero;
@@ -2789,7 +2785,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // Kompaktní plovoucí iOS tlačítko "Další díl" 25 s před koncem epizody
           if (_nextEpisodeRemainingSec >= 0 &&
               !_isLocked &&
               _dragAxis == _DragAxis.none)
