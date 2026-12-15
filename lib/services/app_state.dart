@@ -115,39 +115,61 @@ class AppState extends ChangeNotifier {
       popularTv = (results[3] as FeedPageResult).items.take(20).toList();
       csfdTips = results[4] as List<MediaItem>;
 
-      final heroCandidates = trending.where((e) => e.fanart.isNotEmpty).toList();
-      final candidate = heroCandidates.isNotEmpty
+      // Dohledání TMDB PNG log a detailů pro všechny Hero položky paralelně
+      final heroCount = trending.length.clamp(0, 5);
+      if (heroCount > 0) {
+        final hydratedHero = await Future.wait(
+          trending.take(heroCount).map((cand) async {
+            try {
+              final det = await tmdb.getDetailCached(
+                  settings, cand.mediaType, cand.id);
+              return cand.copyWith(
+                imdbId: (det['imdb_id'] ?? '').toString(),
+                clearlogo: (det['clearlogo'] ?? '').toString(),
+                landscape: ((det['landscape'] ?? '').toString().isNotEmpty)
+                    ? det['landscape'].toString()
+                    : cand.landscape,
+                poster: ((det['poster'] ?? '').toString().isNotEmpty)
+                    ? det['poster'].toString()
+                    : cand.poster,
+                fanart: ((det['fanart'] ?? '').toString().isNotEmpty)
+                    ? det['fanart'].toString()
+                    : cand.fanart,
+                duration: (det['duration'] as int?) ?? 0,
+                genres: List<String>.from((det['genres'] ?? const []) as List),
+                overview: ((det['overview'] ?? '').toString().isNotEmpty)
+                    ? det['overview'].toString()
+                    : cand.overview,
+                rating:
+                    (det['rating'] as num?)?.toDouble() ?? cand.rating,
+                altTitles:
+                    List<String>.from((det['alt_titles'] ?? const []) as List),
+                vodInfo: VodInfo.tryParse(det['vod_info']),
+              );
+            } catch (_) {
+              return cand;
+            }
+          }),
+        );
+        trending = [
+          ...hydratedHero,
+          ...trending.skip(heroCount),
+        ];
+      }
+
+      final heroCandidates =
+          trending.where((e) => e.fanart.isNotEmpty || e.poster.isNotEmpty).toList();
+      heroItem = heroCandidates.isNotEmpty
           ? heroCandidates.first
           : (trending.isNotEmpty
               ? trending.first
               : (popularMovies.isNotEmpty ? popularMovies.first : null));
 
-      if (candidate != null) {
-        heroItem = candidate;
+      if (heroItem != null && settings.hasWebshareCreds) {
         try {
-          final det = await tmdb.getDetailCached(
-              settings, candidate.mediaType, candidate.id);
-          heroItem = candidate.copyWith(
-            imdbId: (det['imdb_id'] ?? '').toString(),
-            clearlogo: (det['clearlogo'] ?? '').toString(),
-            landscape: ((det['landscape'] ?? '').toString().isNotEmpty)
-                ? det['landscape'].toString()
-                : candidate.landscape,
-            duration: (det['duration'] as int?) ?? 0,
-            genres: List<String>.from((det['genres'] ?? const []) as List),
-            overview: ((det['overview'] ?? '').toString().isNotEmpty)
-                ? det['overview'].toString()
-                : candidate.overview,
-            rating: (det['rating'] as num?)?.toDouble() ?? candidate.rating,
-            altTitles:
-                List<String>.from((det['alt_titles'] ?? const []) as List),
-            vodInfo: VodInfo.tryParse(det['vod_info']),
-          );
-          if (settings.hasWebshareCreds && heroItem != null) {
-            final enriched =
-                await webshare.enrichLanguagesParallel(settings, [heroItem!]);
-            if (enriched.isNotEmpty) heroItem = enriched.first;
-          }
+          final enriched =
+              await webshare.enrichLanguagesParallel(settings, [heroItem!]);
+          if (enriched.isNotEmpty) heroItem = enriched.first;
         } catch (_) {}
       }
 
@@ -155,6 +177,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
 
       unawaited(_enrichHomeBadgesAndDubbed());
+      unawaited(_hydrateMissingUserImages());
     } catch (e) {
       homeError = e.toString().replaceFirst('Exception: ', '');
       loadingHome = false;
@@ -209,6 +232,107 @@ class AppState extends ChangeNotifier {
           notifyListeners();
         } catch (_) {}
       }
+    }
+  }
+
+  Future<void> _hydrateMissingUserImages() async {
+    if (!settings.hasTmdbKey) return;
+
+    Future<(List<MediaItem>, bool)> hydrateList(List<MediaItem> list) async {
+      var changed = false;
+      final out = List<MediaItem>.from(list);
+      final indices = <int>[];
+      for (int i = 0; i < out.length; i++) {
+        final it = out[i];
+        if (it.id > 0 &&
+            (it.poster.isEmpty || it.landscape.isEmpty || it.fanart.isEmpty)) {
+          indices.add(i);
+        }
+      }
+      if (indices.isEmpty) return (out, false);
+
+      for (int start = 0; start < indices.length; start += 6) {
+        final chunk = indices.skip(start).take(6);
+        await Future.wait(chunk.map((idx) async {
+          final it = out[idx];
+          try {
+            final det =
+                await tmdb.getDetailCached(settings, it.mediaType, it.id);
+            var still = '';
+            if (it.mediaType == 'tv' &&
+                it.season != null &&
+                it.episode != null &&
+                it.landscape.isEmpty) {
+              try {
+                final eps = await tmdb.getTvSeasonEpisodes(
+                    settings, it.id, it.season!);
+                for (final ep in eps) {
+                  if (ep.episode == it.episode && ep.still.isNotEmpty) {
+                    still = ep.still;
+                    break;
+                  }
+                }
+              } catch (_) {}
+            }
+            final newPoster = it.poster.isNotEmpty
+                ? it.poster
+                : (det['poster'] ?? '').toString();
+            final newFanart = it.fanart.isNotEmpty
+                ? it.fanart
+                : (det['fanart'] ?? '').toString();
+            final newLandscape = still.isNotEmpty
+                ? still
+                : (it.landscape.isNotEmpty
+                    ? it.landscape
+                    : (det['landscape'] ?? '').toString());
+
+            if (newPoster != it.poster ||
+                newFanart != it.fanart ||
+                newLandscape != it.landscape) {
+              changed = true;
+              out[idx] = it.copyWith(
+                poster: newPoster,
+                fanart: newFanart,
+                landscape: newLandscape,
+                clearlogo: it.clearlogo.isNotEmpty
+                    ? it.clearlogo
+                    : (det['clearlogo'] ?? '').toString(),
+                overview: it.overview.isNotEmpty
+                    ? it.overview
+                    : (det['overview'] ?? '').toString(),
+                rating: it.rating > 0
+                    ? it.rating
+                    : ((det['rating'] as num?)?.toDouble() ?? 0.0),
+                duration: it.duration > 0
+                    ? it.duration
+                    : ((det['duration'] as int?) ?? 0),
+                vodInfo: it.vodInfo ?? VodInfo.tryParse(det['vod_info']),
+              );
+            }
+          } catch (_) {}
+        }));
+      }
+      return (out, changed);
+    }
+
+    final (newWl, wlChanged) = await hydrateList(watchlist);
+    final (newFav, favChanged) = await hydrateList(favorites);
+    final (newHist, histChanged) = await hydrateList(history);
+
+    if (wlChanged) {
+      watchlist = newWl;
+      await storage.saveWatchlist(watchlist);
+    }
+    if (favChanged) {
+      favorites = newFav;
+      await storage.saveFavorites(favorites);
+    }
+    if (histChanged) {
+      history = newHist;
+      await storage.saveHistory(history);
+    }
+    if (wlChanged || favChanged || histChanged) {
+      notifyListeners();
     }
   }
 
@@ -395,13 +519,30 @@ class AppState extends ChangeNotifier {
         ];
         await storage.saveWatchlist(watchlist);
       }
+
+      if (res.pulledHistory.isNotEmpty) {
+        final byKey = <String, MediaItem>{
+          for (final h in history) h.historyKey: h,
+        };
+        for (final remote in res.pulledHistory) {
+          final existing = byKey[remote.historyKey];
+          if (existing == null || remote.playedAt > existing.playedAt) {
+            byKey[remote.historyKey] = remote;
+          }
+        }
+        final merged = byKey.values.toList()
+          ..sort((a, b) => b.playedAt.compareTo(a.playedAt));
+        history = merged.take(60).toList();
+        await storage.saveHistory(history);
+      }
+
       notifyListeners();
+      unawaited(_hydrateMissingUserImages());
     } catch (_) {
       if (!silent) rethrow;
     }
   }
 
-  /// Vyhledá všechny streamy z Webshare + (pokud zapnuto a vyplněno) Přehraj.to
   Future<(List<StreamItem>, PlayContext)> searchAllStreams(
     PlayContext ctx,
   ) async {
@@ -494,7 +635,6 @@ class AppState extends ChangeNotifier {
     return (combined, enrichedCtx);
   }
 
-  /// Získá a ověří přímou hratelnou URL (s kontrolou /300000/ u Webshare VIP)
   Future<ResolvedStream> resolveAndVerifyStream(StreamItem stream) async {
     if (stream.source == 'prehrajto') {
       final ptTarget =

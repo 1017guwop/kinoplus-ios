@@ -1,11 +1,13 @@
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
+import '../widgets/liquid_glass.dart';
 import 'home_screen.dart';
 import 'my_netflix_screen.dart';
 import 'news_hot_screen.dart';
@@ -19,13 +21,25 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell>
+    with SingleTickerProviderStateMixin {
   int _tabIndex = 0;
 
   bool _pipControlsVisible = true;
   bool _pipTop = false;
   bool _pipLeft = false;
   Offset? _pipDragOffset;
+
+  late final AnimationController _tabIndicatorCtrl = AnimationController.unbounded(
+    vsync: this,
+    value: 0.0,
+  );
+
+  static const SpringDescription _tabSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 380.0,
+    damping: 26.0,
+  );
 
   @override
   void initState() {
@@ -39,6 +53,7 @@ class _MainShellState extends State<MainShell> {
 
   @override
   void dispose() {
+    _tabIndicatorCtrl.dispose();
     PipController.instance.removeListener(_onPipChanged);
     super.dispose();
   }
@@ -50,6 +65,9 @@ class _MainShellState extends State<MainShell> {
   void _switchTab(int idx) {
     if (_tabIndex == idx) return;
     HapticFeedback.selectionClick();
+    _tabIndicatorCtrl.animateWith(
+      SpringSimulation(_tabSpring, _tabIndicatorCtrl.value, idx.toDouble(), 0.0),
+    );
     setState(() => _tabIndex = idx);
   }
 
@@ -79,12 +97,12 @@ class _MainShellState extends State<MainShell> {
 
     const double pipW = 204.0;
     const double pipH = 115.0;
-    final double minX = mq.padding.left + 14;
+    final double minX = mq.padding.left + 14.0;
     final double maxX =
-        (mq.size.width - pipW - mq.padding.right - 14).clamp(minX, 2000.0);
-    final double minY = topPad + 64;
+        (mq.size.width - pipW - mq.padding.right - 14.0).clamp(minX, 2000.0);
+    final double minY = topPad + 64.0;
     final double maxY =
-        (mq.size.height - pipH - bottomPad - 84).clamp(minY, 2000.0);
+        (mq.size.height - pipH - bottomPad - 84.0).clamp(minY, 2000.0);
 
     final double snapX = _pipLeft ? minX : maxX;
     final double snapY = _pipTop ? minY : maxY;
@@ -117,6 +135,7 @@ class _MainShellState extends State<MainShell> {
               ),
             ],
           ),
+
           if (pipSession != null)
             AnimatedPositioned(
               duration: _pipDragOffset == null
@@ -158,15 +177,15 @@ class _MainShellState extends State<MainShell> {
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.black,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.24),
-                      width: 0.8,
+                      color: Colors.white.withValues(alpha: 0.28),
+                      width: 1.0,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.75),
-                        blurRadius: 24,
+                        color: Colors.black.withValues(alpha: 0.8),
+                        blurRadius: 26,
                         offset: const Offset(0, 10),
                       ),
                     ],
@@ -186,35 +205,40 @@ class _MainShellState extends State<MainShell> {
                         child: IgnorePointer(
                           ignoring: !_pipControlsVisible,
                           child: Container(
-                            color: Colors.black.withValues(alpha: 0.36),
+                            color: Colors.black.withValues(alpha: 0.42),
                             child: Stack(
                               children: [
                                 Positioned(
-                                  top: 4,
-                                  left: 4,
-                                  child: _pipBtn(
-                                    CupertinoIcons
+                                  top: 5,
+                                  left: 5,
+                                  child: LiquidGlassLensButton(
+                                    icon: CupertinoIcons
                                         .arrow_up_left_arrow_down_right,
-                                    _maximizePip,
+                                    size: 28,
+                                    iconSize: 13,
+                                    onTap: _maximizePip,
                                   ),
                                 ),
                                 Positioned(
-                                  top: 4,
-                                  right: 4,
-                                  child: _pipBtn(
-                                    CupertinoIcons.xmark,
-                                    () => PipController.instance.closePip(),
+                                  top: 5,
+                                  right: 5,
+                                  child: LiquidGlassLensButton(
+                                    icon: CupertinoIcons.xmark,
+                                    size: 28,
+                                    iconSize: 13,
+                                    onTap: () =>
+                                        PipController.instance.closePip(),
                                   ),
                                 ),
                                 Center(
-                                  child: _pipBtn(
-                                    PipController.instance.isPlaying
+                                  child: LiquidGlassLensButton(
+                                    icon: PipController.instance.isPlaying
                                         ? CupertinoIcons.pause_fill
                                         : CupertinoIcons.play_fill,
-                                    () => PipController.instance
+                                    size: 38,
+                                    iconSize: 18,
+                                    onTap: () => PipController.instance
                                         .togglePlayPause(),
-                                    size: 24,
-                                    pad: 9,
                                   ),
                                 ),
                               ],
@@ -230,60 +254,96 @@ class _MainShellState extends State<MainShell> {
         ],
       ),
       bottomNavigationBar: Padding(
-        padding:
-            EdgeInsets.fromLTRB(16, 0, 16, bottomPad > 0 ? bottomPad : 12),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-            child: Container(
-              height: 62,
-              decoration: BoxDecoration(
-                color: const Color(0xCC121216),
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.12),
-                  width: 0.7,
-                ),
-              ),
-              child: Row(
-                children: [
-                  _navItem(
-                      0, CupertinoIcons.house, CupertinoIcons.house_fill, 'Domů'),
-                  _navItem(1, CupertinoIcons.flame, CupertinoIcons.flame_fill,
-                      'Novinky'),
-                  _navItem(2, CupertinoIcons.search, CupertinoIcons.search,
-                      'Hledat'),
-                  _navItem(
-                    3,
-                    CupertinoIcons.person_crop_circle,
-                    CupertinoIcons.person_crop_circle_fill,
-                    'Můj profil',
-                  ),
-                ],
-              ),
+        padding: EdgeInsets.fromLTRB(
+          18,
+          0,
+          18,
+          (bottomPad > 0.0 ? bottomPad : 12.0).toDouble(),
+        ),
+        child: LiquidGlassContainer(
+          borderRadius: 32,
+          blurSigma: 28,
+          tintColor: const Color(0x66101016),
+          shadows: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.5),
+              blurRadius: 28,
+              offset: const Offset(0, 10),
+            ),
+          ],
+          child: SizedBox(
+            height: 64,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tabWidth = constraints.maxWidth / 4.0;
+                return Stack(
+                  children: [
+                    // Tekutá animovaná kapka / indikátor aktivní záložky
+                    AnimatedBuilder(
+                      animation: _tabIndicatorCtrl,
+                      builder: (_, __) {
+                        final val = _tabIndicatorCtrl.value;
+                        final left = (val * tabWidth) + (tabWidth * 0.12);
+                        final width = tabWidth * 0.76;
+                        return Positioned(
+                          left: left,
+                          top: 8,
+                          bottom: 8,
+                          width: width,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(22),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(22),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.white.withValues(alpha: 0.22),
+                                      Colors.white.withValues(alpha: 0.08),
+                                    ],
+                                  ),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.32),
+                                    width: 1.0,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.white.withValues(alpha: 0.08),
+                                      blurRadius: 12,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    Row(
+                      children: [
+                        _navItem(0, CupertinoIcons.house,
+                            CupertinoIcons.house_fill, 'Domů'),
+                        _navItem(1, CupertinoIcons.flame,
+                            CupertinoIcons.flame_fill, 'Novinky'),
+                        _navItem(2, CupertinoIcons.search,
+                            CupertinoIcons.search, 'Hledat'),
+                        _navItem(
+                          3,
+                          CupertinoIcons.person_crop_circle,
+                          CupertinoIcons.person_crop_circle_fill,
+                          'Můj profil',
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _pipBtn(
-    IconData icon,
-    VoidCallback onTap, {
-    double size = 16,
-    double pad = 6,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.all(pad),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.65),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(icon, color: Colors.white, size: size),
       ),
     );
   }
@@ -304,12 +364,12 @@ class _MainShellState extends State<MainShell> {
           children: [
             AnimatedScale(
               scale: active ? 1.08 : 1.0,
-              duration: const Duration(milliseconds: 200),
+              duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
               child: Icon(
                 active ? activeIcon : icon,
                 color: active ? Colors.white : NetflixTheme.textMuted,
-                size: 22,
+                size: 21,
               ),
             ),
             const SizedBox(height: 3),
@@ -320,8 +380,8 @@ class _MainShellState extends State<MainShell> {
               style: TextStyle(
                 color: active ? Colors.white : NetflixTheme.textMuted,
                 fontSize: 10.5,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                letterSpacing: -0.1,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                letterSpacing: -0.2,
               ),
             ),
           ],

@@ -8,6 +8,7 @@ import '../screens/player_screen.dart';
 import '../screens/settings_screen.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
+import 'liquid_glass.dart';
 import 'media_card.dart';
 
 Future<void> showStreamPickerSheet(
@@ -234,39 +235,9 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
     NetflixTheme.showIosToast(context, msg, isError: true);
   }
 
-  Widget _filterChip(String id, String label) {
-    final active = _quickFilter == id;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() => _quickFilter = id);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : NetflixTheme.bgElevated,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? Colors.white : NetflixTheme.borderSubtle,
-            width: 0.7,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.black : Colors.white,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _techPill(String label, {Color? bg, Color? fg}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 3),
       decoration: BoxDecoration(
         color: bg ?? Colors.white.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(6),
@@ -384,24 +355,14 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                   ],
                 ),
               ),
-              GestureDetector(
+              LiquidGlassLensButton(
+                icon: CupertinoIcons.xmark,
+                size: 32,
+                iconSize: 15,
                 onTap: () {
                   HapticFeedback.lightImpact();
                   Navigator.of(context).pop();
                 },
-                child: Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.xmark,
-                    color: Colors.white,
-                    size: 16,
-                  ),
-                ),
               ),
             ],
           ),
@@ -409,19 +370,35 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
         if (!_loading && _error == null && _streams.isNotEmpty) ...[
           const SizedBox(height: 10),
           SizedBox(
-            height: 33,
+            height: 35,
             child: ListView(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 18),
               children: [
-                _filterChip('all', 'Vše (${_streams.length})'),
+                LiquidGlassPill(
+                  label: 'Vše (${_streams.length})',
+                  active: _quickFilter == 'all',
+                  onTap: () => setState(() => _quickFilter = 'all'),
+                ),
                 const SizedBox(width: 8),
-                _filterChip('cz', 'CZ Dabing'),
+                LiquidGlassPill(
+                  label: 'CZ Dabing',
+                  active: _quickFilter == 'cz',
+                  onTap: () => setState(() => _quickFilter = 'cz'),
+                ),
                 const SizedBox(width: 8),
-                _filterChip('4k', '4K'),
+                LiquidGlassPill(
+                  label: '4K',
+                  active: _quickFilter == '4k',
+                  onTap: () => setState(() => _quickFilter = '4k'),
+                ),
                 const SizedBox(width: 8),
-                _filterChip('1080p', '1080p'),
+                LiquidGlassPill(
+                  label: '1080p',
+                  active: _quickFilter == '1080p',
+                  onTap: () => setState(() => _quickFilter = '1080p'),
+                ),
               ],
             ),
           ),
@@ -460,7 +437,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                               ),
                             ),
                             const SizedBox(height: 16),
-                            GestureDetector(
+                            LiquidGlassPressable(
                               onTap: () {
                                 HapticFeedback.lightImpact();
                                 Navigator.of(context).pop();
@@ -469,6 +446,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                                       builder: (_) => const SettingsScreen()),
                                 );
                               },
+                              haptic: false,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 20, vertical: 11),
@@ -505,7 +483,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                             16,
                             2,
                             16,
-                            (bottomPad > 0 ? bottomPad : 16) + 16,
+                            (bottomPad > 0.0 ? bottomPad : 16.0) + 16.0,
                           ),
                           itemCount: visible.length,
                           separatorBuilder: (_, __) =>
@@ -539,7 +517,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
   }
 }
 
-class _StreamOptionCard extends StatefulWidget {
+class _StreamOptionCard extends StatelessWidget {
   final StreamItem stream;
   final bool isWarn;
   final bool isResolving;
@@ -563,214 +541,193 @@ class _StreamOptionCard extends StatefulWidget {
   });
 
   @override
-  State<_StreamOptionCard> createState() => _StreamOptionCardState();
-}
-
-class _StreamOptionCardState extends State<_StreamOptionCard> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final st = widget.stream;
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTap: widget.isResolving ? null : widget.onPlay,
-      child: AnimatedScale(
-        scale: _pressed ? 0.98 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOutCubic,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: widget.isWarn
-                ? const Color(0xFF1A0C0F)
-                : NetflixTheme.bgElevated,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: widget.isWarn
-                  ? NetflixTheme.netflixRed.withValues(alpha: 0.45)
-                  : NetflixTheme.borderSubtle,
-              width: 0.8,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
+    final st = stream;
+    return LiquidGlassPressable(
+      onTap: isResolving ? null : onPlay,
+      pressedScale: 0.98,
+      child: LiquidGlassContainer(
+        borderRadius: 15,
+        blurSigma: 24,
+        activeHighlight: st.isPostVodVerified && !st.isKinorip,
+        tintColor: isWarn
+            ? const Color(0x7A1C0A0E)
+            : const Color(0x6014141A),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: st.resolution == '4K'
+                        ? const Color(0x33F59E0B)
+                        : Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text(
+                    st.resolution,
+                    style: TextStyle(
                       color: st.resolution == '4K'
-                          ? const Color(0x33F59E0B)
-                          : Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: Text(
-                      st.resolution,
-                      style: TextStyle(
-                        color: st.resolution == '4K'
-                            ? const Color(0xFFFBBF24)
-                            : Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                      ),
+                          ? const Color(0xFFFBBF24)
+                          : Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
                     ),
                   ),
-                  const SizedBox(width: 7),
-                  widget.techPillBuilder(
-                    widget.langLabel,
-                    bg: NetflixTheme.badgeBackground(st.language),
-                    fg: NetflixTheme.badgeTextColor(st.language),
-                  ),
-                  if (st.isKinorip) ...[
-                    const SizedBox(width: 6),
-                    widget.techPillBuilder(
-                      'CAM / KINORIP',
-                      bg: NetflixTheme.badgeBackground('KINORIP'),
-                      fg: NetflixTheme.badgeTextColor('KINORIP'),
-                    ),
-                  ],
-                  if (st.isPreVodSuspect) ...[
-                    const SizedBox(width: 6),
-                    widget.techPillBuilder(
-                      'Před VOD / Možné fake',
-                      bg: NetflixTheme.badgeBackground('PRE_VOD'),
-                      fg: NetflixTheme.badgeTextColor('PRE_VOD'),
-                    ),
-                  ] else if (st.isPostVodVerified && !st.isKinorip) ...[
-                    const SizedBox(width: 6),
-                    widget.techPillBuilder(
-                      'VOD ✓',
-                      bg: NetflixTheme.badgeBackground('VOD'),
-                      fg: NetflixTheme.badgeTextColor('VOD'),
-                    ),
-                  ],
-                  const Spacer(),
-                  Text(
-                    st.sizeFormatted,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  if (st.hdrLabel.isNotEmpty)
-                    widget.techPillBuilder(
-                      st.hdrLabel,
-                      bg: const Color(0x2EF59E0B),
-                      fg: const Color(0xFFFBBF24),
-                    ),
-                  widget.techPillBuilder(st.codecShort),
-                  if (st.isDolby) widget.techPillBuilder('AC3/DTS'),
-                  widget.techPillBuilder(st.sourceShort),
-                  if (widget.bitrateTxt.isNotEmpty)
-                    widget.techPillBuilder(widget.bitrateTxt),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                st.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: widget.isWarn
-                      ? const Color(0xFFFCA5A5)
-                      : NetflixTheme.textSecondary,
-                  fontSize: 12,
-                  height: 1.35,
                 ),
+                const SizedBox(width: 7),
+                techPillBuilder(
+                  langLabel,
+                  bg: NetflixTheme.badgeBackground(st.language),
+                  fg: NetflixTheme.badgeTextColor(st.language),
+                ),
+                if (st.isKinorip) ...[
+                  const SizedBox(width: 6),
+                  techPillBuilder(
+                    'CAM / KINORIP',
+                    bg: NetflixTheme.badgeBackground('KINORIP'),
+                    fg: NetflixTheme.badgeTextColor('KINORIP'),
+                  ),
+                ],
+                if (st.isPreVodSuspect) ...[
+                  const SizedBox(width: 6),
+                  techPillBuilder(
+                    'Před VOD / Možné fake',
+                    bg: NetflixTheme.badgeBackground('PRE_VOD'),
+                    fg: NetflixTheme.badgeTextColor('PRE_VOD'),
+                  ),
+                ] else if (st.isPostVodVerified && !st.isKinorip) ...[
+                  const SizedBox(width: 6),
+                  techPillBuilder(
+                    'VOD',
+                    bg: NetflixTheme.badgeBackground('VOD'),
+                    fg: NetflixTheme.badgeTextColor('VOD'),
+                  ),
+                ],
+                const Spacer(),
+                Text(
+                  st.sizeFormatted,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (st.hdrLabel.isNotEmpty)
+                  techPillBuilder(
+                    st.hdrLabel,
+                    bg: const Color(0x2EF59E0B),
+                    fg: const Color(0xFFFBBF24),
+                  ),
+                techPillBuilder(st.codecShort),
+                if (st.isDolby) techPillBuilder('AC3/DTS'),
+                techPillBuilder(st.sourceShort),
+                if (bitrateTxt.isNotEmpty) techPillBuilder(bitrateTxt),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              st.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: isWarn
+                    ? const Color(0xFFFCA5A5)
+                    : NetflixTheme.textSecondary,
+                fontSize: 12,
+                height: 1.35,
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: widget.isResolving ? null : widget.onPlay,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 9.5),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (widget.isResolving)
-                              const CupertinoActivityIndicator(
-                                color: Colors.black,
-                                radius: 8,
-                              )
-                            else
-                              const Icon(
-                                CupertinoIcons.play_fill,
-                                size: 15,
-                                color: Colors.black,
-                              ),
-                            const SizedBox(width: 6),
-                            Text(
-                              widget.isResolving ? 'Ověřuji VIP...' : 'Přehrát',
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
-                              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: LiquidGlassPressable(
+                    onTap: isResolving ? null : onPlay,
+                    pressedScale: 0.95,
+                    haptic: false,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (isResolving)
+                            const CupertinoActivityIndicator(
+                              color: Colors.black,
+                              radius: 8,
+                            )
+                          else
+                            const Icon(
+                              CupertinoIcons.play_fill,
+                              size: 15,
+                              color: Colors.black,
                             ),
-                          ],
-                        ),
+                          const SizedBox(width: 6),
+                          Text(
+                            isResolving ? 'Ověřuji VIP...' : 'Přehrát',
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  _ExternalPlayerBtn(
-                    label: 'Outplayer',
-                    onTap: widget.isResolving ? null : widget.onOutplayer,
-                  ),
-                  const SizedBox(width: 6),
-                  _ExternalPlayerBtn(
-                    label: 'VLC',
-                    onTap: widget.isResolving ? null : widget.onVlc,
-                  ),
-                ],
-              ),
-            ],
-          ),
+                ),
+                const SizedBox(width: 8),
+                _LiquidExtBtn(
+                  label: 'Outplayer',
+                  onTap: isResolving ? null : onOutplayer,
+                ),
+                const SizedBox(width: 6),
+                _LiquidExtBtn(
+                  label: 'VLC',
+                  onTap: isResolving ? null : onVlc,
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _ExternalPlayerBtn extends StatelessWidget {
+class _LiquidExtBtn extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
 
-  const _ExternalPlayerBtn({required this.label, required this.onTap});
+  const _LiquidExtBtn({required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return LiquidGlassPressable(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9.5),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.14),
-            width: 0.7,
-          ),
-        ),
+      pressedScale: 0.94,
+      haptic: false,
+      child: LiquidGlassContainer(
+        borderRadius: 10,
+        blurSigma: 16,
+        tintColor: const Color(0x4016161C),
+        shadows: const [],
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Text(
           label,
           style: const TextStyle(

@@ -897,7 +897,8 @@ class StreamParser {
 
     bool isPreVodSuspect = false;
     bool isPostVodVerified = false;
-    final vodDt = vodDate.trim().isNotEmpty ? DateTime.tryParse(vodDate.trim()) : null;
+    final vodDt =
+        vodDate.trim().isNotEmpty ? DateTime.tryParse(vodDate.trim()) : null;
     if (mediaType == 'movie' && vodDt != null && raw.uploadedAt != null) {
       final upDay = DateTime(
         raw.uploadedAt!.year,
@@ -907,7 +908,7 @@ class StreamParser {
       final vodDay = DateTime(vodDt.year, vodDt.month, vodDt.day);
       if (upDay.isBefore(vodDay.subtract(const Duration(days: 3)))) {
         isPreVodSuspect = true;
-      } else {
+      } else if (!upDay.isBefore(vodDay)) {
         isPostVodVerified = true;
       }
     }
@@ -1060,14 +1061,15 @@ class StreamParser {
     if (preA != preB) return preB.compareTo(preA);
 
     if (a.langRank != b.langRank) return b.langRank.compareTo(a.langRank);
-    if (a.prefQualityMatch != b.prefQualityMatch) {
-      return b.prefQualityMatch.compareTo(a.prefQualityMatch);
-    }
-    if (a.resRank != b.resRank) return b.resRank.compareTo(a.resRank);
 
     final postA = a.isPostVodVerified ? 1 : 0;
     final postB = b.isPostVodVerified ? 1 : 0;
     if (postA != postB) return postB.compareTo(postA);
+
+    if (a.prefQualityMatch != b.prefQualityMatch) {
+      return b.prefQualityMatch.compareTo(a.prefQualityMatch);
+    }
+    if (a.resRank != b.resRank) return b.resRank.compareTo(a.resRank);
 
     final brA = (a.bitrateMbps * 1000).round();
     final brB = (b.bitrateMbps * 1000).round();

@@ -18,6 +18,7 @@ import '../services/app_state.dart';
 import '../services/audio_now_playing_service.dart';
 import '../services/storage_service.dart';
 import '../theme/netflix_theme.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/stream_sheet.dart';
 
 enum _DragAxis { none, horizontal, verticalLeft, verticalRight, pinch }
@@ -68,7 +69,6 @@ class PipSession {
   });
 }
 
-/// Záložní správce plovoucího mini-okna uvnitř aplikace (pro zařízení bez systémového PiP)
 class PipController extends ChangeNotifier {
   static final PipController instance = PipController._();
   PipController._();
@@ -1076,9 +1076,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final w = MediaQuery.of(context).size.width;
     if (pos == null || w <= 0) return;
 
-    if (pos.dx < w / 3) {
+    if (pos.dx < w / 3.0) {
       _seekRelative(-10, showRipple: true);
-    } else if (pos.dx > (w * 2) / 3) {
+    } else if (pos.dx > (w * 2.0) / 3.0) {
       _seekRelative(10, showRipple: true);
     } else {
       HapticFeedback.lightImpact();
@@ -1124,10 +1124,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     _dragAccumDy += dy;
 
     if (_dragAxis == _DragAxis.none) {
-      if (_dragAccumDx.abs() > 10 && _dragAccumDx.abs() > _dragAccumDy.abs()) {
+      if (_dragAccumDx.abs() > 10.0 && _dragAccumDx.abs() > _dragAccumDy.abs()) {
         _scrubTargetNotifier.value = _dragStartPos;
         setState(() => _dragAxis = _DragAxis.horizontal);
-      } else if (_dragAccumDy.abs() > 10 &&
+      } else if (_dragAccumDy.abs() > 10.0 &&
           _dragAccumDy.abs() > _dragAccumDx.abs()) {
         final isLeft = _dragStartFocal.dx < size.width * 0.5;
         setState(() {
@@ -1364,33 +1364,13 @@ class _PlayerScreenState extends State<PlayerScreen>
               MediaQuery.of(ctx).orientation == Orientation.landscape;
 
           Widget pillBtn(String label, bool active, VoidCallback onTap) {
-            return GestureDetector(
+            return LiquidGlassPill(
+              label: label,
+              active: active,
               onTap: () {
-                HapticFeedback.selectionClick();
                 onTap();
                 setModalState(() {});
               },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: active ? Colors.white : NetflixTheme.bgElevated,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: active ? Colors.white : NetflixTheme.borderSubtle,
-                    width: 0.7,
-                  ),
-                ),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: active ? Colors.black : Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
             );
           }
 
@@ -1413,7 +1393,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: selected
-                      ? Colors.white.withValues(alpha: 0.11)
+                      ? Colors.white.withValues(alpha: 0.12)
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -1693,24 +1673,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                             color: Colors.white,
                           ),
                         ),
-                        GestureDetector(
+                        LiquidGlassLensButton(
+                          icon: CupertinoIcons.xmark,
+                          size: 32,
+                          iconSize: 15,
                           onTap: () {
                             HapticFeedback.lightImpact();
                             Navigator.of(ctx).pop();
                           },
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.12),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              CupertinoIcons.xmark,
-                              color: Colors.white,
-                              size: 16,
-                            ),
-                          ),
                         ),
                       ],
                     ),
@@ -1778,31 +1748,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           Widget pill(String label, bool active, VoidCallback onTap) {
-            return GestureDetector(
+            return LiquidGlassPill(
+              label: label,
+              active: active,
               onTap: () {
                 onTap();
                 setModalState(() {});
               },
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-                decoration: BoxDecoration(
-                  color: active ? Colors.white : NetflixTheme.bgElevated,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: active ? Colors.white : NetflixTheme.borderSubtle,
-                    width: 0.7,
-                  ),
-                ),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: active ? Colors.black : Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12.5,
-                  ),
-                ),
-              ),
             );
           }
 
@@ -1835,24 +1787,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                           color: Colors.white,
                         ),
                       ),
-                      GestureDetector(
+                      LiquidGlassLensButton(
+                        icon: CupertinoIcons.xmark,
+                        size: 32,
+                        iconSize: 15,
                         onTap: () {
                           HapticFeedback.lightImpact();
                           Navigator.of(ctx).pop();
                         },
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.12),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            CupertinoIcons.xmark,
-                            color: Colors.white,
-                            size: 16,
-                          ),
-                        ),
                       ),
                     ],
                   ),
@@ -2035,14 +1977,16 @@ class _PlayerScreenState extends State<PlayerScreen>
                     ),
                   ),
                   const SizedBox(height: 22),
-                  GestureDetector(
+                  LiquidGlassPressable(
                     onTap: _returnFromSystemPipToFullscreen,
+                    pressedScale: 0.95,
+                    haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 20, vertical: 12),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(11),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
@@ -2349,41 +2293,31 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_zoomBadgeText != null)
             Center(
               child: IgnorePointer(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0x9916161A),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.18),
-                          width: 0.7,
+                child: LiquidGlassContainer(
+                  borderRadius: 999,
+                  blurSigma: 20,
+                  tintColor: const Color(0x7516161E),
+                  shadows: const [],
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 18, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        CupertinoIcons.arrow_up_left_arrow_down_right,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _zoomBadgeText!,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            CupertinoIcons.arrow_up_left_arrow_down_right,
-                            color: Colors.white,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _zoomBadgeText!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -2470,11 +2404,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: Row(
                       children: [
-                        _TopIconBtn(
+                        LiquidGlassLensButton(
                           icon: CupertinoIcons.chevron_back,
-                          tooltip: 'Zpět',
+                          size: 34,
+                          iconSize: 18,
                           onTap: () => Navigator.of(context).pop(),
                         ),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Row(
                             children: [
@@ -2502,19 +2438,24 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ],
                           ),
                         ),
-                        _TopIconBtn(
+                        LiquidGlassLensButton(
                           icon: CupertinoIcons.rectangle_on_rectangle,
-                          tooltip: 'Obraz v obraze (PiP)',
+                          size: 34,
+                          iconSize: 16,
                           onTap: _handlePipButton,
                         ),
-                        _TopIconBtn(
+                        const SizedBox(width: 6),
+                        LiquidGlassLensButton(
                           icon: Icons.airplay_rounded,
-                          tooltip: 'AirPlay',
+                          size: 34,
+                          iconSize: 17,
                           onTap: _handleAirPlayButton,
                         ),
-                        _TopIconBtn(
+                        const SizedBox(width: 6),
+                        LiquidGlassLensButton(
                           icon: CupertinoIcons.lock_open,
-                          tooltip: 'Zamknout obrazovku',
+                          size: 34,
+                          iconSize: 16,
                           onTap: () {
                             HapticFeedback.lightImpact();
                             setState(() {
@@ -2523,9 +2464,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                             });
                           },
                         ),
-                        _TopIconBtn(
+                        const SizedBox(width: 6),
+                        LiquidGlassLensButton(
                           icon: CupertinoIcons.layers,
-                          tooltip: 'Zdroje / Kvalita',
+                          size: 34,
+                          iconSize: 16,
                           onTap: _openSourcesSheet,
                         ),
                       ],
@@ -2550,37 +2493,31 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    GestureDetector(
+                    LiquidGlassLensButton(
+                      icon: CupertinoIcons.gobackward_10,
+                      size: 48,
+                      iconSize: 24,
                       onTap: () => _seekRelative(-10, showRipple: true),
-                      child: const Padding(
-                        padding: EdgeInsets.all(10),
-                        child: Icon(CupertinoIcons.gobackward_10,
-                            color: Colors.white, size: 36),
-                      ),
                     ),
-                    const SizedBox(width: 34),
-                    GestureDetector(
+                    const SizedBox(width: 28),
+                    LiquidGlassLensButton(
+                      icon: _isPlaying
+                          ? CupertinoIcons.pause_fill
+                          : CupertinoIcons.play_fill,
+                      size: 68,
+                      iconSize: 32,
                       onTap: () {
                         HapticFeedback.lightImpact();
                         _player.playOrPause();
                         _resetHudTimer();
                       },
-                      child: Icon(
-                        _isPlaying
-                            ? CupertinoIcons.pause_circle_fill
-                            : CupertinoIcons.play_circle_fill,
-                        color: Colors.white,
-                        size: 66,
-                      ),
                     ),
-                    const SizedBox(width: 34),
-                    GestureDetector(
+                    const SizedBox(width: 28),
+                    LiquidGlassLensButton(
+                      icon: CupertinoIcons.goforward_10,
+                      size: 48,
+                      iconSize: 24,
                       onTap: () => _seekRelative(10, showRipple: true),
-                      child: const Padding(
-                        padding: EdgeInsets.all(10),
-                        child: Icon(CupertinoIcons.goforward_10,
-                            color: Colors.white, size: 36),
-                      ),
                     ),
                   ],
                 ),
@@ -2695,85 +2632,26 @@ class _PlayerScreenState extends State<PlayerScreen>
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                GestureDetector(
+                                LiquidGlassPill(
+                                  label: 'Zvuk a titulky',
+                                  icon: CupertinoIcons.captions_bubble,
+                                  active: false,
                                   onTap: _openAudioAndSubtitleSheet,
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 6),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(CupertinoIcons.captions_bubble,
-                                            color: Colors.white, size: 17),
-                                        SizedBox(width: 6),
-                                        Text('Zvuk a titulky',
-                                            style: TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600)),
-                                      ],
-                                    ),
-                                  ),
                                 ),
-                                const SizedBox(width: 6),
-                                GestureDetector(
+                                const SizedBox(width: 8),
+                                LiquidGlassPill(
+                                  label: '${_playbackSpeed}x',
+                                  icon: CupertinoIcons.speedometer,
+                                  active: false,
                                   onTap: _openSpeedAndSleepSheet,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 6),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(CupertinoIcons.speedometer,
-                                            color: Colors.white70, size: 17),
-                                        const SizedBox(width: 5),
-                                        Text('${_playbackSpeed}x',
-                                            style: const TextStyle(
-                                                color: Colors.white70,
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600)),
-                                      ],
-                                    ),
-                                  ),
                                 ),
                               ],
                             ),
-                            GestureDetector(
+                            LiquidGlassPill(
+                              label: _videoScale > 1.08 ? 'Vyplnit' : 'Originál',
+                              icon: CupertinoIcons.arrow_up_left_arrow_down_right,
+                              active: _videoScale > 1.08,
                               onTap: _toggleZoomPreset,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 11, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: Colors.white24,
-                                    width: 0.7,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      CupertinoIcons
-                                          .arrow_up_left_arrow_down_right,
-                                      color: Colors.white,
-                                      size: 13.5,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      _videoScale > 1.08
-                                          ? 'Vyplnit'
-                                          : 'Originál',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ),
                           ],
                         ),
@@ -2790,45 +2668,34 @@ class _PlayerScreenState extends State<PlayerScreen>
               _dragAxis == _DragAxis.none)
             Positioned(
               right: 22,
-              bottom: 88,
+              bottom: 84,
               child: SafeArea(
-                child: GestureDetector(
+                child: LiquidGlassPressable(
                   onTap: _goToNextEpisode,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 15, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.94),
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.4),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
+                  pressedScale: 0.94,
+                  child: LiquidGlassContainer(
+                    borderRadius: 14,
+                    blurSigma: 24,
+                    activeHighlight: true,
+                    tintColor: Colors.white.withValues(alpha: 0.92),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(CupertinoIcons.play_fill,
+                            color: Colors.black, size: 15),
+                        const SizedBox(width: 7),
+                        Text(
+                          'Další díl • ${_nextEpisodeRemainingSec}s',
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                            letterSpacing: -0.2,
+                          ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(CupertinoIcons.play_fill,
-                                color: Colors.black, size: 15),
-                            const SizedBox(width: 7),
-                            Text(
-                              'Další díl • ${_nextEpisodeRemainingSec}s',
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
@@ -2840,7 +2707,10 @@ class _PlayerScreenState extends State<PlayerScreen>
               top: 22,
               left: 22,
               child: SafeArea(
-                child: GestureDetector(
+                child: LiquidGlassLensButton(
+                  icon: CupertinoIcons.lock_fill,
+                  label: 'Odemknout',
+                  iconSize: 15,
                   onTap: () {
                     HapticFeedback.lightImpact();
                     setState(() {
@@ -2849,58 +2719,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                     });
                     _resetHudTimer();
                   },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(CupertinoIcons.lock_fill,
-                            color: Colors.black, size: 16),
-                        SizedBox(width: 6),
-                        Text(
-                          'Odemknout',
-                          style: TextStyle(
-                              color: Colors.black, fontWeight: FontWeight.w800),
-                        ),
-                      ],
-                    ),
-                  ),
                 ),
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _TopIconBtn extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _TopIconBtn({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-          child: Icon(icon, color: Colors.white, size: 21),
-        ),
       ),
     );
   }

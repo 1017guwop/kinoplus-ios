@@ -9,6 +9,7 @@ import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
 import '../widgets/hero_billboard.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
 import '../widgets/stream_sheet.dart';
 import 'settings_screen.dart';
@@ -240,7 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final mq = MediaQuery.of(context);
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
-    final headerHeight = topPad + 102.0;
+    final headerHeight = topPad + 104.0;
 
     return ColoredBox(
       color: NetflixTheme.bgBlack,
@@ -250,22 +251,26 @@ class _HomeScreenState extends State<HomeScreen> {
             _buildHomeFeed(appState, bottomPad)
           else
             _buildFilteredBody(appState, topPad, bottomPad),
+
+          // Plovoucí Liquid Glass horní lišta nad Full-Bleed billboardem
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
-            top: _headerVisible ? 0 : -headerHeight,
+            top: _headerVisible ? 0.0 : -headerHeight,
             left: 0,
             right: 0,
             child: ClipRect(
               child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
                 child: Container(
-                  padding: EdgeInsets.fromLTRB(16, topPad + 8.0, 12, 10),
-                  decoration: const BoxDecoration(
-                    color: Color(0xBF0A0A0C),
+                  padding: EdgeInsets.fromLTRB(16, topPad + 6.0, 14, 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0x6A0A0A0E),
                     border: Border(
                       bottom: BorderSide(
-                          color: NetflixTheme.borderSubtle, width: 0.5),
+                        color: Colors.white.withValues(alpha: 0.10),
+                        width: 0.5,
+                      ),
                     ),
                   ),
                   child: Column(
@@ -299,67 +304,62 @@ class _HomeScreenState extends State<HomeScreen> {
                               ],
                             )
                           else
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
+                            LiquidGlassLensButton(
+                              icon: CupertinoIcons.chevron_back,
+                              label: _filterTitle(_activeFilter),
+                              iconSize: 16,
                               onTap: () => _selectFilter(null),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    CupertinoIcons.chevron_back,
-                                    color: Colors.white,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _filterTitle(_activeFilter),
-                                    style: const TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: -0.5,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
                             ),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
+                          LiquidGlassLensButton(
+                            icon: CupertinoIcons.gear_solid,
+                            size: 34,
+                            iconSize: 17,
                             onTap: () {
-                              HapticFeedback.lightImpact();
                               Navigator.of(context).push(
                                 CupertinoPageRoute<void>(
                                   builder: (_) => const SettingsScreen(),
                                 ),
                               );
                             },
-                            child: const Padding(
-                              padding: EdgeInsets.all(6),
-                              child: Icon(
-                                CupertinoIcons.gear_solid,
-                                color: Colors.white,
-                                size: 23,
-                              ),
-                            ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 9),
                       SizedBox(
                         height: 33,
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           physics: const BouncingScrollPhysics(),
                           children: [
-                            _filterPill('movies', 'Filmy'),
+                            LiquidGlassPill(
+                              label: 'Filmy',
+                              active: _activeFilter == 'movies',
+                              onTap: () => _selectFilter('movies'),
+                            ),
                             const SizedBox(width: 8),
-                            _filterPill('tv', 'Seriály'),
+                            LiquidGlassPill(
+                              label: 'Seriály',
+                              active: _activeFilter == 'tv',
+                              onTap: () => _selectFilter('tv'),
+                            ),
                             const SizedBox(width: 8),
-                            _filterPill('dubbed', 'Novinky dabované'),
+                            LiquidGlassPill(
+                              label: 'Novinky dabované',
+                              active: _activeFilter == 'dubbed',
+                              onTap: () => _selectFilter('dubbed'),
+                            ),
                             const SizedBox(width: 8),
-                            _filterPill('csfd', 'ČSFD tipy'),
+                            LiquidGlassPill(
+                              label: 'ČSFD tipy',
+                              active: _activeFilter == 'csfd',
+                              onTap: () => _selectFilter('csfd'),
+                            ),
                             const SizedBox(width: 8),
-                            _filterPill('genres', 'Žánry'),
+                            LiquidGlassPill(
+                              label: 'Žánry',
+                              active: _activeFilter == 'genres',
+                              onTap: () => _selectFilter('genres'),
+                            ),
                           ],
                         ),
                       ),
@@ -370,36 +370,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _filterPill(String id, String label) {
-    final active = _activeFilter == id;
-    return GestureDetector(
-      onTap: () => _selectFilter(id),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? Colors.white : Colors.white.withValues(alpha: 0.16),
-            width: 0.7,
-          ),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: active ? Colors.black : Colors.white,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -473,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  GestureDetector(
+                  LiquidGlassPressable(
                     onTap: () {
                       HapticFeedback.lightImpact();
                       Navigator.of(context).push(
@@ -481,6 +451,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             builder: (_) => const SettingsScreen()),
                       );
                     },
+                    haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 18, vertical: 11),
@@ -535,11 +506,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: const TextStyle(color: NetflixTheme.textSecondary),
                 ),
                 const SizedBox(height: 14),
-                GestureDetector(
+                LiquidGlassPressable(
                   onTap: () {
                     HapticFeedback.lightImpact();
                     appState.loadHome(forceRefresh: true);
                   },
+                  haptic: false,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 11),
@@ -564,7 +536,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final heroItems = _buildHeroItems(appState);
-
     final hasHistory = appState.history.isNotEmpty;
     final hasWatchlist = appState.watchlist.isNotEmpty;
     final double feedBottomHeight =
@@ -601,11 +572,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   heroTag: heroTag,
                 ),
               ),
-            )
-          else
-            SliverToBoxAdapter(
-              child:
-                  SizedBox(height: MediaQuery.of(context).padding.top + 106.0),
             ),
           SliverToBoxAdapter(
             child: Column(
@@ -670,7 +636,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return RepaintBoundary(
       child: Padding(
-        padding: EdgeInsets.only(top: isFirst ? 10 : 22),
+        padding: EdgeInsets.only(top: isFirst ? 8.0 : 22.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -733,35 +699,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _iosPillTab(String label, bool active, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : NetflixTheme.bgElevated,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? Colors.white : NetflixTheme.borderSubtle,
-            width: 0.7,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.black : Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 12.5,
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildFilteredBody(
       AppState appState, double topPad, double bottomPad) {
     final mq = MediaQuery.of(context);
@@ -785,10 +722,10 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
                 children: [
-                  _iosPillTab(
-                    'Filmy',
-                    _genreMediaType == 'movie',
-                    () {
+                  LiquidGlassPill(
+                    label: 'Filmy',
+                    active: _genreMediaType == 'movie',
+                    onTap: () {
                       setState(() {
                         _genreMediaType = 'movie';
                         _selectedGenreId = appState.movieGenres.isNotEmpty
@@ -801,10 +738,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     },
                   ),
                   const SizedBox(width: 8),
-                  _iosPillTab(
-                    'Seriály',
-                    _genreMediaType == 'tv',
-                    () {
+                  LiquidGlassPill(
+                    label: 'Seriály',
+                    active: _genreMediaType == 'tv',
+                    onTap: () {
                       setState(() {
                         _genreMediaType = 'tv';
                         _selectedGenreId = appState.tvGenres.isNotEmpty
@@ -831,14 +768,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   itemBuilder: (_, idx) {
                     final g = genres[idx];
                     final sel = g.id == _selectedGenreId;
-                    return _iosPillTab(g.name, sel, () {
-                      setState(() {
-                        _selectedGenreId = g.id;
-                        _gridPage = 1;
-                        _gridItems = [];
-                      });
-                      _loadFilteredGrid(append: false);
-                    });
+                    return LiquidGlassPill(
+                      label: g.name,
+                      active: sel,
+                      onTap: () {
+                        setState(() {
+                          _selectedGenreId = g.id;
+                          _gridPage = 1;
+                          _gridItems = [];
+                        });
+                        _loadFilteredGrid(append: false);
+                      },
+                    );
                   },
                 ),
               ),

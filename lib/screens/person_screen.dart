@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
 
 class PersonScreen extends StatefulWidget {
@@ -58,39 +59,26 @@ class _PersonScreenState extends State<PersonScreen> {
   }
 
   Widget _buildBackButton() {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return LiquidGlassLensButton(
+      icon: CupertinoIcons.chevron_back,
+      label: 'Zpět',
+      iconSize: 16,
       onTap: () {
         HapticFeedback.lightImpact();
         Navigator.of(context).pop();
       },
-      child: Container(
-        margin: const EdgeInsets.only(left: 12, top: 8, bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.16),
-            width: 0.7,
-          ),
-        ),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(CupertinoIcons.chevron_back, size: 16, color: Colors.white),
-            SizedBox(width: 4),
-            Text(
-              'Zpět k filmu',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
-      ),
+    );
+  }
+
+  Widget _buildCloseButton() {
+    return LiquidGlassLensButton(
+      icon: CupertinoIcons.xmark,
+      size: 34,
+      iconSize: 15,
+      onTap: () {
+        HapticFeedback.lightImpact();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      },
     );
   }
 
@@ -121,6 +109,7 @@ class _PersonScreenState extends State<PersonScreen> {
             ),
             if (isOverflowing)
               GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: () {
                   HapticFeedback.selectionClick();
                   setState(() => _bioExpanded = !_bioExpanded);
@@ -162,7 +151,11 @@ class _PersonScreenState extends State<PersonScreen> {
             ? SafeArea(
                 child: Stack(
                   children: [
-                    Positioned(top: 4, left: 0, child: _buildBackButton()),
+                    Positioned(
+                      top: 10,
+                      left: 14,
+                      child: _buildBackButton(),
+                    ),
                     const Center(child: CupertinoActivityIndicator(radius: 15)),
                   ],
                 ),
@@ -194,12 +187,21 @@ class _PersonScreenState extends State<PersonScreen> {
                         expandedHeight: 245,
                         pinned: true,
                         automaticallyImplyLeading: false,
-                        leadingWidth: 160,
+                        leadingWidth: 120,
                         backgroundColor: NetflixTheme.bgDeep,
                         leading: Align(
                           alignment: Alignment.centerLeft,
-                          child: _buildBackButton(),
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 12),
+                            child: _buildBackButton(),
+                          ),
                         ),
+                        actions: [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 12),
+                            child: Center(child: _buildCloseButton()),
+                          ),
+                        ],
                         flexibleSpace: FlexibleSpaceBar(
                           background: Stack(
                             fit: StackFit.expand,
@@ -305,13 +307,25 @@ class _PersonScreenState extends State<PersonScreen> {
                                 _buildBiography(p.biography),
                                 const SizedBox(height: 18),
                               ],
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
+                              Row(
                                 children: [
-                                  _tabChip(0, 'Nejznámější (${p.known.length})'),
-                                  _tabChip(1, 'Filmy (${p.movies.length})'),
-                                  _tabChip(2, 'Seriály (${p.tv.length})'),
+                                  LiquidGlassPill(
+                                    label: 'Nejznámější (${p.known.length})',
+                                    active: _tab == 0,
+                                    onTap: () => setState(() => _tab = 0),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  LiquidGlassPill(
+                                    label: 'Filmy (${p.movies.length})',
+                                    active: _tab == 1,
+                                    onTap: () => setState(() => _tab = 1),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  LiquidGlassPill(
+                                    label: 'Seriály (${p.tv.length})',
+                                    active: _tab == 2,
+                                    onTap: () => setState(() => _tab = 2),
+                                  ),
                                 ],
                               ),
                             ],
@@ -323,13 +337,13 @@ class _PersonScreenState extends State<PersonScreen> {
                           16,
                           0,
                           16,
-                          (bottomPad > 0 ? bottomPad : 16) + 28,
+                          (bottomPad > 0.0 ? bottomPad : 16.0) + 28.0,
                         ),
                         sliver: SliverGrid(
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: cols,
-                            childAspectRatio: 2 / 3,
+                            childAspectRatio: 2.0 / 3.0,
                             crossAxisSpacing: 10,
                             mainAxisSpacing: 12,
                           ),
@@ -357,36 +371,6 @@ class _PersonScreenState extends State<PersonScreen> {
                       ),
                     ],
                   ),
-      ),
-    );
-  }
-
-  Widget _tabChip(int idx, String label) {
-    final active = _tab == idx;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() => _tab = idx);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : NetflixTheme.bgElevated,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? Colors.white : NetflixTheme.borderSubtle,
-            width: 0.7,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.black : Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 12.5,
-          ),
-        ),
       ),
     );
   }

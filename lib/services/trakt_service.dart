@@ -126,8 +126,7 @@ class TraktService {
       return TraktSession(
         accessToken: accessToken,
         refreshToken: refreshToken,
-        expiresAt:
-            (DateTime.now().millisecondsSinceEpoch ~/ 1000) + expiresIn,
+        expiresAt: (DateTime.now().millisecondsSinceEpoch ~/ 1000) + expiresIn,
         username: username,
       );
     } on DioException catch (e) {
@@ -151,7 +150,8 @@ class TraktService {
     final (token, updated) = await ensureAccessToken(settings, session);
     if (token == null || token.isEmpty) return updated;
 
-    final progress = double.parse(progressPct.clamp(0.0, 100.0).toStringAsFixed(2));
+    final progress =
+        double.parse(progressPct.clamp(0.0, 100.0).toStringAsFixed(2));
     late Map<String, dynamic> body;
     if (ctx.mediaType == 'tv' && ctx.season != null && ctx.episode != null) {
       final showIds = <String, dynamic>{'tmdb': ctx.tmdbId};
@@ -203,7 +203,8 @@ class TraktService {
         );
         if (entries is List) {
           for (final entry in entries.whereType<Map>()) {
-            final showIds = ((entry['show'] as Map?)?['ids'] as Map?) ?? const {};
+            final showIds =
+                ((entry['show'] as Map?)?['ids'] as Map?) ?? const {};
             final epObj = (entry['episode'] as Map?) ?? const {};
             final sameTmdb = tmdbStr.isNotEmpty &&
                 (showIds['tmdb'] ?? '').toString() == tmdbStr;
@@ -211,9 +212,7 @@ class TraktService {
                 (showIds['imdb'] ?? '').toString() == imdbStr;
             final s = int.tryParse((epObj['season'] ?? '-1').toString()) ?? -1;
             final e = int.tryParse((epObj['number'] ?? '-1').toString()) ?? -1;
-            if ((sameTmdb || sameImdb) &&
-                s == ctx.season &&
-                e == ctx.episode) {
+            if ((sameTmdb || sameImdb) && s == ctx.season && e == ctx.episode) {
               final pct =
                   double.tryParse((entry['progress'] ?? '0').toString()) ?? 0.0;
               if (pct >= 3.0 && pct <= 85.0) return (pct, updated);
@@ -228,7 +227,8 @@ class TraktService {
         );
         if (entries is List) {
           for (final entry in entries.whereType<Map>()) {
-            final movIds = ((entry['movie'] as Map?)?['ids'] as Map?) ?? const {};
+            final movIds =
+                ((entry['movie'] as Map?)?['ids'] as Map?) ?? const {};
             final sameTmdb = tmdbStr.isNotEmpty &&
                 (movIds['tmdb'] ?? '').toString() == tmdbStr;
             final sameImdb = imdbStr.isNotEmpty &&
@@ -285,11 +285,111 @@ class TraktService {
     return updated;
   }
 
+  Future<MediaItem> _hydrateItemFromTmdb(
+    AppSettings settings,
+    TmdbService tmdb, {
+    required String mediaType,
+    required int tmdbId,
+    required String imdbId,
+    required String fallbackTitle,
+    required String fallbackYear,
+    int? season,
+    int? episode,
+    String episodeTitle = '',
+    String historyKey = '',
+    int playedAt = 0,
+    double? progressPct,
+  }) async {
+    var item = MediaItem(
+      id: tmdbId,
+      mediaType: mediaType,
+      imdbId: imdbId,
+      title: fallbackTitle,
+      originalTitle: fallbackTitle,
+      year: fallbackYear,
+      season: season,
+      episode: episode,
+      episodeTitle: episodeTitle,
+      historyKey: historyKey,
+      playedAt: playedAt,
+    );
+
+    if (settings.hasTmdbKey && tmdbId > 0) {
+      try {
+        final data = await tmdb.fetchTmdb(
+          settings,
+          '/$mediaType/$tmdbId',
+          queryParams: const {'language': 'cs-CZ'},
+        );
+        final norm = TmdbService.normalizeItem(data, forcedType: mediaType);
+        final det = await tmdb.getDetailCached(settings, mediaType, tmdbId);
+        final durSec = (det['duration'] as int?) ?? 0;
+        var stillUrl = '';
+        var resolvedEpTitle = episodeTitle;
+
+        if (mediaType == 'tv' && season != null && episode != null) {
+          try {
+            final eps = await tmdb.getTvSeasonEpisodes(settings, tmdbId, season);
+            for (final ep in eps) {
+              if (ep.episode == episode) {
+                if (ep.still.isNotEmpty) stillUrl = ep.still;
+                if (ep.name.isNotEmpty) resolvedEpTitle = ep.name;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+
+        final effLandscape = stillUrl.isNotEmpty
+            ? stillUrl
+            : (((det['landscape'] ?? '').toString().isNotEmpty)
+                ? det['landscape'].toString()
+                : norm.landscape);
+        final effDur = durSec > 0 ? durSec : (mediaType == 'tv' ? 2700 : 6600);
+        final resumePos = (progressPct != null && progressPct > 0)
+            ? ((progressPct / 100.0) * effDur).round()
+            : 0;
+
+        item = norm.copyWith(
+          imdbId: imdbId.isNotEmpty ? imdbId : (det['imdb_id'] ?? '').toString(),
+          poster: norm.poster.isNotEmpty
+              ? norm.poster
+              : (det['poster'] ?? '').toString(),
+          fanart: norm.fanart.isNotEmpty
+              ? norm.fanart
+              : (det['fanart'] ?? '').toString(),
+          landscape: effLandscape,
+          clearlogo: (det['clearlogo'] ?? '').toString(),
+          duration: effDur,
+          genres: List<String>.from((det['genres'] ?? const []) as List),
+          overview: norm.overview.isNotEmpty
+              ? norm.overview
+              : (det['overview'] ?? '').toString(),
+          rating: norm.rating > 0
+              ? norm.rating
+              : ((det['rating'] as num?)?.toDouble() ?? 0.0),
+          altTitles:
+              List<String>.from((det['alt_titles'] ?? const []) as List),
+          vodInfo: VodInfo.tryParse(det['vod_info']),
+          season: season,
+          episode: episode,
+          episodeTitle: resolvedEpTitle,
+          historyKey: historyKey,
+          playedAt: playedAt,
+          resumePositionSec: resumePos,
+          resumeDurationSec: progressPct != null ? effDur : 0,
+        );
+      } catch (_) {}
+    }
+    return item;
+  }
+
   Future<({
     TraktSession? session,
     Set<String> watchedKeys,
     Set<String> watchedEpisodes,
     List<MediaItem> pulledWatchlist,
+    List<MediaItem> pulledHistory,
   })> syncAll(
     AppSettings settings,
     TraktSession? session,
@@ -307,6 +407,10 @@ class TraktService {
       _request('/sync/watched/shows?extended=full',
           accessToken: token, clientId: cid),
       _request('/users/me/watchlist', accessToken: token, clientId: cid),
+      _request('/sync/playback/movies', accessToken: token, clientId: cid)
+          .catchError((_) => const []),
+      _request('/sync/playback/episodes', accessToken: token, clientId: cid)
+          .catchError((_) => const []),
     ]);
 
     final watchedKeys = <String>{};
@@ -328,7 +432,8 @@ class TraktService {
         final airedEps =
             int.tryParse((show['aired_episodes'] ?? '0').toString()) ?? 0;
         var watchedCount = 0;
-        for (final sObj in ((entry['seasons'] ?? const []) as List).whereType<Map>()) {
+        for (final sObj
+            in ((entry['seasons'] ?? const []) as List).whereType<Map>()) {
           final sInt = int.tryParse((sObj['number'] ?? '').toString());
           if (sInt == null) continue;
           for (final eObj
@@ -393,32 +498,110 @@ class TraktService {
         .toList();
     final pulledItems = <MediaItem>[];
     if (missingRemote.isNotEmpty) {
-      final resolved = await Future.wait(missingRemote.map((r) async {
-        final mtype = r['media_type'] as String;
-        final tid = r['id'] as int;
-        final imdb = r['imdb_id'] as String;
-        if (settings.hasTmdbKey) {
-          try {
-            final data = await tmdb.fetchTmdb(
-              settings,
-              '/$mtype/$tid',
-              queryParams: const {'language': 'cs-CZ'},
-            );
-            var norm = TmdbService.normalizeItem(data, forcedType: mtype);
-            if (imdb.isNotEmpty) norm = norm.copyWith(imdbId: imdb);
-            return norm;
-          } catch (_) {}
-        }
-        return MediaItem(
-          id: tid,
-          mediaType: mtype,
-          imdbId: imdb,
-          title: r['title'] as String,
-          originalTitle: r['title'] as String,
-          year: r['year'] as String,
+      final resolved = await Future.wait(missingRemote.map((r) {
+        return _hydrateItemFromTmdb(
+          settings,
+          tmdb,
+          mediaType: r['media_type'] as String,
+          tmdbId: r['id'] as int,
+          imdbId: r['imdb_id'] as String,
+          fallbackTitle: r['title'] as String,
+          fallbackYear: r['year'] as String,
         );
       }));
       pulledItems.addAll(resolved);
+    }
+
+    // Rozkoukané z Trakt.tv (/sync/playback/movies + /sync/playback/episodes)
+    final playbackSpecs = <Map<String, dynamic>>[];
+    final rawPbMovies = results[3];
+    if (rawPbMovies is List) {
+      for (final entry in rawPbMovies.whereType<Map>()) {
+        final pct =
+            double.tryParse((entry['progress'] ?? '0').toString()) ?? 0.0;
+        if (pct < 3.0 || pct >= 90.0) continue;
+        final mov = (entry['movie'] as Map?) ?? const {};
+        final ids = (mov['ids'] as Map?) ?? const {};
+        final tmdbId = int.tryParse((ids['tmdb'] ?? '').toString());
+        if (tmdbId == null || tmdbId <= 0) continue;
+        final pausedAt = DateTime.tryParse(
+                (entry['paused_at'] ?? '').toString())
+            ?.millisecondsSinceEpoch ??
+            0;
+        playbackSpecs.add({
+          'media_type': 'movie',
+          'id': tmdbId,
+          'imdb_id': (ids['imdb'] ?? '').toString(),
+          'title': (mov['title'] ?? '').toString(),
+          'year': (mov['year'] ?? '').toString(),
+          'history_key': 'movie:$tmdbId',
+          'played_at': pausedAt,
+          'progress': pct,
+        });
+      }
+    }
+
+    final rawPbEps = results[4];
+    if (rawPbEps is List) {
+      for (final entry in rawPbEps.whereType<Map>()) {
+        final pct =
+            double.tryParse((entry['progress'] ?? '0').toString()) ?? 0.0;
+        if (pct < 3.0 || pct >= 90.0) continue;
+        final show = (entry['show'] as Map?) ?? const {};
+        final ep = (entry['episode'] as Map?) ?? const {};
+        final ids = (show['ids'] as Map?) ?? const {};
+        final tmdbId = int.tryParse((ids['tmdb'] ?? '').toString());
+        final sNum = int.tryParse((ep['season'] ?? '').toString());
+        final eNum = int.tryParse((ep['number'] ?? '').toString());
+        if (tmdbId == null ||
+            tmdbId <= 0 ||
+            sNum == null ||
+            eNum == null) {
+          continue;
+        }
+        final pausedAt = DateTime.tryParse(
+                (entry['paused_at'] ?? '').toString())
+            ?.millisecondsSinceEpoch ??
+            0;
+        playbackSpecs.add({
+          'media_type': 'tv',
+          'id': tmdbId,
+          'imdb_id': (ids['imdb'] ?? '').toString(),
+          'title': (show['title'] ?? '').toString(),
+          'year': (show['year'] ?? '').toString(),
+          'season': sNum,
+          'episode': eNum,
+          'episode_title': (ep['title'] ?? '').toString(),
+          'history_key':
+              'tv:$tmdbId:S${sNum.toString().padLeft(2, '0')}E${eNum.toString().padLeft(2, '0')}',
+          'played_at': pausedAt,
+          'progress': pct,
+        });
+      }
+    }
+
+    playbackSpecs.sort(
+      (a, b) => (b['played_at'] as int).compareTo(a['played_at'] as int),
+    );
+    final pulledHistory = <MediaItem>[];
+    if (playbackSpecs.isNotEmpty) {
+      final resolvedPb =
+          await Future.wait(playbackSpecs.take(16).map((p) => _hydrateItemFromTmdb(
+                settings,
+                tmdb,
+                mediaType: p['media_type'] as String,
+                tmdbId: p['id'] as int,
+                imdbId: p['imdb_id'] as String,
+                fallbackTitle: p['title'] as String,
+                fallbackYear: p['year'] as String,
+                season: p['season'] as int?,
+                episode: p['episode'] as int?,
+                episodeTitle: (p['episode_title'] ?? '').toString(),
+                historyKey: p['history_key'] as String,
+                playedAt: p['played_at'] as int,
+                progressPct: p['progress'] as double,
+              )));
+      pulledHistory.addAll(resolvedPb);
     }
 
     return (
@@ -426,6 +609,7 @@ class TraktService {
       watchedKeys: watchedKeys,
       watchedEpisodes: watchedEpisodes,
       pulledWatchlist: pulledItems,
+      pulledHistory: pulledHistory,
     );
   }
 }

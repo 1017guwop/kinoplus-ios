@@ -21,7 +21,7 @@ Future<void> main() async {
       avAudioSessionCategory: AVAudioSessionCategory.playback,
       avAudioSessionCategoryOptions:
           AVAudioSessionCategoryOptions.allowAirPlay |
-          AVAudioSessionCategoryOptions.allowBluetooth,
+              AVAudioSessionCategoryOptions.allowBluetooth,
       avAudioSessionMode: AVAudioSessionMode.moviePlayback,
       avAudioSessionRouteSharingPolicy:
           AVAudioSessionRouteSharingPolicy.longFormVideo,
@@ -114,19 +114,17 @@ class _KinoPlusRootWithSplashState extends State<_KinoPlusRootWithSplash>
                 animation: _ctrl,
                 builder: (context, _) {
                   final t = _ctrl.value;
-                  // 0.0 -> 0.58: vynoření z rozmazání a přiblížení (0.88 -> 1.03)
                   final enterT = Curves.easeOutCubic.transform(
-                    (t / 0.58).clamp(0.0, 1.0),
+                    (t / 0.58).clamp(0.0, 1.0).toDouble(),
                   );
-                  // 0.70 -> 1.0: plynulé rozplynutí splash vrstvy
                   final exitT = Curves.easeOutCubic.transform(
-                    ((t - 0.70) / 0.30).clamp(0.0, 1.0),
+                    ((t - 0.70) / 0.30).clamp(0.0, 1.0).toDouble(),
                   );
 
                   final blur = (1.0 - enterT) * 10.0;
-                  final scale = 0.88 + (1.03 - 0.88) * enterT;
-                  final layerOpacity = (1.0 - exitT).clamp(0.0, 1.0);
-                  final logoOpacity = enterT.clamp(0.0, 1.0);
+                  final scale = 0.86 + (1.04 - 0.86) * enterT;
+                  final layerOpacity = (1.0 - exitT).clamp(0.0, 1.0).toDouble();
+                  final logoOpacity = enterT.clamp(0.0, 1.0).toDouble();
 
                   return Opacity(
                     opacity: layerOpacity,
@@ -146,50 +144,69 @@ class _KinoPlusRootWithSplashState extends State<_KinoPlusRootWithSplash>
                                 alignment: Alignment.center,
                                 children: [
                                   Container(
-                                    width: 190,
-                                    height: 70,
+                                    width: 156,
+                                    height: 156,
                                     decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(999),
+                                      shape: BoxShape.circle,
                                       boxShadow: [
                                         BoxShadow(
                                           color: const Color(0xFFE50914)
-                                              .withValues(alpha: 0.32),
+                                              .withValues(alpha: 0.24),
+                                          blurRadius: 62,
+                                          spreadRadius: 10,
+                                        ),
+                                        BoxShadow(
+                                          color: const Color(0xFFFF7A00)
+                                              .withValues(alpha: 0.14),
                                           blurRadius: 48,
-                                          spreadRadius: 8,
+                                          spreadRadius: 2,
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const Text.rich(
-                                    TextSpan(
-                                      children: [
-                                        TextSpan(
-                                          text: 'KINO',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 44,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: -1.6,
-                                            decoration: TextDecoration.none,
+                                  ClipPath(
+                                    clipper: ShapeBorderClipper(
+                                      shape: ContinuousRectangleBorder(
+                                        borderRadius: BorderRadius.circular(64),
+                                      ),
+                                    ),
+                                    child: SizedBox(
+                                      width: 122,
+                                      height: 122,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          ShaderMask(
+                                            shaderCallback: (rect) =>
+                                                const RadialGradient(
+                                              colors: [
+                                                Colors.white,
+                                                Colors.white,
+                                                Color(0xB3FFFFFF),
+                                                Colors.transparent,
+                                              ],
+                                              stops: [0.0, 0.56, 0.82, 1.0],
+                                            ).createShader(rect),
+                                            blendMode: BlendMode.dstIn,
+                                            child: Image.asset(
+                                              'assets/icon.png',
+                                              fit: BoxFit.cover,
+                                            ),
                                           ),
-                                        ),
-                                        TextSpan(
-                                          text: '+',
-                                          style: TextStyle(
-                                            color: Color(0xFFE50914),
-                                            fontSize: 48,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: -1.0,
-                                            decoration: TextDecoration.none,
-                                            shadows: [
-                                              Shadow(
-                                                color: Color(0xAAE50914),
-                                                blurRadius: 22,
+                                          DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: RadialGradient(
+                                                colors: [
+                                                  Colors.transparent,
+                                                  Colors.black
+                                                      .withValues(alpha: 0.55),
+                                                ],
+                                                stops: const [0.60, 1.0],
                                               ),
-                                            ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ],

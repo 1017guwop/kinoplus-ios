@@ -61,6 +61,17 @@ class TmdbService {
 
   TmdbService(this._storage, this._webshare);
 
+  static String normalizeGenreName(String raw) {
+    final trimmed = raw.trim();
+    final low = trimmed.toLowerCase();
+    if (low == 'vědeckofantastický' ||
+        low == 'vedeckofantasticky' ||
+        low == 'science fiction') {
+      return 'Sci-Fi';
+    }
+    return trimmed;
+  }
+
   String _buildListCacheKey(String path, Map<String, String>? queryParams) {
     if (queryParams == null || queryParams.isEmpty) return path;
     final entries = queryParams.entries
@@ -167,7 +178,7 @@ class TmdbService {
 
       for (final rd in entries.whereType<Map>()) {
         final type = int.tryParse((rd['type'] ?? '0').toString()) ?? 0;
-        if (type != 4 && type != 5) continue; // 4 = Digital/VOD, 5 = Physical
+        if (type != 4 && type != 5) continue;
         final rawDate = (rd['release_date'] ?? '').toString().trim();
         if (rawDate.length < 10) continue;
         final dateOnlyStr = rawDate.substring(0, 10);
@@ -209,7 +220,6 @@ class TmdbService {
       }
     }
 
-    // Pokud nejsou záznamy type 4/5, posoudíme dle data premiéry v kinech
     final relStr = (details['release_date'] ?? '').toString().trim();
     if (relStr.length >= 10) {
       final relDt = DateTime.tryParse(relStr.substring(0, 10));
@@ -227,25 +237,17 @@ class TmdbService {
     return null;
   }
 
-  static String selectBestTmdbLogo(
-    Map<String, dynamic>? imagesObj, {
-    bool preferSk = true,
-  }) {
+  /// Preferuje grafické PNG logo z TMDB: cs -> en -> bez jazyka -> sk
+  static String selectBestTmdbLogo(Map<String, dynamic>? imagesObj) {
     final logos = imagesObj?['logos'];
     if (logos is! List || logos.isEmpty) return '';
 
     int langRank(dynamic lang) {
       final norm = (lang ?? '').toString().toLowerCase().trim();
-      if (preferSk) {
-        if (norm == 'cs') return 4;
-        if (norm == 'sk') return 3;
-        if (norm == 'en') return 2;
-        if (norm.isEmpty) return 1;
-        return 0;
-      }
-      if (norm == 'cs') return 3;
-      if (norm == 'en') return 2;
-      if (norm.isEmpty) return 1;
+      if (norm == 'cs') return 4;
+      if (norm == 'en') return 3;
+      if (norm.isEmpty || norm == 'null') return 2;
+      if (norm == 'sk') return 1;
       return 0;
     }
 
@@ -355,14 +357,14 @@ class TmdbService {
 
     final genres = ((details['genres'] ?? const []) as List)
         .whereType<Map>()
-        .map((g) => (g['name'] ?? '').toString())
+        .map((g) => normalizeGenreName((g['name'] ?? '').toString()))
         .where((s) => s.isNotEmpty)
         .toList();
 
     final imagesMap = details['images'] is Map<String, dynamic>
         ? details['images'] as Map<String, dynamic>
         : null;
-    final clearlogo = selectBestTmdbLogo(imagesMap, preferSk: true);
+    final clearlogo = selectBestTmdbLogo(imagesMap);
     final voteAvg = details['vote_average'];
     final rating = voteAvg is num
         ? double.parse(voteAvg.toDouble().toStringAsFixed(1))
@@ -434,7 +436,7 @@ class TmdbService {
       queryParams: {
         'language': 'cs-CZ',
         'append_to_response': appendStr,
-        'include_image_language': 'cs,sk,en,null',
+        'include_image_language': 'cs,en,sk,null',
       },
     );
     final fields = _extractDetailFields(details, mediaType);
@@ -529,7 +531,7 @@ class TmdbService {
       queryParams: {
         'language': 'cs-CZ',
         'append_to_response': appendStr,
-        'include_image_language': 'cs,sk,en,null',
+        'include_image_language': 'cs,en,sk,null',
       },
       useListCache: false,
     );
@@ -1124,7 +1126,7 @@ class TmdbService {
         .whereType<Map<String, dynamic>>()
         .map((g) => GenreOption(
               id: int.tryParse((g['id'] ?? '0').toString()) ?? 0,
-              name: (g['name'] ?? '').toString(),
+              name: normalizeGenreName((g['name'] ?? '').toString()),
             ))
         .where((g) => g.id > 0 && g.name.isNotEmpty)
         .toList();
