@@ -42,6 +42,7 @@ jobs:
           pl["CFBundleName"] = "KinoPlus"
           pl["NSAppTransportSecurity"] = {"NSAllowsArbitraryLoads": True}
           pl["NSLocalNetworkUsageDescription"] = "Aplikace využívá lokální síťové připojení pro plynulé přehrávání videa a AirPlay."
+          pl["NSPhotoLibraryUsageDescription"] = "KinoPlus potřebuje přístup k fotkám pro nastavení profilového obrázku."
           pl["CADisableMinimumFrameDurationOnPhone"] = True
           pl["UIViewControllerBasedStatusBarAppearance"] = False
           pl["UIStatusBarStyle"] = "UIStatusBarStyleLightContent"

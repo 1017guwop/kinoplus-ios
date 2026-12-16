@@ -1,12 +1,13 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
+import '../widgets/profile_header_actions.dart';
 
 class NewsHotScreen extends StatefulWidget {
   const NewsHotScreen({super.key});
@@ -30,39 +31,47 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
     final isCsfd = _segment == 2;
     final cols = isCsfd ? (isLandscape ? 3 : 2) : (isLandscape ? 5 : 3);
 
-    return ColoredBox(
-      color: NetflixTheme.bgBlack,
+    return CupertinoPageScaffold(
+      backgroundColor: const Color(0xFF000000),
       child: SafeArea(
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
                     'Novinky a oblíbené',
                     style: TextStyle(
-                      fontSize: 24,
+                      fontSize: 28,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                      color: Colors.white,
+                      letterSpacing: -0.6,
+                      color: Color(0xFFFFFFFF),
+                      decoration: TextDecoration.none,
                     ),
                   ),
-                  if (isCsfd)
-                    GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        appState.refreshCsfd();
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.all(6),
-                        child: Icon(CupertinoIcons.refresh,
-                            color: Colors.white, size: 22),
-                      ),
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isCsfd) ...[
+                        LiquidGlassIconButton(
+                          icon: CupertinoIcons.refresh,
+                          size: 38,
+                          iconSize: 17,
+                          shareBackdrop: true,
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            appState.refreshCsfd();
+                          },
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      const ProfileHeaderActions(),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -71,11 +80,11 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
               child: Container(
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
-                  color: NetflixTheme.bgElevated,
-                  borderRadius: BorderRadius.circular(12),
+                  color: const Color(0xFF141418),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: NetflixTheme.borderSubtle,
-                    width: 0.7,
+                    color: const Color(0x14FFFFFF),
+                    width: 0.5,
                   ),
                 ),
                 child: Row(
@@ -133,12 +142,13 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
           child: Text(
             isCsfd
                 ? 'Žádné TV tipy zatím nejsou načteny.'
-                : 'Zadejte TMDB API klíč v Nastavení.',
+                : 'Zadejte TMDB API klíč v Nastavení účtu.',
             textAlign: TextAlign.center,
             style: const TextStyle(
-              color: NetflixTheme.textSecondary,
+              color: Color(0xFF8E8E93),
               fontSize: 15,
               fontWeight: FontWeight.w500,
+              decoration: TextDecoration.none,
             ),
           ),
         ),
@@ -202,10 +212,10 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
           decoration: BoxDecoration(
-            color: active ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(9.5),
+            color: active ? const Color(0xFFFFFFFF) : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -214,7 +224,7 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
               Icon(
                 icon,
                 size: 14,
-                color: active ? Colors.black : Colors.white70,
+                color: active ? const Color(0xFF000000) : const Color(0xFF8E8E93),
               ),
               const SizedBox(width: 5),
               Flexible(
@@ -223,10 +233,11 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: active ? Colors.black : Colors.white,
-                    fontWeight: FontWeight.w700,
+                    color: active ? const Color(0xFF000000) : const Color(0xFFFFFFFF),
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     fontSize: 12.5,
                     letterSpacing: -0.2,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ),

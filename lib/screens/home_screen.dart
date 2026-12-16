@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -10,8 +9,8 @@ import '../widgets/detail_sheet.dart';
 import '../widgets/hero_billboard.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
+import '../widgets/profile_header_actions.dart';
 import '../widgets/stream_sheet.dart';
-import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback onOpenSearchTab;
@@ -242,18 +241,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final bottomPad = mq.padding.bottom;
     final headerHeight = topPad + 106.0;
 
-    return Scaffold(
-      backgroundColor: NetflixTheme.bgBlack,
-      extendBody: true,
-      extendBodyBehindAppBar: true,
-      body: Stack(
+    return CupertinoPageScaffold(
+      backgroundColor: const Color(0xFF000000),
+      child: Stack(
         children: [
           if (_activeFilter == null)
             _buildHomeFeed(appState, bottomPad)
           else
             _buildFilteredBody(appState, topPad, bottomPad),
 
-          // Jemný horní stín pro čitelnost bez rozmazání pozadí (aby GPU shader mohl přímo lámat obraz)
+          // Jemný horní stín pro čitelnost
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
@@ -263,23 +260,23 @@ class _HomeScreenState extends State<HomeScreen> {
             child: IgnorePointer(
               child: Container(
                 height: headerHeight + 14.0,
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Colors.black.withValues(alpha: 0.56),
-                      Colors.black.withValues(alpha: 0.22),
-                      Colors.transparent,
+                      Color(0x8F000000),
+                      Color(0x38000000),
+                      Color(0x00000000),
                     ],
-                    stops: const [0.0, 0.55, 1.0],
+                    stops: [0.0, 0.55, 1.0],
                   ),
                 ),
               ),
             ),
           ),
 
-          // Plovoucí Liquid Glass pilulky kategorií a ikona nastavení přímo ve Stack nad obsahem
+          // Plovoucí horní lišta (Logo / Zpět + ProfileHeaderActions)
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
@@ -313,10 +310,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 fontSize: 21,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.5,
-                                color: Colors.white,
-                                shadows: [
-                                  Shadow(color: Colors.black54, blurRadius: 8),
-                                ],
+                                color: Color(0xFFFFFFFF),
+                                decoration: TextDecoration.none,
                               ),
                             ),
                           ],
@@ -329,19 +324,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           shareBackdrop: true,
                           onTap: () => _selectFilter(null),
                         ),
-                      LiquidGlassIconButton(
-                        icon: CupertinoIcons.gear_solid,
-                        size: 35,
-                        iconSize: 17,
-                        shareBackdrop: true,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            CupertinoPageRoute<void>(
-                              builder: (_) => const SettingsScreen(),
-                            ),
-                          );
-                        },
-                      ),
+                      const ProfileHeaderActions(),
                     ],
                   ),
                   const SizedBox(height: 9),
@@ -401,7 +384,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildHomeShimmer(double bottomPad) {
     final topPad = MediaQuery.of(context).padding.top;
     return ColoredBox(
-      color: NetflixTheme.bgBlack,
+      color: const Color(0xFF000000),
       child: ListView(
         physics: const NeverScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(20, topPad + 106.0, 20, bottomPad + 96.0),
@@ -432,7 +415,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!appState.settings.hasTmdbKey) {
       return ColoredBox(
-        color: NetflixTheme.bgBlack,
+        color: const Color(0xFF000000),
         child: ListView(
           controller: _homeScroll,
           physics: const BouncingScrollPhysics(),
@@ -442,9 +425,12 @@ class _HomeScreenState extends State<HomeScreen> {
             Container(
               padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
-                color: NetflixTheme.bgElevated,
+                color: const Color(0xFF141418),
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: NetflixTheme.borderSubtle),
+                border: Border.all(
+                  color: const Color(0x14FFFFFF),
+                  width: 0.5,
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -454,16 +440,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: Color(0xFFFFFFFF),
+                      decoration: TextDecoration.none,
                     ),
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Aplikace běží 100% lokálně v iPhonu bez jakéhokoliv serveru. Pro zobrazení katalogu zadejte svůj TMDB API klíč a přihlášení Webshare.cz v Nastavení.',
+                    'Aplikace běží 100% lokálně v iPhonu bez jakéhokoliv serveru. Pro zobrazení katalogu zadejte svůj TMDB API klíč v Nastavení účtu.',
                     style: TextStyle(
-                      color: NetflixTheme.textSecondary,
+                      color: Color(0xFF8E8E93),
                       height: 1.45,
                       fontSize: 14,
+                      decoration: TextDecoration.none,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -480,21 +468,22 @@ class _HomeScreenState extends State<HomeScreen> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 18, vertical: 11),
                       decoration: BoxDecoration(
-                        color: NetflixTheme.netflixRed,
+                        color: const Color(0xFFE50914),
                         borderRadius: BorderRadius.circular(11),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(CupertinoIcons.gear_solid,
-                              color: Colors.white, size: 17),
+                              color: Color(0xFFFFFFFF), size: 17),
                           SizedBox(width: 8),
                           Text(
                             'Otevřít Nastavení',
                             style: TextStyle(
-                              color: Colors.white,
+                              color: Color(0xFFFFFFFF),
                               fontWeight: FontWeight.w700,
                               fontSize: 14.5,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ],
@@ -517,7 +506,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (appState.homeError != null && appState.trending.isEmpty) {
       return ColoredBox(
-        color: NetflixTheme.bgBlack,
+        color: const Color(0xFF000000),
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -527,7 +516,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(
                   appState.homeError!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: NetflixTheme.textSecondary),
+                  style: const TextStyle(
+                    color: Color(0xFF8E8E93),
+                    decoration: TextDecoration.none,
+                  ),
                 ),
                 const SizedBox(height: 14),
                 LiquidGlassPressable(
@@ -540,14 +532,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 11),
                     decoration: BoxDecoration(
-                      color: NetflixTheme.netflixRed,
+                      color: const Color(0xFFE50914),
                       borderRadius: BorderRadius.circular(11),
                     ),
                     child: const Text(
                       'Zkusit znovu',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: Color(0xFFFFFFFF),
                         fontWeight: FontWeight.w700,
+                        decoration: TextDecoration.none,
                       ),
                     ),
                   ),
@@ -566,7 +559,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
 
     return ColoredBox(
-      color: NetflixTheme.bgBlack,
+      color: const Color(0xFF000000),
       child: CustomScrollView(
         controller: _homeScroll,
         physics: const BouncingScrollPhysics(
@@ -672,7 +665,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.35,
-                  color: Colors.white,
+                  color: Color(0xFFFFFFFF),
+                  decoration: TextDecoration.none,
                 ),
               ),
             ),
@@ -737,7 +731,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final double ratio = (isCsfd ? (16.0 / 9.0) : (2.0 / 3.0)).toDouble();
 
     return ColoredBox(
-      color: NetflixTheme.bgBlack,
+      color: const Color(0xFF000000),
       child: Column(
         children: [
           SizedBox(height: headerPad),
@@ -832,7 +826,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             _gridError!,
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                                color: NetflixTheme.textSecondary),
+                              color: Color(0xFF8E8E93),
+                              decoration: TextDecoration.none,
+                            ),
                           ),
                         ),
                       )

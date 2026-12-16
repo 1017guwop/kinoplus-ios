@@ -1,13 +1,15 @@
 import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
+import '../widgets/profile_header_actions.dart';
 import 'person_screen.dart';
 
 class _GenreTile {
@@ -27,25 +29,25 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   static const List<_GenreTile> _genreTiles = [
-    _GenreTile(28, 'Akční', [Color(0xFFB91C1C), Color(0xFF450A0A)],
+    _GenreTile(28, 'Akční', [Color(0xFF2B0B0E), Color(0xFF141418)],
         CupertinoIcons.flame_fill),
-    _GenreTile(878, 'Sci-Fi', [Color(0xFF1D4ED8), Color(0xFF0F172A)],
+    _GenreTile(878, 'Sci-Fi', [Color(0xFF0B1B38), Color(0xFF141418)],
         CupertinoIcons.sparkles),
-    _GenreTile(35, 'Komedie', [Color(0xFFD97706), Color(0xFF451A03)],
+    _GenreTile(35, 'Komedie', [Color(0xFF332008), Color(0xFF141418)],
         CupertinoIcons.smiley_fill),
-    _GenreTile(27, 'Horory', [Color(0xFF7E22CE), Color(0xFF1E1B4B)],
+    _GenreTile(27, 'Horory', [Color(0xFF260D33), Color(0xFF141418)],
         CupertinoIcons.moon_stars_fill),
-    _GenreTile(53, 'Thrillery', [Color(0xFF0F766E), Color(0xFF042F2E)],
+    _GenreTile(53, 'Thrillery', [Color(0xFF0A2626), Color(0xFF141418)],
         CupertinoIcons.eye_fill),
-    _GenreTile(16, 'Animované', [Color(0xFFDB2777), Color(0xFF500724)],
+    _GenreTile(16, 'Animované', [Color(0xFF330D22), Color(0xFF141418)],
         CupertinoIcons.wand_stars),
-    _GenreTile(80, 'Krimi', [Color(0xFF475569), Color(0xFF0F172A)],
+    _GenreTile(80, 'Krimi', [Color(0xFF1E242B), Color(0xFF141418)],
         CupertinoIcons.shield_lefthalf_fill),
-    _GenreTile(12, 'Dobrodružné', [Color(0xFF15803D), Color(0xFF052E16)],
+    _GenreTile(12, 'Dobrodružné', [Color(0xFF0D2916), Color(0xFF141418)],
         CupertinoIcons.compass_fill),
-    _GenreTile(14, 'Fantasy', [Color(0xFF6D28D9), Color(0xFF2E1065)],
+    _GenreTile(14, 'Fantasy', [Color(0xFF22113B), Color(0xFF141418)],
         CupertinoIcons.bolt_fill),
-    _GenreTile(10749, 'Romantické', [Color(0xFFE11D48), Color(0xFF4C0519)],
+    _GenreTile(10749, 'Romantické', [Color(0xFF360D1A), Color(0xFF141418)],
         CupertinoIcons.heart_fill),
   ];
 
@@ -241,70 +243,51 @@ class _SearchScreenState extends State<SearchScreen> {
     final isLandscape = mq.size.width > mq.size.height;
     final bottomPad = mq.padding.bottom;
     final posterCols = isLandscape ? 5 : 3;
-    final genreCols = isLandscape ? 4 : 2;
     final hasResults =
         _mediaResults.isNotEmpty || _peopleResults.isNotEmpty;
 
-    return ColoredBox(
-      color: NetflixTheme.bgBlack,
+    return CupertinoPageScaffold(
+      backgroundColor: const Color(0xFF000000),
       child: SafeArea(
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Horní lišta s vyhledávacím polem a ProfileHeaderActions vpravo
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-              child: CupertinoTextField(
-                controller: _ctrl,
-                textInputAction: TextInputAction.search,
-                placeholder: 'Hledat filmy, seriály, herce...',
-                placeholderStyle: const TextStyle(
-                  color: NetflixTheme.textMuted,
-                  fontSize: 15,
-                ),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                ),
-                cursorColor: NetflixTheme.netflixRed,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-                decoration: BoxDecoration(
-                  color: NetflixTheme.bgElevated,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: NetflixTheme.borderSubtle,
-                    width: 0.7,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: CupertinoSearchTextField(
+                      controller: _ctrl,
+                      placeholder: 'Hledat filmy, seriály, herce...',
+                      placeholderStyle: const TextStyle(
+                        color: Color(0xFF8E8E93),
+                        fontSize: 15,
+                      ),
+                      style: const TextStyle(
+                        color: Color(0xFFFFFFFF),
+                        fontSize: 15,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 10),
+                      borderRadius: BorderRadius.circular(12),
+                      backgroundColor: const Color(0xFF141418),
+                      itemColor: const Color(0xFF8E8E93),
+                      onChanged: _onQueryChanged,
+                      onSubmitted: (_) {
+                        _debounce?.cancel();
+                        _runSearch(append: false, recordHistory: true);
+                      },
+                    ),
                   ),
-                ),
-                prefix: const Padding(
-                  padding: EdgeInsets.only(left: 12),
-                  child: Icon(
-                    CupertinoIcons.search,
-                    color: NetflixTheme.textSecondary,
-                    size: 19,
-                  ),
-                ),
-                suffix: (_ctrl.text.isNotEmpty || _activeGenre != null)
-                    ? GestureDetector(
-                        onTap: _clearSearch,
-                        child: const Padding(
-                          padding: EdgeInsets.only(right: 11),
-                          child: Icon(
-                            CupertinoIcons.clear_thick_circled,
-                            color: NetflixTheme.textMuted,
-                            size: 18,
-                          ),
-                        ),
-                      )
-                    : null,
-                onChanged: _onQueryChanged,
-                onSubmitted: (_) {
-                  _debounce?.cancel();
-                  _runSearch(append: false, recordHistory: true);
-                },
+                  const SizedBox(width: 10),
+                  const ProfileHeaderActions(),
+                ],
               ),
             ),
+
             if (_activeGenre != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -317,24 +300,25 @@ class _SearchScreenState extends State<SearchScreen> {
                     });
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                     decoration: BoxDecoration(
-                      color: NetflixTheme.netflixRed,
+                      color: const Color(0xFFE50914),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(CupertinoIcons.chevron_back,
-                            color: Colors.white, size: 15),
+                            color: Color(0xFFFFFFFF), size: 15),
                         const SizedBox(width: 4),
                         Text(
                           _activeGenre!.name,
                           style: const TextStyle(
-                            color: Colors.white,
+                            color: Color(0xFFFFFFFF),
                             fontWeight: FontWeight.w700,
                             fontSize: 13,
+                            decoration: TextDecoration.none,
                           ),
                         ),
                       ],
@@ -344,26 +328,27 @@ class _SearchScreenState extends State<SearchScreen> {
               )
             else
               SizedBox(
-                height: 36,
+                height: 35,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   children: [
-                    _modeChip('multi', 'Vše'),
+                    _modePill('multi', 'Vše'),
                     const SizedBox(width: 8),
-                    _modeChip('movie', 'Filmy'),
+                    _modePill('movie', 'Filmy'),
                     const SizedBox(width: 8),
-                    _modeChip('tv', 'Seriály'),
+                    _modePill('tv', 'Seriály'),
                     const SizedBox(width: 8),
-                    _modeChip('person', 'Herci / Režiséři'),
+                    _modePill('person', 'Herci a tvůrci'),
                   ],
                 ),
               ),
+
             const SizedBox(height: 10),
+
             Expanded(
-              child: _buildActiveSearchBody(
-                  appState, hasResults, posterCols, genreCols, bottomPad),
+              child: _buildBody(appState, hasResults, posterCols, bottomPad),
             ),
           ],
         ),
@@ -371,16 +356,27 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildActiveSearchBody(
+  Widget _modePill(String mode, String label) {
+    return LiquidGlassPill(
+      label: label,
+      active: _mode == mode,
+      onTap: () {
+        setState(() => _mode = mode);
+        if (_ctrl.text.trim().isNotEmpty) {
+          _runSearch(append: false, recordHistory: false);
+        }
+      },
+    );
+  }
+
+  Widget _buildBody(
     AppState appState,
     bool hasResults,
     int posterCols,
-    int genreCols,
     double bottomPad,
   ) {
-    final double gridBottomPad =
+    final gridBottomPad =
         ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
-    const double posterRatio = 2.0 / 3.0;
 
     if (_loading && !hasResults) {
       return GridView.builder(
@@ -388,7 +384,7 @@ class _SearchScreenState extends State<SearchScreen> {
         padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: posterCols,
-          childAspectRatio: posterRatio,
+          childAspectRatio: 2.0 / 3.0,
           crossAxisSpacing: 10,
           mainAxisSpacing: 12,
         ),
@@ -399,13 +395,23 @@ class _SearchScreenState extends State<SearchScreen> {
 
     if (_error != null && !hasResults) {
       return Center(
-        child: Text(_error!,
-            style: const TextStyle(color: NetflixTheme.textSecondary)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            _error!,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF8E8E93),
+              fontSize: 14.5,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ),
       );
     }
 
-    if (!hasResults) {
-      return _buildHistoryAndGenres(appState, genreCols, gridBottomPad);
+    if (!hasResults && _ctrl.text.trim().isEmpty && _activeGenre == null) {
+      return _buildModernDiscoverySections(appState, gridBottomPad);
     }
 
     if (_mode == 'person') {
@@ -453,9 +459,10 @@ class _SearchScreenState extends State<SearchScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: Color(0xFFFFFFFF),
                     fontWeight: FontWeight.w700,
                     fontSize: 12.5,
+                    decoration: TextDecoration.none,
                   ),
                 ),
                 Text(
@@ -464,8 +471,9 @@ class _SearchScreenState extends State<SearchScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: NetflixTheme.textMuted,
+                    color: Color(0xFF8E8E93),
                     fontSize: 11,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ],
@@ -481,7 +489,7 @@ class _SearchScreenState extends State<SearchScreen> {
       padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: posterCols,
-        childAspectRatio: posterRatio,
+        childAspectRatio: 2.0 / 3.0,
         crossAxisSpacing: 10,
         mainAxisSpacing: 12,
       ),
@@ -514,48 +522,15 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _modeChip(String mode, String label) {
-    final active = _mode == mode;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() => _mode = mode);
-        if (_ctrl.text.trim().isNotEmpty) {
-          _runSearch(append: false, recordHistory: false);
-        }
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : NetflixTheme.bgElevated,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: active ? Colors.white : NetflixTheme.borderSubtle,
-            width: 0.7,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.black : Colors.white,
-            fontWeight: FontWeight.w700,
-            fontSize: 12.5,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _buildModernDiscoverySections(
+      AppState appState, double gridBottomPad) {
+    final trending = appState.trending;
 
-  Widget _buildHistoryAndGenres(
-    AppState appState,
-    int genreCols,
-    double gridBottomPad,
-  ) {
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(16, 6, 16, gridBottomPad),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
       children: [
+        // Historie vyhledávání (pokud existuje)
         if (appState.searchHistory.isNotEmpty) ...[
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -563,9 +538,10 @@ class _SearchScreenState extends State<SearchScreen> {
               const Text(
                 'Nedávná hledání',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: Color(0xFFFFFFFF),
                   fontWeight: FontWeight.w800,
-                  fontSize: 16.5,
+                  fontSize: 16,
+                  decoration: TextDecoration.none,
                 ),
               ),
               GestureDetector(
@@ -574,17 +550,18 @@ class _SearchScreenState extends State<SearchScreen> {
                   appState.clearSearchHistory();
                 },
                 child: const Text(
-                  'Vymazat vše',
+                  'Vymazat',
                   style: TextStyle(
-                    color: NetflixTheme.textSecondary,
+                    color: Color(0xFF8E8E93),
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -600,13 +577,13 @@ class _SearchScreenState extends State<SearchScreen> {
                   _runSearch(append: false, recordHistory: false);
                 },
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
+                  padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
                   decoration: BoxDecoration(
-                    color: NetflixTheme.bgElevated,
+                    color: const Color(0xFF141418),
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: NetflixTheme.borderSubtle,
-                      width: 0.7,
+                      color: const Color(0x14FFFFFF),
+                      width: 0.5,
                     ),
                   ),
                   child: Row(
@@ -615,9 +592,10 @@ class _SearchScreenState extends State<SearchScreen> {
                       Text(
                         q,
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: Color(0xFFFFFFFF),
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
+                          decoration: TextDecoration.none,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -625,8 +603,8 @@ class _SearchScreenState extends State<SearchScreen> {
                         onTap: () => _deleteHistoryItem(appState, i),
                         child: const Icon(
                           CupertinoIcons.xmark_circle_fill,
-                          size: 16,
-                          color: NetflixTheme.textMuted,
+                          size: 15,
+                          color: Color(0xFF8E8E93),
                         ),
                       ),
                     ],
@@ -635,40 +613,149 @@ class _SearchScreenState extends State<SearchScreen> {
               );
             }),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
         ],
+
+        // 1. SEKCE: „Právě nejhledanější“ (kompaktní karty 150 × 85 px se skutečným TMDB backdropem)
+        if (trending.isNotEmpty) ...[
+          const Text(
+            'Právě nejhledanější',
+            style: TextStyle(
+              color: Color(0xFFFFFFFF),
+              fontWeight: FontWeight.w800,
+              fontSize: 18,
+              letterSpacing: -0.3,
+              decoration: TextDecoration.none,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 85,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: trending.take(10).length,
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (ctx, idx) {
+                final item = trending[idx];
+                final bgUrl = item.bestBackdrop;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    showTitleDetailModal(
+                      context,
+                      item.mediaType,
+                      item.id,
+                      fallback: item,
+                    );
+                  },
+                  child: Container(
+                    width: 150,
+                    height: 85,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF141418),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0x14FFFFFF),
+                        width: 0.5,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (bgUrl.isNotEmpty)
+                          CachedNetworkImage(
+                            imageUrl: bgUrl,
+                            fit: BoxFit.cover,
+                            memCacheWidth: 450,
+                            errorWidget: (_, __, ___) => Image.asset(
+                              'assets/fanart.jpg',
+                              fit: BoxFit.cover,
+                            ),
+                          )
+                        else
+                          Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+                        // Spodní tmavý gradient pro čitelnost
+                        Container(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.transparent,
+                                Color(0xD9000000),
+                              ],
+                              stops: [0.35, 1.0],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 8,
+                          right: 8,
+                          bottom: 7,
+                          child: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFFFFFFF),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              decoration: TextDecoration.none,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+
+        // 2. SEKCE: „Procházet žánry“ (2-sloupcový GridView, poměr 1.85, velká ikona v rohu)
         const Text(
           'Procházet žánry',
           style: TextStyle(
-            color: Colors.white,
+            color: Color(0xFFFFFFFF),
             fontWeight: FontWeight.w800,
-            fontSize: 17.5,
+            fontSize: 18,
             letterSpacing: -0.3,
+            decoration: TextDecoration.none,
           ),
         ),
         const SizedBox(height: 12),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: genreCols,
-            childAspectRatio: 2.05,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            childAspectRatio: 1.85,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
           ),
           itemCount: _genreTiles.length,
           itemBuilder: (_, idx) {
             final g = _genreTiles[idx];
             return GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => _openGenre(g),
               child: Container(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(14),
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: g.colors,
+                  ),
+                  border: Border.all(
+                    color: const Color(0x14FFFFFF),
+                    width: 0.5,
                   ),
                 ),
                 child: Stack(
@@ -678,19 +765,23 @@ class _SearchScreenState extends State<SearchScreen> {
                       child: Text(
                         g.name,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15.5,
+                          color: Color(0xFFFFFFFF),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
                           letterSpacing: -0.2,
+                          decoration: TextDecoration.none,
                         ),
                       ),
                     ),
                     Align(
                       alignment: Alignment.bottomRight,
-                      child: Icon(
-                        g.icon,
-                        color: Colors.white.withValues(alpha: 0.35),
-                        size: 30,
+                      child: Opacity(
+                        opacity: 0.22,
+                        child: Icon(
+                          g.icon,
+                          color: const Color(0xFFFFFFFF),
+                          size: 44,
+                        ),
                       ),
                     ),
                   ],

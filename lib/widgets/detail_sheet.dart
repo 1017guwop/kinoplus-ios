@@ -1,7 +1,5 @@
-import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
@@ -123,40 +121,37 @@ class _TitleDetailModalRouteState extends State<_TitleDetailModalRoute> {
             width: isLandscape ? 740 : double.infinity,
             height: mq.size.height * (isLandscape ? 0.94 : 0.92),
             decoration: const BoxDecoration(
-              color: NetflixTheme.bgDeep,
+              color: Color(0xFF0A0A0C),
               borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: Material(
-              type: MaterialType.transparency,
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification is OverscrollNotification && notification.overscroll < 0) {
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is OverscrollNotification && notification.overscroll < 0) {
+                  setState(() {
+                    _isDragging = true;
+                    _dragOffsetY = (_dragOffsetY - notification.overscroll * 0.6).clamp(0.0, 400.0);
+                  });
+                } else if (notification is ScrollEndNotification && _dragOffsetY > 0) {
+                  if (_dragOffsetY > 110.0) {
+                    HapticFeedback.lightImpact();
+                    Navigator.of(context).pop();
+                  } else {
                     setState(() {
-                      _isDragging = true;
-                      _dragOffsetY = (_dragOffsetY - notification.overscroll * 0.6).clamp(0.0, 400.0);
+                      _dragOffsetY = 0.0;
+                      _isDragging = false;
                     });
-                  } else if (notification is ScrollEndNotification && _dragOffsetY > 0) {
-                    if (_dragOffsetY > 110.0) {
-                      HapticFeedback.lightImpact();
-                      Navigator.of(context).pop();
-                    } else {
-                      setState(() {
-                        _dragOffsetY = 0.0;
-                        _isDragging = false;
-                      });
-                    }
                   }
-                  return false;
-                },
-                child: _TitleDetailSheetBody(
-                  mediaType: widget.mediaType,
-                  tmdbId: widget.tmdbId,
-                  fallback: widget.fallback,
-                  heroTag: widget.heroTag,
-                  onHeaderDragUpdate: _onVerticalDragUpdate,
-                  onHeaderDragEnd: _onVerticalDragEnd,
-                ),
+                }
+                return false;
+              },
+              child: _TitleDetailSheetBody(
+                mediaType: widget.mediaType,
+                tmdbId: widget.tmdbId,
+                fallback: widget.fallback,
+                heroTag: widget.heroTag,
+                onHeaderDragUpdate: _onVerticalDragUpdate,
+                onHeaderDragEnd: _onVerticalDragEnd,
               ),
             ),
           ),
@@ -296,7 +291,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
         fontSize: 24,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.5,
-        color: Colors.white,
+        color: Color(0xFFFFFFFF),
+        decoration: TextDecoration.none,
       ),
     );
   }
@@ -407,7 +403,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
           SliverFillRemaining(
             child: Center(
               child: Text(_error!,
-                  style: const TextStyle(color: NetflixTheme.textSecondary)),
+                  style: const TextStyle(color: Color(0xFF8E8E93))),
             ),
           )
         else if (item != null)
@@ -454,31 +450,33 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color:
-                                NetflixTheme.iosGreen.withValues(alpha: 0.16),
+                            color: const Color(0x2630D158),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             '${(item.rating * 10).round()} % shoda',
                             style: const TextStyle(
-                              color: NetflixTheme.iosGreen,
+                              color: Color(0xFF30D158),
                               fontWeight: FontWeight.w800,
                               fontSize: 12.5,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ),
                       if (item.year.isNotEmpty)
                         Text(item.year,
                             style: const TextStyle(
-                                color: NetflixTheme.textSecondary,
+                                color: Color(0xFF8E8E93),
                                 fontSize: 13.5,
-                                fontWeight: FontWeight.w600)),
+                                fontWeight: FontWeight.w600,
+                                decoration: TextDecoration.none)),
                       if (item.duration > 0)
                         Text('${(item.duration / 60).round()} min',
                             style: const TextStyle(
-                                color: NetflixTheme.textSecondary,
+                                color: Color(0xFF8E8E93),
                                 fontSize: 13.5,
-                                fontWeight: FontWeight.w600)),
+                                fontWeight: FontWeight.w600,
+                                decoration: TextDecoration.none)),
                       if (vod != null && vod.vodLabel.isNotEmpty)
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -486,7 +484,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           decoration: BoxDecoration(
                             color: vod.isOnVod
                                 ? NetflixTheme.badgeBackground('VOD')
-                                : NetflixTheme.iosAmber.withValues(alpha: 0.16),
+                                : const Color(0x2AFFIC0A),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -494,9 +492,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             style: TextStyle(
                               color: vod.isOnVod
                                   ? NetflixTheme.badgeTextColor('VOD')
-                                  : NetflixTheme.iosAmber,
+                                  : const Color(0xFFFFD60A),
                               fontSize: 11.5,
                               fontWeight: FontWeight.w800,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ),
@@ -513,38 +512,40 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                 color: NetflixTheme.badgeTextColor(tag),
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w800,
+                                decoration: TextDecoration.none,
                               ),
                             ),
                           )),
                     ],
                   ),
                   const SizedBox(height: 14),
+
+                  // 1. Hlavní bílé tlačítko ▶ Přehrát (výška 48 px, BorderRadius 12, černý text)
                   LiquidGlassPressable(
                     pressedScale: 0.96,
                     onTap: _openStreamsMain,
                     haptic: false,
                     child: Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 12.5),
+                      height: 48,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: const Color(0xFFFFFFFF),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Row(
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(CupertinoIcons.play_fill,
-                              color: Colors.black, size: 19),
-                          const SizedBox(width: 7),
+                          Icon(CupertinoIcons.play_fill,
+                              color: Color(0xFF000000), size: 19),
+                          SizedBox(width: 7),
                           Text(
-                            item.mediaType == 'tv'
-                                ? 'Přehrát S${_selectedSeason.toString().padLeft(2, '0')}E01'
-                                : 'Přehrát',
-                            style: const TextStyle(
-                              color: Colors.black,
+                            'Přehrát',
+                            style: TextStyle(
+                              color: Color(0xFF000000),
                               fontWeight: FontWeight.w800,
                               fontSize: 15.5,
                               letterSpacing: -0.2,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ],
@@ -552,68 +553,111 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: LiquidGlassPressable(
-                          pressedScale: 0.95,
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            appState.toggleWatchlist(item);
-                          },
-                          haptic: false,
-                          child: LiquidGlassContainer(
-                            borderRadius: 11,
-                            blurSigma: 20,
-                            activeHighlight: appState.isInWatchlist(item.mediaType, item.id),
-                            tintColor: appState.isInWatchlist(item.mediaType, item.id)
-                                ? Colors.white.withValues(alpha: 0.20)
-                                : const Color(0x5616161C),
-                            shadows: const [],
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  appState.isInWatchlist(item.mediaType, item.id)
-                                      ? CupertinoIcons.checkmark_alt
-                                      : CupertinoIcons.plus,
-                                  color: Colors.white,
-                                  size: 17,
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  appState.isInWatchlist(item.mediaType, item.id)
-                                      ? 'V seznamu'
-                                      : 'Můj seznam',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if ((_detail?.trailerKey ?? '').isNotEmpty) ...[
-                        const SizedBox(width: 8),
+
+                  // 2. Tři Liquid Glass tlačítka v jednom Row (výška 44 px, mezera 10 px)
+                  SizedBox(
+                    height: 44,
+                    child: Row(
+                      children: [
                         Expanded(
                           child: LiquidGlassPressable(
                             pressedScale: 0.95,
                             onTap: () {
                               HapticFeedback.lightImpact();
-                              showTrailerPlayerModal(
-                                context,
-                                trailerKey: _detail!.trailerKey,
-                                title: item.title,
-                              );
+                              appState.toggleWatchlist(item);
                             },
                             haptic: false,
+                            child: LiquidGlassContainer(
+                              borderRadius: 12,
+                              blurSigma: 20,
+                              activeHighlight: appState.isInWatchlist(
+                                  item.mediaType, item.id),
+                              tintColor: appState.isInWatchlist(
+                                      item.mediaType, item.id)
+                                  ? Colors.white.withValues(alpha: 0.20)
+                                  : const Color(0x5616161C),
+                              shadows: const [],
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    appState.isInWatchlist(
+                                            item.mediaType, item.id)
+                                        ? CupertinoIcons.checkmark_alt
+                                        : CupertinoIcons.plus,
+                                    color: const Color(0xFFFFFFFF),
+                                    size: 17,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    appState.isInWatchlist(
+                                            item.mediaType, item.id)
+                                        ? 'V seznamu'
+                                        : 'Můj seznam',
+                                    style: const TextStyle(
+                                      color: Color(0xFFFFFFFF),
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.2,
+                                      decoration: TextDecoration.none,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        if ((_detail?.trailerKey ?? '').isNotEmpty) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: LiquidGlassPressable(
+                              pressedScale: 0.95,
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                showTrailerPlayerModal(
+                                  context,
+                                  trailerKey: _detail!.trailerKey,
+                                  title: item.title,
+                                );
+                              },
+                              haptic: false,
+                              child: const LiquidGlassContainer(
+                                borderRadius: 12,
+                                blurSigma: 20,
+                                tintColor: Color(0x5616161C),
+                                shadows: [],
+                                padding: EdgeInsets.symmetric(vertical: 10),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(CupertinoIcons.film,
+                                        color: Color(0xFFFFFFFF), size: 17),
+                                    SizedBox(width: 5),
+                                    Text(
+                                      'Trailer',
+                                      style: TextStyle(
+                                        color: Color(0xFFFFFFFF),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -0.2,
+                                        decoration: TextDecoration.none,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: LiquidGlassPressable(
+                            pressedScale: 0.95,
+                            onTap: _openStreamsMain,
+                            haptic: false,
                             child: const LiquidGlassContainer(
-                              borderRadius: 11,
+                              borderRadius: 12,
                               blurSigma: 20,
                               tintColor: Color(0x5616161C),
                               shadows: [],
@@ -621,16 +665,17 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(CupertinoIcons.film,
-                                      color: Colors.white, size: 17),
+                                  Icon(CupertinoIcons.layers,
+                                      color: Color(0xFFFFFFFF), size: 17),
                                   SizedBox(width: 5),
                                   Text(
-                                    'Trailer',
+                                    'Zdroje',
                                     style: TextStyle(
-                                      color: Colors.white,
+                                      color: Color(0xFFFFFFFF),
                                       fontSize: 13,
                                       fontWeight: FontWeight.w700,
                                       letterSpacing: -0.2,
+                                      decoration: TextDecoration.none,
                                     ),
                                   ),
                                 ],
@@ -639,48 +684,17 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           ),
                         ),
                       ],
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: LiquidGlassPressable(
-                          pressedScale: 0.95,
-                          onTap: _openStreamsMain,
-                          haptic: false,
-                          child: const LiquidGlassContainer(
-                            borderRadius: 11,
-                            blurSigma: 20,
-                            tintColor: Color(0x5616161C),
-                            shadows: [],
-                            padding: EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(CupertinoIcons.layers,
-                                    color: Colors.white, size: 17),
-                                SizedBox(width: 5),
-                                Text(
-                                  'Zdroje',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   if (item.overview.isNotEmpty)
                     Text(
                       item.overview,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: Color(0xFFFFFFFF),
                         fontSize: 14,
                         height: 1.48,
+                        decoration: TextDecoration.none,
                       ),
                     ),
                   if (item.genres.isNotEmpty) ...[
@@ -688,9 +702,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     Text(
                       item.genres.take(4).join(' • '),
                       style: const TextStyle(
-                        color: NetflixTheme.textSecondary,
+                        color: Color(0xFF8E8E93),
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.none,
                       ),
                     ),
                   ],
@@ -702,7 +717,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: Color(0xFFFFFFFF),
+                        decoration: TextDecoration.none,
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -815,10 +831,12 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                       style: const TextStyle(
-                                                        color: Colors.white,
+                                                        color: Color(0xFFFFFFFF),
                                                         fontWeight:
                                                             FontWeight.w700,
                                                         fontSize: 14,
+                                                        decoration:
+                                                            TextDecoration.none,
                                                       ),
                                                     ),
                                                   ),
@@ -830,8 +848,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                         CupertinoIcons
                                                             .checkmark_alt_circle_fill,
                                                         size: 16,
-                                                        color: NetflixTheme
-                                                            .iosGreen,
+                                                        color: Color(0xFF30D158),
                                                       ),
                                                     ),
                                                 ],
@@ -840,9 +857,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                 Text(
                                                   '${ep.runtimeMin} min',
                                                   style: const TextStyle(
-                                                    color:
-                                                        NetflixTheme.textMuted,
+                                                    color: Color(0xFF8E8E93),
                                                     fontSize: 12,
+                                                    decoration:
+                                                        TextDecoration.none,
                                                   ),
                                                 ),
                                               if (ep.overview.isNotEmpty)
@@ -856,10 +874,11 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                     style: const TextStyle(
-                                                      color: NetflixTheme
-                                                          .textSecondary,
+                                                      color: Color(0xFF8E8E93),
                                                       fontSize: 12.5,
                                                       height: 1.35,
+                                                      decoration:
+                                                          TextDecoration.none,
                                                     ),
                                                   ),
                                                 ),
@@ -874,90 +893,47 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             ),
                     ),
                   ],
+
+                  // Nové karty „Obsazení a tvůrci“ (104 × 132 px s TMDB fotkou nebo tmavým gradientem a iniciálami)
                   if (_detail != null &&
                       (_detail!.cast.isNotEmpty ||
                           _detail!.crew.isNotEmpty)) ...[
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 22),
                     const Text(
                       'Obsazení a tvůrci',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: Color(0xFFFFFFFF),
+                        decoration: TextDecoration.none,
                       ),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 126,
+                      height: 175,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         physics: const BouncingScrollPhysics(),
                         itemCount: _detail!.crew.length + _detail!.cast.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 14),
+                        separatorBuilder: (_, __) => const SizedBox(width: 10),
                         itemBuilder: (context, idx) {
                           final all = [..._detail!.crew, ..._detail!.cast];
                           final person = all[idx];
-                          return GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              Navigator.of(context).push(
-                                CupertinoPageRoute<void>(
-                                  builder: (_) => PersonScreen(
-                                    personId: person.id,
-                                    initialName: person.name,
-                                  ),
-                                ),
-                              );
-                            },
-                            child: SizedBox(
-                              width: 82,
-                              child: Column(
-                                children: [
-                                  PersonInitialsAvatar(
-                                    name: person.name,
-                                    imageUrl: person.profile,
-                                    size: 74,
-                                    borderWidth: 1.2,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    person.name,
-                                    textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    person.role,
-                                    textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: NetflixTheme.textMuted,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
+                          return _CastMemberCard(person: person);
                         },
                       ),
                     ),
                   ],
+
                   if (_detail != null && _detail!.similar.isNotEmpty) ...[
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 22),
                     const Text(
                       'Podobné tituly',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: Color(0xFFFFFFFF),
+                        decoration: TextDecoration.none,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -997,6 +973,153 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _CastMemberCard extends StatelessWidget {
+  final PersonCredit person;
+
+  const _CastMemberCard({required this.person});
+
+  static String _extractInitials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) {
+      return parts.first.substring(0, 1).toUpperCase();
+    }
+    return '${parts.first.substring(0, 1)}${parts.last.substring(0, 1)}'
+        .toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = _extractInitials(person.name);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        Navigator.of(context).push(
+          CupertinoPageRoute<void>(
+            builder: (_) => PersonScreen(
+              personId: person.id,
+              initialName: person.name,
+            ),
+          ),
+        );
+      },
+      child: SizedBox(
+        width: 104,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 104,
+              height: 132,
+              decoration: BoxDecoration(
+                color: const Color(0xFF141418),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: const Color(0x14FFFFFF),
+                  width: 0.5,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (person.profile.isNotEmpty)
+                    CachedNetworkImage(
+                      imageUrl: person.profile,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 320,
+                      errorWidget: (_, __, ___) => _buildFallback(initials),
+                    )
+                  else
+                    _buildFallback(initials),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              person.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFFFFFFFF),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.none,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              person.role,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFF8E8E93),
+                fontSize: 11,
+                fontWeight: FontWeight.w400,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFallback(String initials) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment.center,
+          radius: 0.8,
+          colors: [Color(0xFF1F1F26), Color(0xFF121216)],
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const Center(
+            child: Icon(
+              CupertinoIcons.person_fill,
+              color: Color(0xFF5A5A66),
+              size: 34,
+            ),
+          ),
+          Positioned(
+            right: 6,
+            bottom: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1C1C22),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: const Color(0x14FFFFFF),
+                  width: 0.5,
+                ),
+              ),
+              child: Text(
+                initials,
+                style: const TextStyle(
+                  color: Color(0xFFFFFFFF),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

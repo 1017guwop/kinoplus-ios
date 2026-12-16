@@ -54,6 +54,7 @@ class UserProfile {
   final String id;
   final String name;
   final int colorIndex;
+  final String? avatarPath;
   final TraktSession? traktSession;
   final List<MediaItem> watchlist;
   final List<MediaItem> favorites;
@@ -65,6 +66,7 @@ class UserProfile {
     required this.id,
     required this.name,
     this.colorIndex = 0,
+    this.avatarPath,
     this.traktSession,
     this.watchlist = const [],
     this.favorites = const [],
@@ -77,6 +79,8 @@ class UserProfile {
     String? id,
     String? name,
     int? colorIndex,
+    String? avatarPath,
+    bool clearAvatar = false,
     TraktSession? traktSession,
     bool clearTrakt = false,
     List<MediaItem>? watchlist,
@@ -89,6 +93,7 @@ class UserProfile {
       id: id ?? this.id,
       name: name ?? this.name,
       colorIndex: colorIndex ?? this.colorIndex,
+      avatarPath: clearAvatar ? null : (avatarPath ?? this.avatarPath),
       traktSession: clearTrakt ? null : (traktSession ?? this.traktSession),
       watchlist: watchlist ?? this.watchlist,
       favorites: favorites ?? this.favorites,
@@ -102,6 +107,8 @@ class UserProfile {
         'id': id,
         'name': name,
         'color_index': colorIndex,
+        if (avatarPath != null && avatarPath!.isNotEmpty)
+          'avatar_path': avatarPath,
         if (traktSession != null) 'trakt_session': traktSession!.toJson(),
         'watchlist': watchlist.map((e) => e.toJson()).toList(),
         'favorites': favorites.map((e) => e.toJson()).toList(),
@@ -138,6 +145,7 @@ class UserProfile {
       id: (json['id'] ?? 'default').toString(),
       name: (json['name'] ?? 'Profil').toString(),
       colorIndex: int.tryParse(json['color_index']?.toString() ?? '0') ?? 0,
+      avatarPath: json['avatar_path']?.toString(),
       traktSession: parseTrakt(json['trakt_session']),
       watchlist: parseList(json['watchlist']),
       favorites: parseList(json['favorites']),

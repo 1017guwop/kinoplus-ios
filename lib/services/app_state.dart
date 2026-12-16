@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import 'csfd_tv_service.dart';
@@ -137,6 +139,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> deleteProfile(String profileId) async {
     if (profiles.length <= 1) return;
+    final target = profiles.firstWhere((p) => p.id == profileId);
+    if (target.avatarPath != null && target.avatarPath!.isNotEmpty) {
+      try {
+        final f = File(target.avatarPath!);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
     profiles = profiles.where((p) => p.id != profileId).toList();
     if (!profiles.any((p) => p.id == activeProfileId)) {
       activeProfileId = profiles.first.id;
@@ -144,6 +153,44 @@ class AppState extends ChangeNotifier {
     }
     await storage.saveProfiles(profiles);
     notifyListeners();
+  }
+
+  Future<void> setProfileAvatar(String profileId, String sourceFilePath) async {
+    try {
+      final docDir = await getApplicationDocumentsDirectory();
+      final ext = sourceFilePath.split('.').last;
+      final targetPath =
+          '${docDir.path}/avatar_${profileId}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      final sourceFile = File(sourceFilePath);
+      if (await sourceFile.exists()) {
+        await sourceFile.copy(targetPath);
+        final current = profiles.firstWhere((p) => p.id == profileId);
+        if (current.avatarPath != null && current.avatarPath!.isNotEmpty) {
+          try {
+            final oldF = File(current.avatarPath!);
+            if (await oldF.exists()) await oldF.delete();
+          } catch (_) {}
+        }
+        await _updateProfileById(
+          profileId,
+          (p) => p.copyWith(avatarPath: targetPath),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> removeProfileAvatar(String profileId) async {
+    try {
+      final current = profiles.firstWhere((p) => p.id == profileId);
+      if (current.avatarPath != null && current.avatarPath!.isNotEmpty) {
+        final oldF = File(current.avatarPath!);
+        if (await oldF.exists()) await oldF.delete();
+      }
+      await _updateProfileById(
+        profileId,
+        (p) => p.copyWith(clearAvatar: true),
+      );
+    } catch (_) {}
   }
 
   Future<void> updateSettings(
