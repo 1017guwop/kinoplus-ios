@@ -28,26 +28,26 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  static const List<_GenreTile> _genreTiles = [
-    _GenreTile(28, 'Akční', [Color(0xFF2B0B0E), Color(0xFF141418)],
+  static final List<_GenreTile> _genreTiles = [
+    _GenreTile(28, 'Akční', [const Color(0xFF2B0B0E), const Color(0xFF141418)],
         CupertinoIcons.flame_fill),
-    _GenreTile(878, 'Sci-Fi', [Color(0xFF0B1B38), Color(0xFF141418)],
+    _GenreTile(878, 'Sci-Fi', [const Color(0xFF0B1B38), const Color(0xFF141418)],
         CupertinoIcons.sparkles),
-    _GenreTile(35, 'Komedie', [Color(0xFF332008), Color(0xFF141418)],
+    _GenreTile(35, 'Komedie', [const Color(0xFF332008), const Color(0xFF141418)],
         CupertinoIcons.smiley_fill),
-    _GenreTile(27, 'Horory', [Color(0xFF260D33), Color(0xFF141418)],
+    _GenreTile(27, 'Horory', [const Color(0xFF260D33), const Color(0xFF141418)],
         CupertinoIcons.moon_stars_fill),
-    _GenreTile(53, 'Thrillery', [Color(0xFF0A2626), Color(0xFF141418)],
+    _GenreTile(53, 'Thrillery', [const Color(0xFF0A2626), const Color(0xFF141418)],
         CupertinoIcons.eye_fill),
-    _GenreTile(16, 'Animované', [Color(0xFF330D22), Color(0xFF141418)],
+    _GenreTile(16, 'Animované', [const Color(0xFF330D22), const Color(0xFF141418)],
         CupertinoIcons.wand_stars),
-    _GenreTile(80, 'Krimi', [Color(0xFF1E242B), Color(0xFF141418)],
+    _GenreTile(80, 'Krimi', [const Color(0xFF1E242B), const Color(0xFF141418)],
         CupertinoIcons.shield_lefthalf_fill),
-    _GenreTile(12, 'Dobrodružné', [Color(0xFF0D2916), Color(0xFF141418)],
+    _GenreTile(12, 'Dobrodružné', [const Color(0xFF0D2916), const Color(0xFF141418)],
         CupertinoIcons.compass_fill),
-    _GenreTile(14, 'Fantasy', [Color(0xFF22113B), Color(0xFF141418)],
+    _GenreTile(14, 'Fantasy', [const Color(0xFF22113B), const Color(0xFF141418)],
         CupertinoIcons.bolt_fill),
-    _GenreTile(10749, 'Romantické', [Color(0xFF360D1A), Color(0xFF141418)],
+    _GenreTile(10749, 'Romantické', [const Color(0xFF360D1A), const Color(0xFF141418)],
         CupertinoIcons.heart_fill),
   ];
 
@@ -223,19 +223,6 @@ class _SearchScreenState extends State<SearchScreen> {
     if (mounted) setState(() {});
   }
 
-  void _clearSearch() {
-    _debounce?.cancel();
-    HapticFeedback.lightImpact();
-    _ctrl.clear();
-    setState(() {
-      _activeGenre = null;
-      _mediaResults = [];
-      _peopleResults = [];
-      _error = null;
-      _hasNext = false;
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
@@ -253,7 +240,6 @@ class _SearchScreenState extends State<SearchScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Horní lišta s vyhledávacím polem a ProfileHeaderActions vpravo
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
               child: Row(
@@ -287,7 +273,6 @@ class _SearchScreenState extends State<SearchScreen> {
                 ],
               ),
             ),
-
             if (_activeGenre != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -344,9 +329,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   ],
                 ),
               ),
-
             const SizedBox(height: 10),
-
             Expanded(
               child: _buildBody(appState, hasResults, posterCols, bottomPad),
             ),
@@ -530,7 +513,6 @@ class _SearchScreenState extends State<SearchScreen> {
       physics: const BouncingScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
       children: [
-        // Historie vyhledávání (pokud existuje)
         if (appState.searchHistory.isNotEmpty) ...[
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -616,7 +598,7 @@ class _SearchScreenState extends State<SearchScreen> {
           const SizedBox(height: 20),
         ],
 
-        // 1. SEKCE: „Právě nejhledanější“ (kompaktní karty 150 × 85 px se skutečným TMDB backdropem)
+        // 1. SEKCE: „Právě nejhledanější“
         if (trending.isNotEmpty) ...[
           const Text(
             'Právě nejhledanější',
@@ -677,7 +659,6 @@ class _SearchScreenState extends State<SearchScreen> {
                           )
                         else
                           Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
-                        // Spodní tmavý gradient pro čitelnost
                         Container(
                           decoration: const BoxDecoration(
                             gradient: LinearGradient(
@@ -717,7 +698,7 @@ class _SearchScreenState extends State<SearchScreen> {
           const SizedBox(height: 24),
         ],
 
-        // 2. SEKCE: „Procházet žánry“ (2-sloupcový GridView, poměr 1.85, velká ikona v rohu)
+        // 2. SEKCE: „Procházet žánry“
         const Text(
           'Procházet žánry',
           style: TextStyle(

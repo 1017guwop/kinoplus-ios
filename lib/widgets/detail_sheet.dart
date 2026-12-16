@@ -1,5 +1,7 @@
+import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
@@ -125,33 +127,36 @@ class _TitleDetailModalRouteState extends State<_TitleDetailModalRoute> {
               borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification is OverscrollNotification && notification.overscroll < 0) {
-                  setState(() {
-                    _isDragging = true;
-                    _dragOffsetY = (_dragOffsetY - notification.overscroll * 0.6).clamp(0.0, 400.0);
-                  });
-                } else if (notification is ScrollEndNotification && _dragOffsetY > 0) {
-                  if (_dragOffsetY > 110.0) {
-                    HapticFeedback.lightImpact();
-                    Navigator.of(context).pop();
-                  } else {
+            child: Material(
+              type: MaterialType.transparency,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification is OverscrollNotification && notification.overscroll < 0) {
                     setState(() {
-                      _dragOffsetY = 0.0;
-                      _isDragging = false;
+                      _isDragging = true;
+                      _dragOffsetY = (_dragOffsetY - notification.overscroll * 0.6).clamp(0.0, 400.0);
                     });
+                  } else if (notification is ScrollEndNotification && _dragOffsetY > 0) {
+                    if (_dragOffsetY > 110.0) {
+                      HapticFeedback.lightImpact();
+                      Navigator.of(context).pop();
+                    } else {
+                      setState(() {
+                        _dragOffsetY = 0.0;
+                        _isDragging = false;
+                      });
+                    }
                   }
-                }
-                return false;
-              },
-              child: _TitleDetailSheetBody(
-                mediaType: widget.mediaType,
-                tmdbId: widget.tmdbId,
-                fallback: widget.fallback,
-                heroTag: widget.heroTag,
-                onHeaderDragUpdate: _onVerticalDragUpdate,
-                onHeaderDragEnd: _onVerticalDragEnd,
+                  return false;
+                },
+                child: _TitleDetailSheetBody(
+                  mediaType: widget.mediaType,
+                  tmdbId: widget.tmdbId,
+                  fallback: widget.fallback,
+                  heroTag: widget.heroTag,
+                  onHeaderDragUpdate: _onVerticalDragUpdate,
+                  onHeaderDragEnd: _onVerticalDragEnd,
+                ),
               ),
             ),
           ),
@@ -520,7 +525,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 1. Hlavní bílé tlačítko ▶ Přehrát (výška 48 px, BorderRadius 12, černý text)
+                  // 1. Hlavní bílé tlačítko ▶ Přehrát
                   LiquidGlassPressable(
                     pressedScale: 0.96,
                     onTap: _openStreamsMain,
@@ -554,7 +559,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                   ),
                   const SizedBox(height: 10),
 
-                  // 2. Tři Liquid Glass tlačítka v jednom Row (výška 44 px, mezera 10 px)
+                  // 2. Tři Liquid Glass tlačítka
                   SizedBox(
                     height: 44,
                     child: Row(
@@ -622,15 +627,16 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                 );
                               },
                               haptic: false,
-                              child: const LiquidGlassContainer(
+                              child: LiquidGlassContainer(
                                 borderRadius: 12,
                                 blurSigma: 20,
-                                tintColor: Color(0x5616161C),
-                                shadows: [],
-                                padding: EdgeInsets.symmetric(vertical: 10),
+                                tintColor: const Color(0x5616161C),
+                                shadows: const [],
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
+                                  children: const [
                                     Icon(CupertinoIcons.film,
                                         color: Color(0xFFFFFFFF), size: 17),
                                     SizedBox(width: 5),
@@ -656,15 +662,15 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             pressedScale: 0.95,
                             onTap: _openStreamsMain,
                             haptic: false,
-                            child: const LiquidGlassContainer(
+                            child: LiquidGlassContainer(
                               borderRadius: 12,
                               blurSigma: 20,
-                              tintColor: Color(0x5616161C),
-                              shadows: [],
-                              padding: EdgeInsets.symmetric(vertical: 10),
+                              tintColor: const Color(0x5616161C),
+                              shadows: const [],
+                              padding: const EdgeInsets.symmetric(vertical: 10),
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
+                                children: const [
                                   Icon(CupertinoIcons.layers,
                                       color: Color(0xFFFFFFFF), size: 17),
                                   SizedBox(width: 5),
@@ -686,7 +692,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   if (item.overview.isNotEmpty)
                     Text(
                       item.overview,
@@ -894,7 +900,6 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     ),
                   ],
 
-                  // Nové karty „Obsazení a tvůrci“ (104 × 132 px s TMDB fotkou nebo tmavým gradientem a iniciálami)
                   if (_detail != null &&
                       (_detail!.cast.isNotEmpty ||
                           _detail!.crew.isNotEmpty)) ...[

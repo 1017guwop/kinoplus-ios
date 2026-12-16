@@ -11,6 +11,7 @@ import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
 import '../widgets/profile_header_actions.dart';
 import '../widgets/stream_sheet.dart';
+import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback onOpenSearchTab;
@@ -250,7 +251,6 @@ class _HomeScreenState extends State<HomeScreen> {
           else
             _buildFilteredBody(appState, topPad, bottomPad),
 
-          // Jemný horní stín pro čitelnost
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
@@ -276,7 +276,6 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // Plovoucí horní lišta (Logo / Zpět + ProfileHeaderActions)
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,

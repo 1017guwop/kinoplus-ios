@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -262,7 +263,6 @@ class SettingsScreen extends StatelessWidget {
             (bottomPad > 0.0 ? bottomPad : 20.0) + 24.0,
           ),
           children: [
-            // 1. Horní horizontální řada všech profilů
             SizedBox(
               height: 98,
               child: ListView.separated(
@@ -284,10 +284,7 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
             ),
-
             const SizedBox(height: 12),
-
-            // Tlačítko Spravovat profily
             CupertinoButton(
               color: const Color(0xFF1C1C22),
               borderRadius: BorderRadius.circular(12),
@@ -311,10 +308,7 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
             ),
-
             const SizedBox(height: 28),
-
-            // 2. Nadpis a dlaždice Nastavení
             const Padding(
               padding: EdgeInsets.only(left: 4, bottom: 10),
               child: Text(
@@ -328,7 +322,6 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
             ),
-
             Container(
               decoration: BoxDecoration(
                 color: const Color(0xFF141418),
@@ -390,10 +383,6 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 }
-
-// =============================================================================
-// PODOBRAZOVKA: NASTAVENÍ ÚČTU
-// =============================================================================
 
 class AccountSettingsScreen extends StatefulWidget {
   const AccountSettingsScreen({super.key});
@@ -797,7 +786,6 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
             (bottomPad > 0.0 ? bottomPad : 20.0) + 32.0,
           ),
           children: [
-            // 1. TRAKT.TV (Individuální pro aktivní profil)
             _groupHeader(
                 'TRAKT.TV (INDIVIDUÁLNÍ PRO: ${prof.name.toUpperCase()})'),
             _sectionCard([
@@ -959,7 +947,6 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 2. TMDB METADATA (Sdílené pro všechny profily, výchozí uzamčené)
             _groupHeader('TMDB METADATA (SDÍLENÉ)'),
             _sectionCard([
               _labeledInput(
@@ -991,7 +978,6 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 3. WEBSHARE.CZ (Sdílené)
             _groupHeader('WEBSHARE.CZ (SDÍLENÉ)'),
             _sectionCard([
               Row(
@@ -1054,7 +1040,6 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 4. PŘEHRAJ.TO (Sdílené)
             _groupHeader('PŘEHRAJ.TO (SDÍLENÉ)'),
             _sectionCard([
               Row(
@@ -1117,7 +1102,6 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 5. TITULKY.COM (Sdílené)
             _groupHeader('TITULKY.COM (SDÍLENÉ)'),
             _sectionCard([
               _labeledInput(
@@ -1177,10 +1161,6 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
     );
   }
 }
-
-// =============================================================================
-// PODOBRAZOVKA: NASTAVENÍ APLIKACE
-// =============================================================================
 
 class AppSettingsScreen extends StatefulWidget {
   const AppSettingsScreen({super.key});
@@ -1445,7 +1425,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             (bottomPad > 0.0 ? bottomPad : 20.0) + 32.0,
           ),
           children: [
-            // 1. JAZYK A ZVUK
             _groupHeader('JAZYK A ZVUK'),
             _sectionCard([
               _pickerRow(
@@ -1472,7 +1451,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 2. KVALITA A ZDROJE
             _groupHeader('KVALITA A ZDROJE'),
             _sectionCard([
               _pickerRow(
@@ -1509,7 +1487,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 3. TITULKY
             _groupHeader('TITULKY'),
             _sectionCard([
               _switchRow(
@@ -1549,7 +1526,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ]),
 
             const SizedBox(height: 20),
-            // 4. CHOVÁNÍ PŘEHRÁVAČE A VZHLED
             _groupHeader('CHOVÁNÍ PŘEHRÁVAČE A VZHLED'),
             _sectionCard([
               _switchRow(
