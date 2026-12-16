@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui';
 import 'package:audio_session/audio_session.dart';
 import 'package:ffmpeg_kit_extended_flutter/ffmpeg_kit_extended_flutter.dart';
 import 'package:flutter/cupertino.dart';
@@ -340,7 +339,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
-      if (_isSystemPipActive || _handedOffToInAppPip) return;
+      if (_isSystemPipActive ||
+          _handedOffToInAppPip ||
+          !_appState.settings.autoPipOnBackground) {
+        return;
+      }
       if (_pipSupported && _isPlaying) {
         final pos = _positionNotifier.value;
         _player.pause();
@@ -381,6 +384,32 @@ class _PlayerScreenState extends State<PlayerScreen>
       await prefs.setInt(_kSubColorKey, _subColorIdx);
       await prefs.setInt(_kSubBgKey, _subBgMode.index);
     } catch (_) {}
+  }
+
+  void _applyAppSettingsDefaults(AppSettings s) {
+    if (widget.existingPip == null) {
+      _volume = switch (s.dialogueBoost) {
+        1 => 140.0,
+        2 => 180.0,
+        _ => 100.0,
+      };
+      _subFontSize = switch (s.subFontSizePreset) {
+        0 => 18.0,
+        2 => 30.0,
+        3 => 36.0,
+        _ => 24.0,
+      };
+      if (s.subStylePreset == 1) {
+        _subColorIdx = 1;
+        _subBgMode = _SubBgMode.shadow;
+      } else if (s.subStylePreset == 2) {
+        _subColorIdx = 0;
+        _subBgMode = _SubBgMode.solid;
+      } else {
+        _subColorIdx = 0;
+        _subBgMode = _SubBgMode.shadow;
+      }
+    }
   }
 
   void _updateNextEpisodeCountdown(Duration pos) {
@@ -504,14 +533,15 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       });
 
+      final autoPip = _appState.settings.autoPipOnBackground;
       if (_isDirectAvPlayerStream) {
         await _nativePip.initialize(widget.resolved.url);
-        await _nativePip.setAutoPipEnabled(true);
+        await _nativePip.setAutoPipEnabled(autoPip);
       } else {
         await _prepareLocalMkvServer();
         if (_localRemuxBaseUrl != null && mounted) {
           await _nativePip.initialize('$_localRemuxBaseUrl?t=0');
-          await _nativePip.setAutoPipEnabled(true);
+          await _nativePip.setAutoPipEnabled(autoPip);
         }
       }
     } catch (_) {
@@ -546,6 +576,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _initPlayback() async {
     if (!mounted) return;
     _appState = AppStateScope.of(context);
+    _applyAppSettingsDefaults(_appState.settings);
     unawaited(_ensureAudioSessionPlayback());
     _attachSystemNowPlaying();
 
@@ -624,6 +655,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         _saveLocalProgress();
         if (_sleepAtEpisodeEnd) {
           Navigator.of(context).pop();
+        } else if (_appState.settings.autoPlayNextEpisode &&
+            _nextEpisode != null) {
+          _goToNextEpisode();
         }
       }
     }));
@@ -639,7 +673,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
       if (!mounted) return;
       await _player.setVolume(_volume);
-      unawaited(_loadExternalSubtitles());
+      if (_appState.settings.autoSubtitlesForeign) {
+        unawaited(_loadExternalSubtitles());
+      }
       unawaited(_checkTraktResumeProgress());
     }
 
@@ -688,7 +724,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
 
-    if (_appState.settings.subtitleMode != 2) {
+    if (_appState.settings.autoSubtitlesForeign &&
+        _appState.settings.subtitleMode != 2) {
       for (final s in tracks.subtitle) {
         if (s.id == 'no' || s.id == 'auto') continue;
         final meta = '${s.language ?? ''} ${s.title ?? ''}'.toLowerCase();
@@ -899,7 +936,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     if (_pipSupported) {
       try {
-        await _nativePip.setAutoPipEnabled(true);
+        await _nativePip
+            .setAutoPipEnabled(_appState.settings.autoPipOnBackground);
       } catch (_) {}
     }
 
@@ -1042,6 +1080,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _toggleZoomPreset() {
+    if (!_appState.settings.enablePinchToZoom) return;
     HapticFeedback.selectionClick();
     final next = _videoScale > 1.08 ? 1.0 : 1.28;
     setState(() => _videoScale = next);
@@ -1107,7 +1146,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_isLocked || _isSystemPipActive) return;
     final size = MediaQuery.of(context).size;
 
-    if (details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) {
+    if ((details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) &&
+        _appState.settings.enablePinchToZoom) {
       final nextScale =
           (_pinchStartScale * details.scale).clamp(1.0, 1.35).toDouble();
       setState(() {
@@ -1351,6 +1391,23 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _openAudioAndSubtitleSheet() {
     _hudTimer?.cancel();
+
+    final baseName = widget.ctx.titleOrig.isNotEmpty
+        ? widget.ctx.titleOrig
+        : widget.ctx.titleCs;
+    final defaultQuery = (widget.ctx.mediaType == 'tv' &&
+            widget.ctx.season != null &&
+            widget.ctx.episode != null)
+        ? '$baseName S${widget.ctx.season.toString().padLeft(2, '0')}E${widget.ctx.episode.toString().padLeft(2, '0')}'
+        : baseName;
+
+    final titulkyQueryCtrl = TextEditingController(text: defaultQuery);
+    bool showTitulkySearch = false;
+    bool searchingTitulky = false;
+    String? titulkyError;
+    String? downloadingTitulkyId;
+    List<TitulkyItem> titulkyResults = [];
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1362,6 +1419,71 @@ class _PlayerScreenState extends State<PlayerScreen>
         builder: (ctx, setModalState) {
           final isLandscape =
               MediaQuery.of(ctx).orientation == Orientation.landscape;
+
+          Future<void> runTitulkySearch() async {
+            final q = titulkyQueryCtrl.text.trim();
+            if (q.isEmpty) return;
+            setModalState(() {
+              searchingTitulky = true;
+              titulkyError = null;
+            });
+            try {
+              final res = await _appState.titulky.searchSubtitles(
+                _appState.settings,
+                q,
+                season: widget.ctx.season,
+                episode: widget.ctx.episode,
+              );
+              if (!ctx.mounted) return;
+              setModalState(() {
+                titulkyResults = res;
+                searchingTitulky = false;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() {
+                titulkyError = e.toString().replaceFirst('Exception: ', '');
+                searchingTitulky = false;
+              });
+            }
+          }
+
+          Future<void> activateTitulkyItem(TitulkyItem item) async {
+            if (downloadingTitulkyId != null) return;
+            HapticFeedback.mediumImpact();
+            setModalState(() {
+              downloadingTitulkyId = item.id;
+              titulkyError = null;
+            });
+            try {
+              final localPath = await _appState.titulky.downloadAndSaveSubtitle(
+                _appState.settings,
+                item,
+              );
+              if (!mounted) return;
+              await _player.setSubtitleTrack(
+                SubtitleTrack.uri(
+                  Uri.file(localPath).toString(),
+                  title: 'Titulky.com • ${item.title}',
+                  language: item.language.toLowerCase(),
+                ),
+              );
+              if (!ctx.mounted) return;
+              Navigator.of(ctx).pop();
+              if (mounted) {
+                NetflixTheme.showIosToast(
+                  context,
+                  'Titulky aktivovány: ${item.title}',
+                );
+              }
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() {
+                downloadingTitulkyId = null;
+                titulkyError = e.toString().replaceFirst('Exception: ', '');
+              });
+            }
+          }
 
           Widget pillBtn(String label, bool active, VoidCallback onTap) {
             return LiquidGlassPill(
@@ -1540,6 +1662,239 @@ class _PlayerScreenState extends State<PlayerScreen>
                   onTap: () => _player.setSubtitleTrack(tr),
                 );
               }),
+              const SizedBox(height: 10),
+              // Tlačítko a inline panel pro Titulky.com
+              LiquidGlassPressable(
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  final nextShow = !showTitulkySearch;
+                  setModalState(() => showTitulkySearch = nextShow);
+                  if (nextShow && titulkyResults.isEmpty && !searchingTitulky) {
+                    runTitulkySearch();
+                  }
+                },
+                haptic: false,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: showTitulkySearch
+                        ? NetflixTheme.iosBlue.withValues(alpha: 0.16)
+                        : NetflixTheme.bgElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: showTitulkySearch
+                          ? NetflixTheme.iosBlue.withValues(alpha: 0.45)
+                          : NetflixTheme.borderSubtle,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(CupertinoIcons.cloud_download_fill,
+                          color: NetflixTheme.iosBlue, size: 17),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Hledat titulky na Titulky.com',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (showTitulkySearch) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: NetflixTheme.bgElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                        color: NetflixTheme.borderSubtle, width: 0.7),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: CupertinoTextField(
+                              controller: titulkyQueryCtrl,
+                              textInputAction: TextInputAction.search,
+                              placeholder: 'Název filmu nebo seriálu...',
+                              placeholderStyle: const TextStyle(
+                                color: NetflixTheme.textMuted,
+                                fontSize: 13,
+                              ),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: NetflixTheme.bgDeep,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              onSubmitted: (_) => runTitulkySearch(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: searchingTitulky ? null : runTitulkySearch,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 13, vertical: 9.5),
+                              decoration: BoxDecoration(
+                                color: NetflixTheme.iosBlue,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: const Icon(CupertinoIcons.search,
+                                  color: Colors.white, size: 17),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (titulkyError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          titulkyError!,
+                          style: const TextStyle(
+                            color: NetflixTheme.netflixRed,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      if (searchingTitulky)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 14),
+                          child: Center(child: CupertinoActivityIndicator()),
+                        )
+                      else if (titulkyResults.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'Nebyly nalezeny žádné titulky. Zkuste upravit název.',
+                            style: TextStyle(
+                              color: NetflixTheme.textMuted,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        )
+                      else
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 220),
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            physics: const BouncingScrollPhysics(),
+                            itemCount: titulkyResults.length,
+                            separatorBuilder: (_, __) => Divider(
+                              height: 1,
+                              color: Colors.white.withValues(alpha: 0.06),
+                            ),
+                            itemBuilder: (_, idx) {
+                              final item = titulkyResults[idx];
+                              final isBusy = downloadingTitulkyId == item.id;
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => activateTitulkyItem(item),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 9),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: item.language == 'SK'
+                                              ? const Color(0xE6164E63)
+                                              : const Color(0xE614532D),
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          item.language,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 9),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              item.releaseName.isNotEmpty
+                                                  ? item.releaseName
+                                                  : item.title,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            if (item.downloads.isNotEmpty ||
+                                                item.author.isNotEmpty)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    top: 2),
+                                                child: Text(
+                                                  [
+                                                    if (item.downloads
+                                                        .isNotEmpty)
+                                                      '↓ ${item.downloads}',
+                                                    if (item.author.isNotEmpty)
+                                                      'Autor: ${item.author}',
+                                                  ].join(' • '),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color:
+                                                        NetflixTheme.textMuted,
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      if (isBusy)
+                                        const CupertinoActivityIndicator(
+                                            radius: 9)
+                                      else
+                                        const Icon(
+                                          CupertinoIcons.arrow_down_circle,
+                                          color: NetflixTheme.iosBlue,
+                                          size: 19,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               const Divider(height: 24),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1648,7 +2003,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           return SafeArea(
             child: SizedBox(
               height: MediaQuery.of(ctx).size.height *
-                  (isLandscape ? 0.88 : 0.82),
+                  (isLandscape ? 0.88 : 0.84),
               child: Column(
                 children: [
                   Container(
@@ -1673,7 +2028,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                             color: Colors.white,
                           ),
                         ),
-                        LiquidGlassLensButton(
+                        LiquidGlassIconButton(
                           icon: CupertinoIcons.xmark,
                           size: 32,
                           iconSize: 15,
@@ -1733,6 +2088,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         },
       ),
     ).whenComplete(() {
+      titulkyQueryCtrl.dispose();
       if (mounted && _showControls) _resetHudTimer();
     });
   }
@@ -1787,7 +2143,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           color: Colors.white,
                         ),
                       ),
-                      LiquidGlassLensButton(
+                      LiquidGlassIconButton(
                         icon: CupertinoIcons.xmark,
                         size: 32,
                         iconSize: 15,
@@ -1979,7 +2335,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   const SizedBox(height: 22),
                   LiquidGlassPressable(
                     onTap: _returnFromSystemPipToFullscreen,
-                    pressedScale: 0.95,
+                    pressedScale: 1.04,
                     haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -2113,7 +2469,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.78),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: Colors.white24),
                     ),
                     child: const Text(
                       'Rychlost 2.0x ▶▶',
@@ -2149,7 +2504,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.74),
                         shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white24, width: 1),
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -2194,7 +2548,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.84),
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: Colors.white12),
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -2242,7 +2595,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.82),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white12),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2295,8 +2647,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               child: IgnorePointer(
                 child: LiquidGlassContainer(
                   borderRadius: 999,
-                  blurSigma: 20,
-                  tintColor: const Color(0x7516161E),
                   shadows: const [],
                   padding: const EdgeInsets.symmetric(
                       horizontal: 18, vertical: 10),
@@ -2315,6 +2665,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           color: Colors.white,
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
+                          decoration: TextDecoration.none,
                         ),
                       ),
                     ],
@@ -2332,7 +2683,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.82),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Colors.white24),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2404,7 +2754,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: Row(
                       children: [
-                        LiquidGlassLensButton(
+                        LiquidGlassIconButton(
                           icon: CupertinoIcons.chevron_back,
                           size: 34,
                           iconSize: 18,
@@ -2438,21 +2788,21 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ],
                           ),
                         ),
-                        LiquidGlassLensButton(
+                        LiquidGlassIconButton(
                           icon: CupertinoIcons.rectangle_on_rectangle,
                           size: 34,
                           iconSize: 16,
                           onTap: _handlePipButton,
                         ),
                         const SizedBox(width: 6),
-                        LiquidGlassLensButton(
+                        LiquidGlassIconButton(
                           icon: Icons.airplay_rounded,
                           size: 34,
                           iconSize: 17,
                           onTap: _handleAirPlayButton,
                         ),
                         const SizedBox(width: 6),
-                        LiquidGlassLensButton(
+                        LiquidGlassIconButton(
                           icon: CupertinoIcons.lock_open,
                           size: 34,
                           iconSize: 16,
@@ -2465,7 +2815,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           },
                         ),
                         const SizedBox(width: 6),
-                        LiquidGlassLensButton(
+                        LiquidGlassIconButton(
                           icon: CupertinoIcons.layers,
                           size: 34,
                           iconSize: 16,
@@ -2493,14 +2843,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    LiquidGlassLensButton(
+                    LiquidGlassIconButton(
                       icon: CupertinoIcons.gobackward_10,
                       size: 48,
                       iconSize: 24,
                       onTap: () => _seekRelative(-10, showRipple: true),
                     ),
                     const SizedBox(width: 28),
-                    LiquidGlassLensButton(
+                    LiquidGlassIconButton(
                       icon: _isPlaying
                           ? CupertinoIcons.pause_fill
                           : CupertinoIcons.play_fill,
@@ -2513,7 +2863,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       },
                     ),
                     const SizedBox(width: 28),
-                    LiquidGlassLensButton(
+                    LiquidGlassIconButton(
                       icon: CupertinoIcons.goforward_10,
                       size: 48,
                       iconSize: 24,
@@ -2647,12 +2997,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 ),
                               ],
                             ),
-                            LiquidGlassPill(
-                              label: _videoScale > 1.08 ? 'Vyplnit' : 'Originál',
-                              icon: CupertinoIcons.arrow_up_left_arrow_down_right,
-                              active: _videoScale > 1.08,
-                              onTap: _toggleZoomPreset,
-                            ),
+                            if (_appState.settings.enablePinchToZoom)
+                              LiquidGlassPill(
+                                label:
+                                    _videoScale > 1.08 ? 'Vyplnit' : 'Originál',
+                                icon: CupertinoIcons
+                                    .arrow_up_left_arrow_down_right,
+                                active: _videoScale > 1.08,
+                                onTap: _toggleZoomPreset,
+                              ),
                           ],
                         ),
                       ],
@@ -2672,14 +3025,21 @@ class _PlayerScreenState extends State<PlayerScreen>
               child: SafeArea(
                 child: LiquidGlassPressable(
                   onTap: _goToNextEpisode,
-                  pressedScale: 0.94,
-                  child: LiquidGlassContainer(
-                    borderRadius: 14,
-                    blurSigma: 24,
-                    activeHighlight: true,
-                    tintColor: Colors.white.withValues(alpha: 0.92),
+                  pressedScale: 1.05,
+                  child: Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.4),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -2707,7 +3067,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               top: 22,
               left: 22,
               child: SafeArea(
-                child: LiquidGlassLensButton(
+                child: LiquidGlassIconButton(
                   icon: CupertinoIcons.lock_fill,
                   label: 'Odemknout',
                   iconSize: 15,

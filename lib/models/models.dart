@@ -3,6 +3,7 @@ import 'dart:convert';
 const String kDefaultDeviceUuid = 'a7b8c9d0-4e5f-4a1b-9c2d-8e7f6a5b4c3d';
 const String kDefaultTraktClientId =
     'jDqTydgrO1NtN2py17wi8Ng4kcIEiCEHfwXEP0QBb_Q';
+const String kDefaultTmdbApiKey = 'e426c5230d29359f992fd42737103915';
 
 class VodInfo {
   final bool isOnVod;
@@ -49,21 +50,154 @@ class VodInfo {
   }
 }
 
+class UserProfile {
+  final String id;
+  final String name;
+  final int colorIndex;
+  final TraktSession? traktSession;
+  final List<MediaItem> watchlist;
+  final List<MediaItem> favorites;
+  final List<MediaItem> history;
+  final Set<String> watchedKeys;
+  final Set<String> watchedEpisodes;
+
+  const UserProfile({
+    required this.id,
+    required this.name,
+    this.colorIndex = 0,
+    this.traktSession,
+    this.watchlist = const [],
+    this.favorites = const [],
+    this.history = const [],
+    this.watchedKeys = const {},
+    this.watchedEpisodes = const {},
+  });
+
+  UserProfile copyWith({
+    String? id,
+    String? name,
+    int? colorIndex,
+    TraktSession? traktSession,
+    bool clearTrakt = false,
+    List<MediaItem>? watchlist,
+    List<MediaItem>? favorites,
+    List<MediaItem>? history,
+    Set<String>? watchedKeys,
+    Set<String>? watchedEpisodes,
+  }) {
+    return UserProfile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      colorIndex: colorIndex ?? this.colorIndex,
+      traktSession: clearTrakt ? null : (traktSession ?? this.traktSession),
+      watchlist: watchlist ?? this.watchlist,
+      favorites: favorites ?? this.favorites,
+      history: history ?? this.history,
+      watchedKeys: watchedKeys ?? this.watchedKeys,
+      watchedEpisodes: watchedEpisodes ?? this.watchedEpisodes,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'color_index': colorIndex,
+        if (traktSession != null) 'trakt_session': traktSession!.toJson(),
+        'watchlist': watchlist.map((e) => e.toJson()).toList(),
+        'favorites': favorites.map((e) => e.toJson()).toList(),
+        'history': history.map((e) => e.toJson()).toList(),
+        'watched_keys': watchedKeys.toList(),
+        'watched_episodes': watchedEpisodes.toList(),
+      };
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    List<MediaItem> parseList(dynamic raw) {
+      if (raw is List) {
+        return raw
+            .whereType<Map<String, dynamic>>()
+            .map(MediaItem.fromJson)
+            .toList();
+      }
+      return [];
+    }
+
+    TraktSession? parseTrakt(dynamic raw) {
+      if (raw is Map<String, dynamic> &&
+          (raw['access_token'] ?? '').toString().isNotEmpty) {
+        return TraktSession.fromJson(raw);
+      }
+      if (raw is Map && (raw['access_token'] ?? '').toString().isNotEmpty) {
+        return TraktSession.fromJson(
+          raw.map((k, v) => MapEntry(k.toString(), v)),
+        );
+      }
+      return null;
+    }
+
+    return UserProfile(
+      id: (json['id'] ?? 'default').toString(),
+      name: (json['name'] ?? 'Profil').toString(),
+      colorIndex: int.tryParse(json['color_index']?.toString() ?? '0') ?? 0,
+      traktSession: parseTrakt(json['trakt_session']),
+      watchlist: parseList(json['watchlist']),
+      favorites: parseList(json['favorites']),
+      history: parseList(json['history']),
+      watchedKeys: List<String>.from((json['watched_keys'] ?? const []) as List)
+          .toSet(),
+      watchedEpisodes:
+          List<String>.from((json['watched_episodes'] ?? const []) as List)
+              .toSet(),
+    );
+  }
+}
+
+class TitulkyItem {
+  final String id;
+  final String title;
+  final String releaseName;
+  final String downloads;
+  final String author;
+  final String language;
+  final String detailUrl;
+
+  const TitulkyItem({
+    required this.id,
+    required this.title,
+    this.releaseName = '',
+    this.downloads = '',
+    this.author = '',
+    this.language = 'CZ',
+    required this.detailUrl,
+  });
+}
+
 class AppSettings {
   final String tmdbApiKey;
+  final bool webshareEnabled;
   final String webshareUsername;
   final String websharePassword;
   final bool prehrajtoEnabled;
   final String prehrajtoEmail;
   final String prehrajtoPassword;
+  final String titulkyUsername;
+  final String titulkyPassword;
   final int preferredLanguage; // 0 = CZ, 1 = SK, 2 = Orig
+  final int dialogueBoost; // 0 = Vypnuto, 1 = Střední, 2 = Vysoké
   final int preferredQuality; // 0 = Auto, 1 = 4K, 2 = 1080p, 3 = 720p
+  final bool prioritizePostVod;
+  final bool wifiOnlyOrWarnCellular;
   final bool autoPlayBest;
   final bool filterDovi;
   final bool filterHdr;
   final int subtitleMode; // 0 = Auto foreign, 1 = Always, 2 = Off
+  final bool autoSubtitlesForeign;
+  final int subFontSizePreset; // 0 = Malé, 1 = Střední, 2 = Velké, 3 = Extra
+  final int subStylePreset; // 0 = Bílé stín, 1 = Žluté stín, 2 = Bílé černý box
   final bool preferCzSubs;
   final bool autoBgSubtitles;
+  final bool autoPlayNextEpisode;
+  final bool autoPipOnBackground;
+  final bool enablePinchToZoom;
   final String traktClientId;
   final bool traktScrobble;
   final String mdblistApiKey;
@@ -71,20 +205,32 @@ class AppSettings {
   final String deviceUuid;
 
   const AppSettings({
-    this.tmdbApiKey = '',
+    this.tmdbApiKey = kDefaultTmdbApiKey,
+    this.webshareEnabled = true,
     this.webshareUsername = '',
     this.websharePassword = '',
     this.prehrajtoEnabled = true,
     this.prehrajtoEmail = '',
     this.prehrajtoPassword = '',
+    this.titulkyUsername = '',
+    this.titulkyPassword = '',
     this.preferredLanguage = 0,
+    this.dialogueBoost = 0,
     this.preferredQuality = 0,
+    this.prioritizePostVod = true,
+    this.wifiOnlyOrWarnCellular = false,
     this.autoPlayBest = false,
     this.filterDovi = true,
     this.filterHdr = false,
     this.subtitleMode = 0,
+    this.autoSubtitlesForeign = true,
+    this.subFontSizePreset = 1,
+    this.subStylePreset = 0,
     this.preferCzSubs = true,
     this.autoBgSubtitles = true,
+    this.autoPlayNextEpisode = true,
+    this.autoPipOnBackground = true,
+    this.enablePinchToZoom = true,
     this.traktClientId = '',
     this.traktScrobble = true,
     this.mdblistApiKey = '',
@@ -93,12 +239,17 @@ class AppSettings {
   });
 
   bool get hasWebshareCreds =>
-      webshareUsername.trim().isNotEmpty && websharePassword.isNotEmpty;
+      webshareEnabled &&
+      webshareUsername.trim().isNotEmpty &&
+      websharePassword.isNotEmpty;
 
   bool get hasPrehrajtoCreds =>
       prehrajtoEnabled &&
       prehrajtoEmail.trim().isNotEmpty &&
       prehrajtoPassword.isNotEmpty;
+
+  bool get hasTitulkyCreds =>
+      titulkyUsername.trim().isNotEmpty && titulkyPassword.isNotEmpty;
 
   bool get hasTmdbKey => tmdbApiKey.trim().isNotEmpty;
 
@@ -111,19 +262,31 @@ class AppSettings {
 
   AppSettings copyWith({
     String? tmdbApiKey,
+    bool? webshareEnabled,
     String? webshareUsername,
     String? websharePassword,
     bool? prehrajtoEnabled,
     String? prehrajtoEmail,
     String? prehrajtoPassword,
+    String? titulkyUsername,
+    String? titulkyPassword,
     int? preferredLanguage,
+    int? dialogueBoost,
     int? preferredQuality,
+    bool? prioritizePostVod,
+    bool? wifiOnlyOrWarnCellular,
     bool? autoPlayBest,
     bool? filterDovi,
     bool? filterHdr,
     int? subtitleMode,
+    bool? autoSubtitlesForeign,
+    int? subFontSizePreset,
+    int? subStylePreset,
     bool? preferCzSubs,
     bool? autoBgSubtitles,
+    bool? autoPlayNextEpisode,
+    bool? autoPipOnBackground,
+    bool? enablePinchToZoom,
     String? traktClientId,
     bool? traktScrobble,
     String? mdblistApiKey,
@@ -132,19 +295,32 @@ class AppSettings {
   }) {
     return AppSettings(
       tmdbApiKey: tmdbApiKey ?? this.tmdbApiKey,
+      webshareEnabled: webshareEnabled ?? this.webshareEnabled,
       webshareUsername: webshareUsername ?? this.webshareUsername,
       websharePassword: websharePassword ?? this.websharePassword,
       prehrajtoEnabled: prehrajtoEnabled ?? this.prehrajtoEnabled,
       prehrajtoEmail: prehrajtoEmail ?? this.prehrajtoEmail,
       prehrajtoPassword: prehrajtoPassword ?? this.prehrajtoPassword,
+      titulkyUsername: titulkyUsername ?? this.titulkyUsername,
+      titulkyPassword: titulkyPassword ?? this.titulkyPassword,
       preferredLanguage: preferredLanguage ?? this.preferredLanguage,
+      dialogueBoost: dialogueBoost ?? this.dialogueBoost,
       preferredQuality: preferredQuality ?? this.preferredQuality,
+      prioritizePostVod: prioritizePostVod ?? this.prioritizePostVod,
+      wifiOnlyOrWarnCellular:
+          wifiOnlyOrWarnCellular ?? this.wifiOnlyOrWarnCellular,
       autoPlayBest: autoPlayBest ?? this.autoPlayBest,
       filterDovi: filterDovi ?? this.filterDovi,
       filterHdr: filterHdr ?? this.filterHdr,
       subtitleMode: subtitleMode ?? this.subtitleMode,
+      autoSubtitlesForeign: autoSubtitlesForeign ?? this.autoSubtitlesForeign,
+      subFontSizePreset: subFontSizePreset ?? this.subFontSizePreset,
+      subStylePreset: subStylePreset ?? this.subStylePreset,
       preferCzSubs: preferCzSubs ?? this.preferCzSubs,
       autoBgSubtitles: autoBgSubtitles ?? this.autoBgSubtitles,
+      autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
+      autoPipOnBackground: autoPipOnBackground ?? this.autoPipOnBackground,
+      enablePinchToZoom: enablePinchToZoom ?? this.enablePinchToZoom,
       traktClientId: traktClientId ?? this.traktClientId,
       traktScrobble: traktScrobble ?? this.traktScrobble,
       mdblistApiKey: mdblistApiKey ?? this.mdblistApiKey,
@@ -155,19 +331,31 @@ class AppSettings {
 
   Map<String, dynamic> toJson() => {
         'tmdb_api_key': tmdbApiKey,
+        'webshare_enabled': webshareEnabled,
         'webshare_username': webshareUsername,
         'webshare_password': websharePassword,
         'prehrajto_enabled': prehrajtoEnabled,
         'prehrajto_email': prehrajtoEmail,
         'prehrajto_password': prehrajtoPassword,
+        'titulky_username': titulkyUsername,
+        'titulky_password': titulkyPassword,
         'preferred_language': preferredLanguage,
+        'dialogue_boost': dialogueBoost,
         'preferred_quality': preferredQuality,
+        'prioritize_post_vod': prioritizePostVod,
+        'wifi_only_warn': wifiOnlyOrWarnCellular,
         'auto_play_best': autoPlayBest,
         'filter_dovi': filterDovi,
         'filter_hdr': filterHdr,
         'subtitle_mode': subtitleMode,
+        'auto_subtitles_foreign': autoSubtitlesForeign,
+        'sub_font_size_preset': subFontSizePreset,
+        'sub_style_preset': subStylePreset,
         'prefer_cz_subs': preferCzSubs,
         'auto_bg_subtitles': autoBgSubtitles,
+        'auto_play_next_episode': autoPlayNextEpisode,
+        'auto_pip_background': autoPipOnBackground,
+        'enable_pinch_to_zoom': enablePinchToZoom,
         'trakt_client_id': traktClientId,
         'trakt_scrobble': traktScrobble,
         'mdblist_api_key': mdblistApiKey,
@@ -187,21 +375,35 @@ class AppSettings {
       return def;
     }
 
+    final rawTmdb = (json['tmdb_api_key'] ?? '').toString().trim();
+
     return AppSettings(
-      tmdbApiKey: (json['tmdb_api_key'] ?? '').toString(),
+      tmdbApiKey: rawTmdb.isNotEmpty ? rawTmdb : kDefaultTmdbApiKey,
+      webshareEnabled: parseBool(json['webshare_enabled'], true),
       webshareUsername: (json['webshare_username'] ?? '').toString(),
       websharePassword: (json['webshare_password'] ?? '').toString(),
       prehrajtoEnabled: parseBool(json['prehrajto_enabled'], true),
       prehrajtoEmail: (json['prehrajto_email'] ?? '').toString(),
       prehrajtoPassword: (json['prehrajto_password'] ?? '').toString(),
+      titulkyUsername: (json['titulky_username'] ?? '').toString(),
+      titulkyPassword: (json['titulky_password'] ?? '').toString(),
       preferredLanguage: parseInt(json['preferred_language'], 0),
+      dialogueBoost: parseInt(json['dialogue_boost'], 0),
       preferredQuality: parseInt(json['preferred_quality'], 0),
+      prioritizePostVod: parseBool(json['prioritize_post_vod'], true),
+      wifiOnlyOrWarnCellular: parseBool(json['wifi_only_warn'], false),
       autoPlayBest: parseBool(json['auto_play_best'], false),
       filterDovi: parseBool(json['filter_dovi'], true),
       filterHdr: parseBool(json['filter_hdr'], false),
       subtitleMode: parseInt(json['subtitle_mode'], 0),
+      autoSubtitlesForeign: parseBool(json['auto_subtitles_foreign'], true),
+      subFontSizePreset: parseInt(json['sub_font_size_preset'], 1),
+      subStylePreset: parseInt(json['sub_style_preset'], 0),
       preferCzSubs: parseBool(json['prefer_cz_subs'], true),
       autoBgSubtitles: parseBool(json['auto_bg_subtitles'], true),
+      autoPlayNextEpisode: parseBool(json['auto_play_next_episode'], true),
+      autoPipOnBackground: parseBool(json['auto_pip_background'], true),
+      enablePinchToZoom: parseBool(json['enable_pinch_to_zoom'], true),
       traktClientId: (json['trakt_client_id'] ?? '').toString(),
       traktScrobble: parseBool(json['trakt_scrobble'], true),
       mdblistApiKey: (json['mdblist_api_key'] ?? '').toString(),

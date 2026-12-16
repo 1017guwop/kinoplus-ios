@@ -12,6 +12,8 @@ class _MemCacheEntry {
 
 class StorageService {
   static const _kSettings = 'kinoplus_settings_v1';
+  static const _kProfiles = 'kinoplus_profiles_v1';
+  static const _kActiveProfileId = 'kinoplus_active_profile_id_v1';
   static const _kWatchlist = 'kinoplus_watchlist_v1';
   static const _kFavorites = 'kinoplus_favorites_v1';
   static const _kHistory = 'kinoplus_history_v1';
@@ -116,6 +118,51 @@ class StorageService {
 
   Future<void> saveSettings(AppSettings settings) async {
     await _prefs.setString(_kSettings, jsonEncode(settings.toJson()));
+  }
+
+  List<UserProfile> loadProfiles() {
+    final raw = _prefs.getString(_kProfiles);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          final list = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(UserProfile.fromJson)
+              .toList();
+          if (list.isNotEmpty) return list;
+        }
+      } catch (_) {}
+    }
+
+    // Automatická migrace původního jediného profilu při prvním spuštění
+    return [
+      UserProfile(
+        id: 'default',
+        name: 'Hlavní profil',
+        colorIndex: 0,
+        traktSession: loadTraktSession(),
+        watchlist: loadWatchlist(),
+        favorites: loadFavorites(),
+        history: loadHistory(),
+        watchedKeys: loadWatchedKeys(),
+        watchedEpisodes: loadWatchedEpisodes(),
+      ),
+    ];
+  }
+
+  Future<void> saveProfiles(List<UserProfile> profiles) async {
+    await _prefs.setString(
+      _kProfiles,
+      jsonEncode(profiles.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  String loadActiveProfileId() =>
+      _prefs.getString(_kActiveProfileId) ?? 'default';
+
+  Future<void> saveActiveProfileId(String id) async {
+    await _prefs.setString(_kActiveProfileId, id);
   }
 
   List<MediaItem> loadMediaList(String key) {

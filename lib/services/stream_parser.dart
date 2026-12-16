@@ -982,6 +982,7 @@ class StreamParser {
     bool hideHdr = false,
     bool bypassVideoFilters = false,
     String vodDate = '',
+    bool prioritizePostVod = true,
   }) {
     final seenIdents = <String>{};
     final int minSize =
@@ -1047,24 +1048,43 @@ class StreamParser {
     }
 
     final finalList = parsed.isNotEmpty ? parsed : fallbackParsed;
-    finalList.sort(compareStreamsDescending);
+    sortStreams(finalList, prioritizePostVod: prioritizePostVod);
     return finalList;
   }
 
-  static int compareStreamsDescending(StreamItem a, StreamItem b) {
+  static void sortStreams(
+    List<StreamItem> list, {
+    bool prioritizePostVod = true,
+  }) {
+    list.sort((a, b) => compareStreamsDescending(
+          a,
+          b,
+          prioritizePostVod: prioritizePostVod,
+        ));
+  }
+
+  static int compareStreamsDescending(
+    StreamItem a,
+    StreamItem b, {
+    bool prioritizePostVod = true,
+  }) {
     final kA = a.isKinorip ? 0 : 1;
     final kB = b.isKinorip ? 0 : 1;
     if (kA != kB) return kB.compareTo(kA);
 
-    final preA = a.isPreVodSuspect ? 0 : 1;
-    final preB = b.isPreVodSuspect ? 0 : 1;
-    if (preA != preB) return preB.compareTo(preA);
+    if (prioritizePostVod) {
+      final preA = a.isPreVodSuspect ? 0 : 1;
+      final preB = b.isPreVodSuspect ? 0 : 1;
+      if (preA != preB) return preB.compareTo(preA);
+    }
 
     if (a.langRank != b.langRank) return b.langRank.compareTo(a.langRank);
 
-    final postA = a.isPostVodVerified ? 1 : 0;
-    final postB = b.isPostVodVerified ? 1 : 0;
-    if (postA != postB) return postB.compareTo(postA);
+    if (prioritizePostVod) {
+      final postA = a.isPostVodVerified ? 1 : 0;
+      final postB = b.isPostVodVerified ? 1 : 0;
+      if (postA != postB) return postB.compareTo(postA);
+    }
 
     if (a.prefQualityMatch != b.prefQualityMatch) {
       return b.prefQualityMatch.compareTo(a.prefQualityMatch);

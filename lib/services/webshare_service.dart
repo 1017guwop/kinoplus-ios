@@ -473,6 +473,7 @@ class WebshareService {
     int durationSec = 0,
     String vodDate = '',
   }) async {
+    if (!settings.webshareEnabled) return [];
     var token = await ensureToken(settings);
     final queries = StreamParser.buildWebshareSearchQueries(
       titleCs: titleCs,
@@ -547,6 +548,7 @@ class WebshareService {
       hideDovi: settings.filterDovi,
       hideHdr: settings.filterHdr,
       vodDate: vodDate,
+      prioritizePostVod: settings.prioritizePostVod,
     );
   }
 

@@ -4,8 +4,8 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
-/// Skleněný kontejner postavený na reálném Impeller shaderu (`GlassSurface`).
-/// Střed zůstává čirý, lom světla a spekulární okraj probíhá na zakřivených hranách.
+/// Skleněný kontejner postavený na Impeller shaderu (`GlassSurface`)
+/// bez ostrých bílých obrysů – pouze s jemným odleskem shora/zdola.
 class LiquidGlassContainer extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -39,10 +39,12 @@ class LiquidGlassContainer extends StatelessWidget {
       padding: padding ?? EdgeInsets.zero,
       style: effStyle,
       shareBackdrop: shareBackdrop,
+      rim: const Color(0x14FFFFFF),
+      edge: Colors.transparent,
       shadows: shadows ??
           const [
             BoxShadow(
-              color: Color(0x30000000),
+              color: Color(0x36000000),
               blurRadius: 18,
               offset: Offset(0, 6),
             ),
@@ -50,7 +52,7 @@ class LiquidGlassContainer extends StatelessWidget {
       child: activeHighlight
           ? DecoratedBox(
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.14),
+                color: const Color(0xCC0A0A0E),
                 borderRadius: BorderRadius.circular(borderRadius),
               ),
               child: child,
@@ -120,7 +122,7 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, child) => Transform.scale(
-          scale: _ctrl.value.clamp(0.88, 1.10).toDouble(),
+          scale: _ctrl.value.clamp(0.90, 1.08).toDouble(),
           child: child,
         ),
         child: widget.child,
@@ -129,7 +131,8 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
   }
 }
 
-/// Kulaté skleněné tlačítko (‹, ✕, ikona) nad `GlassSurface` se zvětšením 1.0 -> 1.05 při dotyku.
+/// Kulatá skleněná čočka (‹, ✕, ikona) nad `GlassSurface` bez ostré linky,
+/// se zvětšením 1.0 -> 1.05 při dotyku.
 class LiquidGlassIconButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -175,6 +178,8 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
           borderRadius: BorderRadius.circular(999),
           style: GlassStyle.clear,
           shareBackdrop: widget.shareBackdrop,
+          rim: const Color(0x14FFFFFF),
+          edge: Colors.transparent,
           shadows: const [
             BoxShadow(
               color: Color(0x36000000),
@@ -185,33 +190,40 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
           padding: hasLabel
               ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
               : EdgeInsets.zero,
-          child: hasLabel
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(widget.icon, color: Colors.white, size: widget.iconSize),
-                    const SizedBox(width: 4),
-                    Text(
-                      widget.label!,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
-                        decoration: TextDecoration.none,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: hasLabel
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(widget.icon,
+                          color: Colors.white, size: widget.iconSize),
+                      const SizedBox(width: 4),
+                      Text(
+                        widget.label!,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                          decoration: TextDecoration.none,
+                        ),
                       ),
+                    ],
+                  )
+                : SizedBox(
+                    width: widget.size,
+                    height: widget.size,
+                    child: Icon(
+                      widget.icon,
+                      color: Colors.white,
+                      size: widget.iconSize,
                     ),
-                  ],
-                )
-              : SizedBox(
-                  width: widget.size,
-                  height: widget.size,
-                  child: Icon(
-                    widget.icon,
-                    color: Colors.white,
-                    size: widget.iconSize,
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -250,7 +262,8 @@ class LiquidGlassLensButton extends StatelessWidget {
   }
 }
 
-/// Plovoucí skleněná pilulka nad `GlassSurface` pro filtry kategorií a kvality.
+/// Plovoucí skleněná pilulka nad `GlassSurface` bez ostré bílé linky.
+/// Aktivní stav má zapuštěnou tmavou výplň s čitelným bílým textem.
 class LiquidGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -292,8 +305,10 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
         curve: Curves.easeOutBack,
         child: GlassSurface(
           borderRadius: BorderRadius.circular(999),
-          style: active ? GlassStyle.frosted : GlassStyle.clear,
+          style: GlassStyle.clear,
           shareBackdrop: widget.shareBackdrop,
+          rim: const Color(0x14FFFFFF),
+          edge: Colors.transparent,
           shadows: const [
             BoxShadow(
               color: Color(0x2E000000),
@@ -306,7 +321,7 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
             decoration: BoxDecoration(
               color: active
-                  ? Colors.white.withValues(alpha: 0.90)
+                  ? const Color(0xCC0A0A0E)
                   : Colors.black.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(999),
             ),
@@ -317,16 +332,16 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
                   Icon(
                     widget.icon,
                     size: 13.5,
-                    color: active ? Colors.black : Colors.white,
+                    color: active ? Colors.white : const Color(0xFFE5E5EA),
                   ),
                   const SizedBox(width: 5),
                 ],
                 Text(
                   widget.label,
                   style: TextStyle(
-                    color: active ? Colors.black : Colors.white,
+                    color: active ? Colors.white : const Color(0xFFE5E5EA),
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     letterSpacing: -0.15,
                     decoration: TextDecoration.none,
                   ),

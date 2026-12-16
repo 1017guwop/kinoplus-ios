@@ -32,14 +32,14 @@ class _MainShellState extends State<MainShell> {
     CupertinoIcons.house,
     CupertinoIcons.flame,
     CupertinoIcons.search,
-    CupertinoIcons.person_crop_circle,
+    CupertinoIcons.person,
   ];
 
   static const List<IconData> _activeIcons = [
     CupertinoIcons.house_fill,
     CupertinoIcons.flame_fill,
     CupertinoIcons.search,
-    CupertinoIcons.person_crop_circle_fill,
+    CupertinoIcons.person_fill,
   ];
 
   static const List<String> _tabLabels = [
@@ -183,10 +183,6 @@ class _MainShellState extends State<MainShell> {
                   decoration: BoxDecoration(
                     color: Colors.black,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.28),
-                      width: 1.0,
-                    ),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(alpha: 0.8),
@@ -257,7 +253,7 @@ class _MainShellState extends State<MainShell> {
               ),
             ),
 
-          // Plovoucí Apple LiquidTabBar přímo ve Stack nad obsahem pro reálný GPU lom světla
+          // Plovoucí LiquidTabBar bez ostrých bílých rámečků a s tmavou zapuštěnou kapkou
           Positioned(
             left: 16,
             right: 16,
@@ -268,9 +264,11 @@ class _MainShellState extends State<MainShell> {
               onSelected: _switchTab,
               style: GlassStyle.clear,
               shareBackdrop: true,
+              rim: const Color(0x14FFFFFF),
+              edge: Colors.transparent,
               shadows: const [
                 BoxShadow(
-                  color: Color(0x40000000),
+                  color: Color(0x45000000),
                   blurRadius: 24,
                   offset: Offset(0, 8),
                 ),
@@ -279,17 +277,17 @@ class _MainShellState extends State<MainShell> {
                 thickness: 62,
                 tabExtent: double.infinity,
               ),
-              lens: LiquidTabBarLens(
-                tint: Colors.white.withValues(alpha: 0.14),
-                magnification: 1.20,
-                liftedExtent: 1.18,
+              lens: const LiquidTabBarLens(
+                tint: Color(0xCC0A0A0E),
+                specular: 0.0,
+                magnification: 1.15,
+                liftedExtent: 1.15,
               ),
               motion: LiquidTabBarMotion.standard,
               onTick: (_) => HapticFeedback.lightImpact(),
               tabBuilder: (context, index, active) {
-                final color = active
-                    ? Colors.white
-                    : Colors.white.withValues(alpha: 0.65);
+                final color =
+                    active ? Colors.white : const Color(0xFF8E8E93);
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -308,7 +306,7 @@ class _MainShellState extends State<MainShell> {
                         color: color,
                         fontSize: 10.5,
                         fontWeight:
-                            active ? FontWeight.w700 : FontWeight.w500,
+                            active ? FontWeight.w600 : FontWeight.w500,
                         letterSpacing: -0.2,
                         decoration: TextDecoration.none,
                       ),

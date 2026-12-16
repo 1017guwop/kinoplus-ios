@@ -662,6 +662,7 @@ class PrehrajtoService {
       hideDovi: settings.filterDovi,
       hideHdr: settings.filterHdr,
       vodDate: vodDate,
+      prioritizePostVod: settings.prioritizePostVod,
     );
   }
 
