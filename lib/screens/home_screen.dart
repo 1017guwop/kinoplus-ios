@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -241,131 +240,156 @@ class _HomeScreenState extends State<HomeScreen> {
     final mq = MediaQuery.of(context);
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
-    final headerHeight = topPad + 104.0;
+    final headerHeight = topPad + 106.0;
 
-    return ColoredBox(
-      color: NetflixTheme.bgBlack,
-      child: Stack(
+    return Scaffold(
+      backgroundColor: NetflixTheme.bgBlack,
+      extendBody: true,
+      extendBodyBehindAppBar: true,
+      body: Stack(
         children: [
           if (_activeFilter == null)
             _buildHomeFeed(appState, bottomPad)
           else
             _buildFilteredBody(appState, topPad, bottomPad),
 
-          // Plovoucí Liquid Glass horní lišta nad Full-Bleed billboardem
+          // Jemný horní stín pro čitelnost bez rozmazání pozadí (aby GPU shader mohl přímo lámat obraz)
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
             top: _headerVisible ? 0.0 : -headerHeight,
             left: 0,
             right: 0,
-            child: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                child: Container(
-                  padding: EdgeInsets.fromLTRB(16, topPad + 6.0, 14, 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0x6A0A0A0E),
-                    border: Border(
-                      bottom: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.10),
-                        width: 0.5,
-                      ),
-                    ),
+            child: IgnorePointer(
+              child: Container(
+                height: headerHeight + 14.0,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.56),
+                      Colors.black.withValues(alpha: 0.22),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.55, 1.0],
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                ),
+              ),
+            ),
+          ),
+
+          // Plovoucí Liquid Glass pilulky kategorií a ikona nastavení přímo ve Stack nad obsahem
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            top: _headerVisible ? 0.0 : -headerHeight,
+            left: 0,
+            right: 0,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, topPad + 6.0, 14, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          if (_activeFilter == null)
-                            Row(
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.asset(
-                                    'assets/icon.png',
-                                    width: 28,
-                                    height: 28,
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                const Text(
-                                  'KinoPlus',
-                                  style: TextStyle(
-                                    fontSize: 21,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.5,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ],
-                            )
-                          else
-                            LiquidGlassLensButton(
-                              icon: CupertinoIcons.chevron_back,
-                              label: _filterTitle(_activeFilter),
-                              iconSize: 16,
-                              onTap: () => _selectFilter(null),
-                            ),
-                          LiquidGlassLensButton(
-                            icon: CupertinoIcons.gear_solid,
-                            size: 34,
-                            iconSize: 17,
-                            onTap: () {
-                              Navigator.of(context).push(
-                                CupertinoPageRoute<void>(
-                                  builder: (_) => const SettingsScreen(),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 9),
-                      SizedBox(
-                        height: 33,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
+                      if (_activeFilter == null)
+                        Row(
                           children: [
-                            LiquidGlassPill(
-                              label: 'Filmy',
-                              active: _activeFilter == 'movies',
-                              onTap: () => _selectFilter('movies'),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.asset(
+                                'assets/icon.png',
+                                width: 28,
+                                height: 28,
+                                fit: BoxFit.cover,
+                              ),
                             ),
-                            const SizedBox(width: 8),
-                            LiquidGlassPill(
-                              label: 'Seriály',
-                              active: _activeFilter == 'tv',
-                              onTap: () => _selectFilter('tv'),
-                            ),
-                            const SizedBox(width: 8),
-                            LiquidGlassPill(
-                              label: 'Novinky dabované',
-                              active: _activeFilter == 'dubbed',
-                              onTap: () => _selectFilter('dubbed'),
-                            ),
-                            const SizedBox(width: 8),
-                            LiquidGlassPill(
-                              label: 'ČSFD tipy',
-                              active: _activeFilter == 'csfd',
-                              onTap: () => _selectFilter('csfd'),
-                            ),
-                            const SizedBox(width: 8),
-                            LiquidGlassPill(
-                              label: 'Žánry',
-                              active: _activeFilter == 'genres',
-                              onTap: () => _selectFilter('genres'),
+                            const SizedBox(width: 10),
+                            const Text(
+                              'KinoPlus',
+                              style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.5,
+                                color: Colors.white,
+                                shadows: [
+                                  Shadow(color: Colors.black54, blurRadius: 8),
+                                ],
+                              ),
                             ),
                           ],
+                        )
+                      else
+                        LiquidGlassIconButton(
+                          icon: CupertinoIcons.chevron_back,
+                          label: _filterTitle(_activeFilter),
+                          iconSize: 16,
+                          shareBackdrop: true,
+                          onTap: () => _selectFilter(null),
                         ),
+                      LiquidGlassIconButton(
+                        icon: CupertinoIcons.gear_solid,
+                        size: 35,
+                        iconSize: 17,
+                        shareBackdrop: true,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            CupertinoPageRoute<void>(
+                              builder: (_) => const SettingsScreen(),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 9),
+                  SizedBox(
+                    height: 35,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      clipBehavior: Clip.none,
+                      children: [
+                        LiquidGlassPill(
+                          label: 'Filmy',
+                          active: _activeFilter == 'movies',
+                          shareBackdrop: true,
+                          onTap: () => _selectFilter('movies'),
+                        ),
+                        const SizedBox(width: 8),
+                        LiquidGlassPill(
+                          label: 'Seriály',
+                          active: _activeFilter == 'tv',
+                          shareBackdrop: true,
+                          onTap: () => _selectFilter('tv'),
+                        ),
+                        const SizedBox(width: 8),
+                        LiquidGlassPill(
+                          label: 'Novinky dabované',
+                          active: _activeFilter == 'dubbed',
+                          shareBackdrop: true,
+                          onTap: () => _selectFilter('dubbed'),
+                        ),
+                        const SizedBox(width: 8),
+                        LiquidGlassPill(
+                          label: 'ČSFD tipy',
+                          active: _activeFilter == 'csfd',
+                          shareBackdrop: true,
+                          onTap: () => _selectFilter('csfd'),
+                        ),
+                        const SizedBox(width: 8),
+                        LiquidGlassPill(
+                          label: 'Žánry',
+                          active: _activeFilter == 'genres',
+                          shareBackdrop: true,
+                          onTap: () => _selectFilter('genres'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -705,7 +729,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final isLandscape = mq.size.width > mq.size.height;
     final genres =
         _genreMediaType == 'tv' ? appState.tvGenres : appState.movieGenres;
-    final double headerPad = topPad + 104.0;
+    final double headerPad = topPad + 106.0;
     final isCsfd = _activeFilter == 'csfd';
     final cols = isCsfd ? (isLandscape ? 3 : 2) : (isLandscape ? 5 : 3);
     final double gridBottomPad =

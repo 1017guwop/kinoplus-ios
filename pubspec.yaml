@@ -29,6 +29,7 @@ dependencies:
   audio_service: ^0.18.15
   webview_flutter: ^4.10.0
   webview_flutter_wkwebview: ^3.16.0
+  liquid_glass_shader: ^0.4.1
 
 hooks:
   user_defines:

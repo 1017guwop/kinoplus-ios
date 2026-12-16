@@ -1,8 +1,7 @@
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../services/app_state.dart';
@@ -21,8 +20,7 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell>
-    with SingleTickerProviderStateMixin {
+class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
 
   bool _pipControlsVisible = true;
@@ -30,16 +28,26 @@ class _MainShellState extends State<MainShell>
   bool _pipLeft = false;
   Offset? _pipDragOffset;
 
-  late final AnimationController _tabIndicatorCtrl = AnimationController.unbounded(
-    vsync: this,
-    value: 0.0,
-  );
+  static const List<IconData> _idleIcons = [
+    CupertinoIcons.house,
+    CupertinoIcons.flame,
+    CupertinoIcons.search,
+    CupertinoIcons.person_crop_circle,
+  ];
 
-  static const SpringDescription _tabSpring = SpringDescription(
-    mass: 1.0,
-    stiffness: 380.0,
-    damping: 26.0,
-  );
+  static const List<IconData> _activeIcons = [
+    CupertinoIcons.house_fill,
+    CupertinoIcons.flame_fill,
+    CupertinoIcons.search,
+    CupertinoIcons.person_crop_circle_fill,
+  ];
+
+  static const List<String> _tabLabels = [
+    'Domů',
+    'Novinky',
+    'Hledat',
+    'Můj profil',
+  ];
 
   @override
   void initState() {
@@ -53,7 +61,6 @@ class _MainShellState extends State<MainShell>
 
   @override
   void dispose() {
-    _tabIndicatorCtrl.dispose();
     PipController.instance.removeListener(_onPipChanged);
     super.dispose();
   }
@@ -64,10 +71,7 @@ class _MainShellState extends State<MainShell>
 
   void _switchTab(int idx) {
     if (_tabIndex == idx) return;
-    HapticFeedback.selectionClick();
-    _tabIndicatorCtrl.animateWith(
-      SpringSimulation(_tabSpring, _tabIndicatorCtrl.value, idx.toDouble(), 0.0),
-    );
+    HapticFeedback.lightImpact();
     setState(() => _tabIndex = idx);
   }
 
@@ -112,6 +116,7 @@ class _MainShellState extends State<MainShell>
     return Scaffold(
       backgroundColor: NetflixTheme.bgBlack,
       extendBody: true,
+      extendBodyBehindAppBar: true,
       body: Stack(
         children: [
           IndexedStack(
@@ -211,7 +216,7 @@ class _MainShellState extends State<MainShell>
                                 Positioned(
                                   top: 5,
                                   left: 5,
-                                  child: LiquidGlassLensButton(
+                                  child: LiquidGlassIconButton(
                                     icon: CupertinoIcons
                                         .arrow_up_left_arrow_down_right,
                                     size: 28,
@@ -222,7 +227,7 @@ class _MainShellState extends State<MainShell>
                                 Positioned(
                                   top: 5,
                                   right: 5,
-                                  child: LiquidGlassLensButton(
+                                  child: LiquidGlassIconButton(
                                     icon: CupertinoIcons.xmark,
                                     size: 28,
                                     iconSize: 13,
@@ -231,7 +236,7 @@ class _MainShellState extends State<MainShell>
                                   ),
                                 ),
                                 Center(
-                                  child: LiquidGlassLensButton(
+                                  child: LiquidGlassIconButton(
                                     icon: PipController.instance.isPlaying
                                         ? CupertinoIcons.pause_fill
                                         : CupertinoIcons.play_fill,
@@ -251,141 +256,69 @@ class _MainShellState extends State<MainShell>
                 ),
               ),
             ),
-        ],
-      ),
-      bottomNavigationBar: Padding(
-        padding: EdgeInsets.fromLTRB(
-          18,
-          0,
-          18,
-          (bottomPad > 0.0 ? bottomPad : 12.0).toDouble(),
-        ),
-        child: LiquidGlassContainer(
-          borderRadius: 32,
-          blurSigma: 28,
-          tintColor: const Color(0x66101016),
-          shadows: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.5),
-              blurRadius: 28,
-              offset: const Offset(0, 10),
-            ),
-          ],
-          child: SizedBox(
-            height: 64,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final tabWidth = constraints.maxWidth / 4.0;
-                return Stack(
+
+          // Plovoucí Apple LiquidTabBar přímo ve Stack nad obsahem pro reálný GPU lom světla
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: (bottomPad > 0.0 ? bottomPad : 12.0).toDouble(),
+            child: LiquidTabBar(
+              tabCount: 4,
+              selectedIndex: _tabIndex,
+              onSelected: _switchTab,
+              style: GlassStyle.clear,
+              shareBackdrop: true,
+              shadows: const [
+                BoxShadow(
+                  color: Color(0x40000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 8),
+                ),
+              ],
+              metrics: LiquidTabBarMetrics.stacked.copyWith(
+                thickness: 62,
+                tabExtent: double.infinity,
+              ),
+              lens: LiquidTabBarLens(
+                tint: Colors.white.withValues(alpha: 0.14),
+                magnification: 1.20,
+                liftedExtent: 1.18,
+              ),
+              motion: LiquidTabBarMotion.standard,
+              onTick: (_) => HapticFeedback.lightImpact(),
+              tabBuilder: (context, index, active) {
+                final color = active
+                    ? Colors.white
+                    : Colors.white.withValues(alpha: 0.65);
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    // Tekutá animovaná kapka / indikátor aktivní záložky
-                    AnimatedBuilder(
-                      animation: _tabIndicatorCtrl,
-                      builder: (_, __) {
-                        final val = _tabIndicatorCtrl.value;
-                        final left = (val * tabWidth) + (tabWidth * 0.12);
-                        final width = tabWidth * 0.76;
-                        return Positioned(
-                          left: left,
-                          top: 8,
-                          bottom: 8,
-                          width: width,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(22),
-                            child: BackdropFilter(
-                              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(22),
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Colors.white.withValues(alpha: 0.22),
-                                      Colors.white.withValues(alpha: 0.08),
-                                    ],
-                                  ),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.32),
-                                    width: 1.0,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.white.withValues(alpha: 0.08),
-                                      blurRadius: 12,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+                    Icon(
+                      active ? _activeIcons[index] : _idleIcons[index],
+                      color: color,
+                      size: 22,
                     ),
-                    Row(
-                      children: [
-                        _navItem(0, CupertinoIcons.house,
-                            CupertinoIcons.house_fill, 'Domů'),
-                        _navItem(1, CupertinoIcons.flame,
-                            CupertinoIcons.flame_fill, 'Novinky'),
-                        _navItem(2, CupertinoIcons.search,
-                            CupertinoIcons.search, 'Hledat'),
-                        _navItem(
-                          3,
-                          CupertinoIcons.person_crop_circle,
-                          CupertinoIcons.person_crop_circle_fill,
-                          'Můj profil',
-                        ),
-                      ],
+                    const SizedBox(height: 2),
+                    Text(
+                      _tabLabels[index],
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 10.5,
+                        fontWeight:
+                            active ? FontWeight.w700 : FontWeight.w500,
+                        letterSpacing: -0.2,
+                        decoration: TextDecoration.none,
+                      ),
                     ),
                   ],
                 );
               },
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _navItem(
-    int idx,
-    IconData icon,
-    IconData activeIcon,
-    String label,
-  ) {
-    final active = _tabIndex == idx;
-    return Expanded(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _switchTab(idx),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedScale(
-              scale: active ? 1.08 : 1.0,
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              child: Icon(
-                active ? activeIcon : icon,
-                color: active ? Colors.white : NetflixTheme.textMuted,
-                size: 21,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: active ? Colors.white : NetflixTheme.textMuted,
-                fontSize: 10.5,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                letterSpacing: -0.2,
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

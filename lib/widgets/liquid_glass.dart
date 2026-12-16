@@ -1,121 +1,66 @@
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
-/// Autentický Apple Liquid Glass efekt s optickým rozostřením, lomem světla
-/// na zakřivených okrajích, 1px spekulárním světelným rámečkem a fyzikou pružiny.
+/// Skleněný kontejner postavený na reálném Impeller shaderu (`GlassSurface`).
+/// Střed zůstává čirý, lom světla a spekulární okraj probíhá na zakřivených hranách.
 class LiquidGlassContainer extends StatelessWidget {
   final Widget child;
   final double borderRadius;
   final EdgeInsetsGeometry? padding;
-  final Color tintColor;
-  final double blurSigma;
+  final Color? tintColor;
+  final double? blurSigma;
   final bool activeHighlight;
   final List<BoxShadow>? shadows;
+  final bool shareBackdrop;
+  final GlassStyle? style;
 
   const LiquidGlassContainer({
     super.key,
     required this.child,
-    this.borderRadius = 20,
+    this.borderRadius = 22,
     this.padding,
-    this.tintColor = const Color(0x5218181E),
-    this.blurSigma = 24,
+    this.tintColor,
+    this.blurSigma,
     this.activeHighlight = false,
     this.shadows,
+    this.shareBackdrop = false,
+    this.style,
   });
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(borderRadius);
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: shadows ??
-            [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.36),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: CustomPaint(
-            foregroundPainter: _LiquidSpecularBorderPainter(
-              borderRadius: borderRadius,
-              active: activeHighlight,
+    final effStyle =
+        style ?? (activeHighlight ? GlassStyle.regular : GlassStyle.clear);
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(borderRadius),
+      padding: padding ?? EdgeInsets.zero,
+      style: effStyle,
+      shareBackdrop: shareBackdrop,
+      shadows: shadows ??
+          const [
+            BoxShadow(
+              color: Color(0x30000000),
+              blurRadius: 18,
+              offset: Offset(0, 6),
             ),
-            child: DecoratedBox(
+          ],
+      child: activeHighlight
+          ? DecoratedBox(
               decoration: BoxDecoration(
-                borderRadius: radius,
-                color: tintColor,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Colors.white.withValues(alpha: activeHighlight ? 0.22 : 0.14),
-                    Colors.white.withValues(alpha: 0.03),
-                    Colors.black.withValues(alpha: 0.14),
-                    Colors.white.withValues(alpha: 0.07),
-                  ],
-                  stops: const [0.0, 0.35, 0.72, 1.0],
-                ),
+                color: Colors.white.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(borderRadius),
               ),
-              child: padding != null
-                  ? Padding(padding: padding!, child: child)
-                  : child,
-            ),
-          ),
-        ),
-      ),
+              child: child,
+            )
+          : child,
     );
   }
 }
 
-class _LiquidSpecularBorderPainter extends CustomPainter {
-  final double borderRadius;
-  final bool active;
-
-  const _LiquidSpecularBorderPainter({
-    required this.borderRadius,
-    required this.active,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(
-      rect.deflate(0.5),
-      Radius.circular(borderRadius),
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Colors.white.withValues(alpha: active ? 0.65 : 0.45),
-          Colors.white.withValues(alpha: 0.12),
-          Colors.white.withValues(alpha: 0.06),
-          Colors.white.withValues(alpha: active ? 0.38 : 0.24),
-        ],
-        stops: const [0.0, 0.36, 0.68, 1.0],
-      ).createShader(rect);
-    canvas.drawRRect(rrect, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LiquidSpecularBorderPainter oldDelegate) =>
-      oldDelegate.borderRadius != borderRadius || oldDelegate.active != active;
-}
-
-/// Pružný iOS Liquid Glass dotyk využívající fyzikální SpringSimulation
+/// Pružný dotyk s fyzikou SpringSimulation.
 class LiquidGlassPressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -126,7 +71,7 @@ class LiquidGlassPressable extends StatefulWidget {
     super.key,
     required this.child,
     this.onTap,
-    this.pressedScale = 0.93,
+    this.pressedScale = 1.05,
     this.haptic = true,
   });
 
@@ -175,7 +120,7 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, child) => Transform.scale(
-          scale: _ctrl.value.clamp(0.86, 1.08).toDouble(),
+          scale: _ctrl.value.clamp(0.88, 1.10).toDouble(),
           child: child,
         ),
         child: widget.child,
@@ -184,13 +129,103 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
   }
 }
 
-/// Kulatá Liquid Glass čočka pro tlačítka Zpět (‹) a Zavřít (✕)
+/// Kulaté skleněné tlačítko (‹, ✕, ikona) nad `GlassSurface` se zvětšením 1.0 -> 1.05 při dotyku.
+class LiquidGlassIconButton extends StatefulWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  final double size;
+  final double iconSize;
+  final String? label;
+  final bool shareBackdrop;
+
+  const LiquidGlassIconButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.size = 36,
+    this.iconSize = 17,
+    this.label,
+    this.shareBackdrop = false,
+  });
+
+  @override
+  State<LiquidGlassIconButton> createState() => _LiquidGlassIconButtonState();
+}
+
+class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLabel = widget.label != null && widget.label!.isNotEmpty;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: () {
+        HapticFeedback.lightImpact();
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 1.05 : 1.0,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutBack,
+        child: GlassSurface(
+          borderRadius: BorderRadius.circular(999),
+          style: GlassStyle.clear,
+          shareBackdrop: widget.shareBackdrop,
+          shadows: const [
+            BoxShadow(
+              color: Color(0x36000000),
+              blurRadius: 16,
+              offset: Offset(0, 5),
+            ),
+          ],
+          padding: hasLabel
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
+              : EdgeInsets.zero,
+          child: hasLabel
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(widget.icon, color: Colors.white, size: widget.iconSize),
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.label!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ],
+                )
+              : SizedBox(
+                  width: widget.size,
+                  height: widget.size,
+                  child: Icon(
+                    widget.icon,
+                    color: Colors.white,
+                    size: widget.iconSize,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Alias pro zachování kompatibility napříč existujícími obrazovkami.
 class LiquidGlassLensButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   final double size;
   final double iconSize;
   final String? label;
+  final bool shareBackdrop;
 
   const LiquidGlassLensButton({
     super.key,
@@ -199,54 +234,29 @@ class LiquidGlassLensButton extends StatelessWidget {
     this.size = 36,
     this.iconSize = 17,
     this.label,
+    this.shareBackdrop = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final hasLabel = label != null && label!.isNotEmpty;
-    return LiquidGlassPressable(
+    return LiquidGlassIconButton(
+      icon: icon,
       onTap: onTap,
-      pressedScale: 0.90,
-      child: LiquidGlassContainer(
-        borderRadius: 999,
-        blurSigma: 22,
-        tintColor: const Color(0x5E141418),
-        padding: hasLabel
-            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
-            : EdgeInsets.zero,
-        child: hasLabel
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, color: Colors.white, size: iconSize),
-                  const SizedBox(width: 4),
-                  Text(
-                    label!,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ],
-              )
-            : SizedBox(
-                width: size,
-                height: size,
-                child: Icon(icon, color: Colors.white, size: iconSize),
-              ),
-      ),
+      size: size,
+      iconSize: iconSize,
+      label: label,
+      shareBackdrop: shareBackdrop,
     );
   }
 }
 
-/// Plovoucí Liquid Glass pilulka pro filtry kategorií a kvality
-class LiquidGlassPill extends StatelessWidget {
+/// Plovoucí skleněná pilulka nad `GlassSurface` pro filtry kategorií a kvality.
+class LiquidGlassPill extends StatefulWidget {
   final String label;
   final bool active;
   final VoidCallback onTap;
   final IconData? icon;
+  final bool shareBackdrop;
 
   const LiquidGlassPill({
     super.key,
@@ -254,47 +264,76 @@ class LiquidGlassPill extends StatelessWidget {
     required this.active,
     required this.onTap,
     this.icon,
+    this.shareBackdrop = false,
   });
 
   @override
+  State<LiquidGlassPill> createState() => _LiquidGlassPillState();
+}
+
+class _LiquidGlassPillState extends State<LiquidGlassPill> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    return LiquidGlassPressable(
+    final active = widget.active;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
+        HapticFeedback.lightImpact();
+        widget.onTap();
       },
-      haptic: false,
-      pressedScale: 0.94,
-      child: LiquidGlassContainer(
-        borderRadius: 999,
-        blurSigma: 20,
-        activeHighlight: active,
-        tintColor: active
-            ? Colors.white.withValues(alpha: 0.88)
-            : const Color(0x58141418),
-        shadows: const [],
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 13.5,
-                color: active ? Colors.black : Colors.white,
-              ),
-              const SizedBox(width: 5),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                color: active ? Colors.black : Colors.white,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.15,
-              ),
+      child: AnimatedScale(
+        scale: _pressed ? 1.05 : 1.0,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutBack,
+        child: GlassSurface(
+          borderRadius: BorderRadius.circular(999),
+          style: active ? GlassStyle.frosted : GlassStyle.clear,
+          shareBackdrop: widget.shareBackdrop,
+          shadows: const [
+            BoxShadow(
+              color: Color(0x2E000000),
+              blurRadius: 14,
+              offset: Offset(0, 4),
             ),
           ],
+          padding: EdgeInsets.zero,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: active
+                  ? Colors.white.withValues(alpha: 0.90)
+                  : Colors.black.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(
+                    widget.icon,
+                    size: 13.5,
+                    color: active ? Colors.black : Colors.white,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: active ? Colors.black : Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.15,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

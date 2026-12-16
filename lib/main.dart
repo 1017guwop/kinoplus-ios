@@ -3,6 +3,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'screens/main_shell.dart';
@@ -62,6 +63,11 @@ class KinoPlusApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: NetflixTheme.darkTheme,
         scrollBehavior: const CupertinoScrollBehavior(),
+        builder: (context, child) => GlassScope(
+          style: GlassStyle.clear,
+          theme: GlassThemeData.dark(),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const _KinoPlusRootWithSplash(),
       ),
     );
