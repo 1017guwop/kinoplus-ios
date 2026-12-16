@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
 /// Skleněný kontejner postavený na Impeller shaderu (`GlassSurface`)
-/// bez ostrých bílých obrysů – pouze s jemným odleskem shora/zdola.
+/// bez ostrých bílých obrysů (`rim: false, edge: false`).
 class LiquidGlassContainer extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -39,8 +39,8 @@ class LiquidGlassContainer extends StatelessWidget {
       padding: padding ?? EdgeInsets.zero,
       style: effStyle,
       shareBackdrop: shareBackdrop,
-      rim: const Color(0x14FFFFFF),
-      edge: Colors.transparent,
+      rim: false,
+      edge: false,
       shadows: shadows ??
           const [
             BoxShadow(
@@ -178,8 +178,8 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
           borderRadius: BorderRadius.circular(999),
           style: GlassStyle.clear,
           shareBackdrop: widget.shareBackdrop,
-          rim: const Color(0x14FFFFFF),
-          edge: Colors.transparent,
+          rim: false,
+          edge: false,
           shadows: const [
             BoxShadow(
               color: Color(0x36000000),
@@ -307,8 +307,8 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
           borderRadius: BorderRadius.circular(999),
           style: GlassStyle.clear,
           shareBackdrop: widget.shareBackdrop,
-          rim: const Color(0x14FFFFFF),
-          edge: Colors.transparent,
+          rim: false,
+          edge: false,
           shadows: const [
             BoxShadow(
               color: Color(0x2E000000),

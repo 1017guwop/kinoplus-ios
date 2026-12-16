@@ -264,8 +264,8 @@ class _MainShellState extends State<MainShell> {
               onSelected: _switchTab,
               style: GlassStyle.clear,
               shareBackdrop: true,
-              rim: const Color(0x14FFFFFF),
-              edge: Colors.transparent,
+              rim: false,
+              edge: false,
               shadows: const [
                 BoxShadow(
                   color: Color(0x45000000),
