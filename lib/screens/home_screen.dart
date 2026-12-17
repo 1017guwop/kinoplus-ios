@@ -245,9 +245,37 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Stack(
         children: [
           if (_activeFilter == null)
-            _buildHomeFeed(appState, bottomPad)
+            _buildHomeFeed(appState, topPad, bottomPad)
           else
             _buildFilteredBody(appState, topPad, bottomPad),
+
+          // Trvalé jemné ztmavení pod stavovým řádkem (hodiny / Dynamic Island) při odscrollování
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _headerVisible ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 200),
+                child: Container(
+                  height: topPad + 18.0,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xE6000000),
+                        Color(0x88000000),
+                        Color(0x00000000),
+                      ],
+                      stops: [0.0, 0.58, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
 
           AnimatedPositioned(
             duration: const Duration(milliseconds: 240),
@@ -359,13 +387,12 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildHomeShimmer(double bottomPad) {
-    final topPad = MediaQuery.of(context).padding.top;
+  Widget _buildHomeShimmer(double topPad, double bottomPad) {
     return ColoredBox(
       color: const Color(0xFF000000),
       child: ListView(
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(20, topPad + 106.0, 20, bottomPad + 96.0),
+        padding: EdgeInsets.fromLTRB(20, topPad + 110.0, 20, bottomPad + 96.0),
         children: const [
           ShimmerSkeleton(aspectRatio: 0.72, borderRadius: 18),
           SizedBox(height: 18),
@@ -386,9 +413,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildHomeFeed(AppState appState, double bottomPad) {
+  Widget _buildHomeFeed(AppState appState, double topPad, double bottomPad) {
     if (appState.loadingHome && appState.trending.isEmpty) {
-      return _buildHomeShimmer(bottomPad);
+      return _buildHomeShimmer(topPad, bottomPad);
     }
 
     if (!appState.settings.hasTmdbKey) {
@@ -399,7 +426,7 @@ class _HomeScreenState extends State<HomeScreen> {
           physics: const BouncingScrollPhysics(),
           padding: EdgeInsets.fromLTRB(
             18,
-            MediaQuery.of(context).padding.top + 120.0,
+            topPad + 116.0,
             18,
             bottomPad + 96.0,
           ),
@@ -499,47 +526,50 @@ class _HomeScreenState extends State<HomeScreen> {
     if (appState.homeError != null && appState.trending.isEmpty) {
       return ColoredBox(
         color: const Color(0xFF000000),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  appState.homeError!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFF8E8E93),
-                    decoration: TextDecoration.none,
+        child: SafeArea(
+          bottom: false,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    appState.homeError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFF8E8E93),
+                      decoration: TextDecoration.none,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                LiquidGlassPressable(
-                  onTap: () {
-                    AppHaptics.light();
-                    appState.loadHome(forceRefresh: true);
-                  },
-                  haptic: false,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE50914),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: const Text(
-                      'Zkusit znovu',
-                      style: TextStyle(
-                        color: Color(0xFFFFFFFF),
-                        fontWeight: FontWeight.w700,
-                        decoration: TextDecoration.none,
+                  const SizedBox(height: 14),
+                  LiquidGlassPressable(
+                    onTap: () {
+                      AppHaptics.light();
+                      appState.loadHome(forceRefresh: true);
+                    },
+                    haptic: false,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE50914),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: const Text(
+                        'Zkusit znovu',
+                        style: TextStyle(
+                          color: Color(0xFFFFFFFF),
+                          fontWeight: FontWeight.w700,
+                          decoration: TextDecoration.none,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -591,6 +621,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   heroTag: heroTag,
                 ),
               ),
+            )
+          else
+            // Pokud chybí Hero banner, bezpečně odsadíme první sekci pod stavový řádek a horní lištu.
+            SliverToBoxAdapter(
+              child: SizedBox(height: topPad + 112.0),
             ),
           SliverToBoxAdapter(
             child: Column(
@@ -663,11 +698,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     if (items.isEmpty) return const SizedBox.shrink();
     final cardWidth = portrait ? 114.0 : 216.0;
-    final listHeight = portrait ? 171.0 : 122.0;
+    final listHeight = (portrait ? 171.0 : 122.0) + (rankedTop10 ? 12.0 : 0.0);
 
     return RepaintBoundary(
       child: Padding(
-        padding: EdgeInsets.only(top: isFirst ? 8.0 : 22.0),
+        padding: EdgeInsets.only(top: isFirst ? 14.0 : 22.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -690,6 +725,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(),
+                clipBehavior: rankedTop10 ? Clip.none : Clip.hardEdge,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 itemCount: items.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 10),

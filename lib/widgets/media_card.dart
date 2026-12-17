@@ -240,15 +240,15 @@ class _MediaCardState extends State<MediaCard> {
           duration: const Duration(milliseconds: 120),
           curve: Curves.easeOutCubic,
           child: SizedBox(
-            width: hasRank ? widget.width + 22 : widget.width,
+            width: hasRank ? widget.width + 24 : widget.width,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned(
-                  left: hasRank ? 22 : 0,
+                  left: hasRank ? 24 : 0,
                   right: 0,
                   top: 0,
-                  bottom: 0,
+                  bottom: hasRank ? 12 : 0,
                   child: AspectRatio(
                     aspectRatio: aspect,
                     child: ClipRRect(
@@ -543,8 +543,8 @@ class _MediaCardState extends State<MediaCard> {
                 ),
                 if (hasRank)
                   Positioned(
-                    left: -2,
-                    bottom: -6,
+                    left: 0,
+                    bottom: 2,
                     child: IgnorePointer(
                       child: Stack(
                         children: [
