@@ -489,7 +489,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           decoration: BoxDecoration(
                             color: vod.isOnVod
                                 ? NetflixTheme.badgeBackground('VOD')
-                                : const Color(0x2AFFIC0A),
+                                : const Color(0x2AFFD60A),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
