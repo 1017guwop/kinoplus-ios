@@ -1,8 +1,6 @@
-import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../screens/person_screen.dart';
@@ -26,9 +24,9 @@ Future<void> showTitleDetailModal(
   return Navigator.of(context).push(
     PageRouteBuilder<void>(
       opaque: false,
-      barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.72),
-      transitionDuration: const Duration(milliseconds: 340),
+      barrierDismissible: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 320),
       reverseTransitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (_, __, ___) => _TitleDetailModalRoute(
         mediaType: mediaType,
@@ -42,15 +40,25 @@ Future<void> showTitleDetailModal(
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.12),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              child: FadeTransition(
+                opacity: curved,
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+            SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 1.0),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          ],
         );
       },
     ),
@@ -77,25 +85,25 @@ class _TitleDetailModalRoute extends StatefulWidget {
 class _TitleDetailModalRouteState extends State<_TitleDetailModalRoute> {
   double _dragOffsetY = 0.0;
   bool _isDragging = false;
+  bool _dismissing = false;
 
-  void _onVerticalDragUpdate(DragUpdateDetails details) {
-    if (details.primaryDelta != null && details.primaryDelta! > 0) {
-      setState(() {
-        _isDragging = true;
-        _dragOffsetY = (_dragOffsetY + details.primaryDelta!).clamp(0.0, 400.0);
-      });
-    } else if (details.primaryDelta != null && details.primaryDelta! < 0 && _dragOffsetY > 0) {
-      setState(() {
-        _dragOffsetY = (_dragOffsetY + details.primaryDelta!).clamp(0.0, 400.0);
-      });
-    }
+  void _dismissOnce({bool haptic = true}) {
+    if (_dismissing || !mounted) return;
+    _dismissing = true;
+    if (haptic) AppHaptics.light();
+    Navigator.of(context).maybePop();
   }
 
-  void _onVerticalDragEnd(DragEndDetails details) {
-    if (_dragOffsetY > 120.0 || (details.primaryVelocity != null && details.primaryVelocity! > 600.0)) {
-      HapticFeedback.lightImpact();
-      Navigator.of(context).pop();
-    } else {
+  void _closeAllToRoot() {
+    if (_dismissing || !mounted) return;
+    _dismissing = true;
+    AppHaptics.light();
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  void _resetDrag() {
+    if (_dismissing || !mounted) return;
+    if (_dragOffsetY != 0.0 || _isDragging) {
       setState(() {
         _dragOffsetY = 0.0;
         _isDragging = false;
@@ -103,23 +111,86 @@ class _TitleDetailModalRouteState extends State<_TitleDetailModalRoute> {
     }
   }
 
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    if (_dismissing) return;
+    final dy = details.primaryDelta ?? 0.0;
+    if (dy == 0.0) return;
+    if (dy > 0 || _dragOffsetY > 0) {
+      setState(() {
+        _isDragging = true;
+        _dragOffsetY = (_dragOffsetY + dy).clamp(0.0, 500.0);
+      });
+    }
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    if (_dismissing) return;
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (_dragOffsetY > 110.0 || velocity > 600.0) {
+      _dismissOnce();
+    } else {
+      _resetDrag();
+    }
+  }
+
+  void _onVerticalDragCancel() {
+    _resetDrag();
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (_dismissing) return false;
+    if (notification is ScrollUpdateNotification) {
+      if (notification.dragDetails != null) {
+        if (notification.metrics.pixels < 0) {
+          final nextOffset =
+              (-notification.metrics.pixels * 1.15).clamp(0.0, 500.0);
+          setState(() {
+            _isDragging = true;
+            _dragOffsetY = nextOffset;
+          });
+        } else if (_dragOffsetY > 0) {
+          setState(() {
+            _dragOffsetY = 0.0;
+          });
+        }
+      }
+    } else if (notification is OverscrollNotification) {
+      if (notification.dragDetails != null && notification.overscroll < 0) {
+        setState(() {
+          _isDragging = true;
+          _dragOffsetY =
+              (_dragOffsetY - notification.overscroll * 0.7).clamp(0.0, 500.0);
+        });
+      }
+    } else if (notification is ScrollEndNotification) {
+      if (_dragOffsetY > 110.0) {
+        _dismissOnce();
+      } else {
+        _resetDrag();
+      }
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final isLandscape = mq.size.width > mq.size.height;
-    final topOffset = _dragOffsetY;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.of(context).pop(),
+      onTap: () => _dismissOnce(haptic: false),
       child: Align(
         alignment: Alignment.bottomCenter,
         child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
           onTap: () {},
           child: AnimatedContainer(
-            duration: _isDragging ? Duration.zero : const Duration(milliseconds: 220),
+            duration: _isDragging
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(0.0, topOffset, 0.0),
+            transform: Matrix4.translationValues(0.0, _dragOffsetY, 0.0),
             width: isLandscape ? 740 : double.infinity,
             height: mq.size.height * (isLandscape ? 0.94 : 0.92),
             decoration: const BoxDecoration(
@@ -130,25 +201,7 @@ class _TitleDetailModalRouteState extends State<_TitleDetailModalRoute> {
             child: Material(
               type: MaterialType.transparency,
               child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification is OverscrollNotification && notification.overscroll < 0) {
-                    setState(() {
-                      _isDragging = true;
-                      _dragOffsetY = (_dragOffsetY - notification.overscroll * 0.6).clamp(0.0, 400.0);
-                    });
-                  } else if (notification is ScrollEndNotification && _dragOffsetY > 0) {
-                    if (_dragOffsetY > 110.0) {
-                      HapticFeedback.lightImpact();
-                      Navigator.of(context).pop();
-                    } else {
-                      setState(() {
-                        _dragOffsetY = 0.0;
-                        _isDragging = false;
-                      });
-                    }
-                  }
-                  return false;
-                },
+                onNotification: _handleScrollNotification,
                 child: _TitleDetailSheetBody(
                   mediaType: widget.mediaType,
                   tmdbId: widget.tmdbId,
@@ -156,6 +209,9 @@ class _TitleDetailModalRouteState extends State<_TitleDetailModalRoute> {
                   heroTag: widget.heroTag,
                   onHeaderDragUpdate: _onVerticalDragUpdate,
                   onHeaderDragEnd: _onVerticalDragEnd,
+                  onHeaderDragCancel: _onVerticalDragCancel,
+                  onBackTap: () => _dismissOnce(),
+                  onCloseAllTap: _closeAllToRoot,
                 ),
               ),
             ),
@@ -173,6 +229,9 @@ class _TitleDetailSheetBody extends StatefulWidget {
   final String? heroTag;
   final GestureDragUpdateCallback onHeaderDragUpdate;
   final GestureDragEndCallback onHeaderDragEnd;
+  final VoidCallback onHeaderDragCancel;
+  final VoidCallback onBackTap;
+  final VoidCallback onCloseAllTap;
 
   const _TitleDetailSheetBody({
     required this.mediaType,
@@ -181,6 +240,9 @@ class _TitleDetailSheetBody extends StatefulWidget {
     this.heroTag,
     required this.onHeaderDragUpdate,
     required this.onHeaderDragEnd,
+    required this.onHeaderDragCancel,
+    required this.onBackTap,
+    required this.onCloseAllTap,
   });
 
   @override
@@ -256,7 +318,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
   void _openStreamsMain() {
     final item = _detail?.item ?? widget.fallback;
     if (item == null) return;
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     if (item.mediaType == 'tv') {
       if (_episodes.isNotEmpty) {
         _playEpisode(_episodes.first);
@@ -274,7 +336,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
   void _playEpisode(TvEpisode ep) {
     final item = _detail?.item ?? widget.fallback;
     if (item == null) return;
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     showStreamPickerSheet(
       context,
       PlayContext.fromMediaItem(
@@ -338,6 +400,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
             behavior: HitTestBehavior.opaque,
             onVerticalDragUpdate: widget.onHeaderDragUpdate,
             onVerticalDragEnd: widget.onHeaderDragEnd,
+            onVerticalDragCancel: widget.onHeaderDragCancel,
             child: Stack(
               children: [
                 SizedBox(
@@ -377,10 +440,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       icon: CupertinoIcons.chevron_back,
                       label: 'Zpět',
                       iconSize: 16,
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        Navigator.of(context).pop();
-                      },
+                      onTap: widget.onBackTap,
                     ),
                   ),
                 Positioned(
@@ -390,10 +450,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                     icon: CupertinoIcons.xmark,
                     size: 34,
                     iconSize: 15,
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      Navigator.of(context).popUntil((route) => route.isFirst);
-                    },
+                    onTap: widget.onCloseAllTap,
                   ),
                 ),
               ],
@@ -407,8 +464,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
         else if (_error != null && item == null)
           SliverFillRemaining(
             child: Center(
-              child: Text(_error!,
-                  style: const TextStyle(color: Color(0xFF8E8E93))),
+              child: Text(
+                _error!,
+                style: const TextStyle(color: Color(0xFF8E8E93)),
+              ),
             ),
           )
         else if (item != null)
@@ -453,7 +512,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       if (item.rating > 0)
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0x2630D158),
                             borderRadius: BorderRadius.circular(6),
@@ -469,23 +530,31 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           ),
                         ),
                       if (item.year.isNotEmpty)
-                        Text(item.year,
-                            style: const TextStyle(
-                                color: Color(0xFF8E8E93),
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                decoration: TextDecoration.none)),
+                        Text(
+                          item.year,
+                          style: const TextStyle(
+                            color: Color(0xFF8E8E93),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
                       if (item.duration > 0)
-                        Text('${(item.duration / 60).round()} min',
-                            style: const TextStyle(
-                                color: Color(0xFF8E8E93),
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                decoration: TextDecoration.none)),
+                        Text(
+                          '${(item.duration / 60).round()} min',
+                          style: const TextStyle(
+                            color: Color(0xFF8E8E93),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
                       if (vod != null && vod.vodLabel.isNotEmpty)
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: vod.isOnVod
                                 ? NetflixTheme.badgeBackground('VOD')
@@ -504,23 +573,27 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             ),
                           ),
                         ),
-                      ...item.langTags.map((tag) => Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: NetflixTheme.badgeBackground(tag),
-                              borderRadius: BorderRadius.circular(6),
+                      ...item.langTags.map(
+                        (tag) => Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: NetflixTheme.badgeBackground(tag),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            tag,
+                            style: TextStyle(
+                              color: NetflixTheme.badgeTextColor(tag),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              decoration: TextDecoration.none,
                             ),
-                            child: Text(
-                              tag,
-                              style: TextStyle(
-                                color: NetflixTheme.badgeTextColor(tag),
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                                decoration: TextDecoration.none,
-                              ),
-                            ),
-                          )),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -540,8 +613,11 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(CupertinoIcons.play_fill,
-                              color: Color(0xFF000000), size: 19),
+                          Icon(
+                            CupertinoIcons.play_fill,
+                            color: Color(0xFF000000),
+                            size: 19,
+                          ),
                           SizedBox(width: 7),
                           Text(
                             'Přehrát',
@@ -559,7 +635,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                   ),
                   const SizedBox(height: 10),
 
-                  // 2. Tři Liquid Glass tlačítka
+                  // 2. Liquid Glass tlačítka (Můj seznam, Trailer, Zdroje)
                   SizedBox(
                     height: 44,
                     child: Row(
@@ -568,19 +644,16 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                           child: LiquidGlassPressable(
                             pressedScale: 0.95,
                             onTap: () {
-                              HapticFeedback.lightImpact();
+                              AppHaptics.light();
                               appState.toggleWatchlist(item);
                             },
                             haptic: false,
                             child: LiquidGlassContainer(
                               borderRadius: 12,
-                              blurSigma: 20,
                               activeHighlight: appState.isInWatchlist(
-                                  item.mediaType, item.id),
-                              tintColor: appState.isInWatchlist(
-                                      item.mediaType, item.id)
-                                  ? Colors.white.withValues(alpha: 0.20)
-                                  : const Color(0x5616161C),
+                                item.mediaType,
+                                item.id,
+                              ),
                               shadows: const [],
                               padding: const EdgeInsets.symmetric(vertical: 10),
                               child: Row(
@@ -588,7 +661,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                 children: [
                                   Icon(
                                     appState.isInWatchlist(
-                                            item.mediaType, item.id)
+                                      item.mediaType,
+                                      item.id,
+                                    )
                                         ? CupertinoIcons.checkmark_alt
                                         : CupertinoIcons.plus,
                                     color: const Color(0xFFFFFFFF),
@@ -597,7 +672,9 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                   const SizedBox(width: 5),
                                   Text(
                                     appState.isInWatchlist(
-                                            item.mediaType, item.id)
+                                      item.mediaType,
+                                      item.id,
+                                    )
                                         ? 'V seznamu'
                                         : 'Můj seznam',
                                     style: const TextStyle(
@@ -619,7 +696,7 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             child: LiquidGlassPressable(
                               pressedScale: 0.95,
                               onTap: () {
-                                HapticFeedback.lightImpact();
+                                AppHaptics.light();
                                 showTrailerPlayerModal(
                                   context,
                                   trailerKey: _detail!.trailerKey,
@@ -629,16 +706,17 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               haptic: false,
                               child: LiquidGlassContainer(
                                 borderRadius: 12,
-                                blurSigma: 20,
-                                tintColor: const Color(0x5616161C),
                                 shadows: const [],
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 10),
-                                child: Row(
+                                child: const Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
-                                  children: const [
-                                    Icon(CupertinoIcons.film,
-                                        color: Color(0xFFFFFFFF), size: 17),
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.film,
+                                      color: Color(0xFFFFFFFF),
+                                      size: 17,
+                                    ),
                                     SizedBox(width: 5),
                                     Text(
                                       'Trailer',
@@ -664,15 +742,16 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             haptic: false,
                             child: LiquidGlassContainer(
                               borderRadius: 12,
-                              blurSigma: 20,
-                              tintColor: const Color(0x5616161C),
                               shadows: const [],
                               padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: Row(
+                              child: const Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
-                                children: const [
-                                  Icon(CupertinoIcons.layers,
-                                      color: Color(0xFFFFFFFF), size: 17),
+                                children: [
+                                  Icon(
+                                    CupertinoIcons.layers,
+                                    color: Color(0xFFFFFFFF),
+                                    size: 17,
+                                  ),
                                   SizedBox(width: 5),
                                   Text(
                                     'Zdroje',
@@ -762,7 +841,10 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                               key: ValueKey('ep_list_$_selectedSeason'),
                               children: _episodes.map((ep) {
                                 final watched = appState.isEpisodeWatched(
-                                    item.id, ep.season, ep.episode);
+                                  item.id,
+                                  ep.season,
+                                  ep.episode,
+                                );
                                 return Padding(
                                   padding: const EdgeInsets.only(bottom: 12),
                                   child: GestureDetector(
@@ -788,16 +870,19 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                     fit: BoxFit.cover,
                                                     fadeInDuration:
                                                         const Duration(
-                                                            milliseconds: 200),
+                                                      milliseconds: 200,
+                                                    ),
                                                     errorWidget: (_, __, ___) =>
                                                         Image.asset(
-                                                            'assets/fanart.jpg',
-                                                            fit: BoxFit.cover),
+                                                      'assets/fanart.jpg',
+                                                      fit: BoxFit.cover,
+                                                    ),
                                                   )
                                                 else
                                                   Image.asset(
-                                                      'assets/fanart.jpg',
-                                                      fit: BoxFit.cover),
+                                                    'assets/fanart.jpg',
+                                                    fit: BoxFit.cover,
+                                                  ),
                                                 Center(
                                                   child: Container(
                                                     padding:
@@ -805,11 +890,12 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                     decoration: BoxDecoration(
                                                       color: Colors.black
                                                           .withValues(
-                                                              alpha: 0.65),
+                                                        alpha: 0.65,
+                                                      ),
                                                       shape: BoxShape.circle,
                                                       border: Border.all(
-                                                          color:
-                                                              Colors.white70),
+                                                        color: Colors.white70,
+                                                      ),
                                                     ),
                                                     child: const Icon(
                                                       CupertinoIcons.play_fill,
@@ -837,7 +923,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                       style: const TextStyle(
-                                                        color: Color(0xFFFFFFFF),
+                                                        color:
+                                                            Color(0xFFFFFFFF),
                                                         fontWeight:
                                                             FontWeight.w700,
                                                         fontSize: 14,
@@ -854,7 +941,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                                                         CupertinoIcons
                                                             .checkmark_alt_circle_fill,
                                                         size: 16,
-                                                        color: Color(0xFF30D158),
+                                                        color:
+                                                            Color(0xFF30D158),
                                                       ),
                                                     ),
                                                 ],
@@ -919,7 +1007,8 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         physics: const BouncingScrollPhysics(),
-                        itemCount: _detail!.crew.length + _detail!.cast.length,
+                        itemCount:
+                            _detail!.crew.length + _detail!.cast.length,
                         separatorBuilder: (_, __) => const SizedBox(width: 10),
                         itemBuilder: (context, idx) {
                           final all = [..._detail!.crew, ..._detail!.cast];
@@ -1008,7 +1097,7 @@ class _CastMemberCard extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        HapticFeedback.selectionClick();
+        AppHaptics.selection();
         Navigator.of(context).push(
           CupertinoPageRoute<void>(
             builder: (_) => PersonScreen(

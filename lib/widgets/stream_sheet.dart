@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
@@ -19,10 +18,10 @@ Future<void> showStreamPickerSheet(
   return Navigator.of(context).push(
     PageRouteBuilder<void>(
       opaque: false,
-      barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.72),
+      barrierDismissible: false,
+      barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: const Duration(milliseconds: 240),
+      reverseTransitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (_, __, ___) => _StreamPickerModalRoute(
         ctx: ctx,
         replaceCurrentPlayer: replaceCurrentPlayer,
@@ -33,22 +32,32 @@ Future<void> showStreamPickerSheet(
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.14),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              child: FadeTransition(
+                opacity: curved,
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+            SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 1.0),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          ],
         );
       },
     ),
   );
 }
 
-class _StreamPickerModalRoute extends StatelessWidget {
+class _StreamPickerModalRoute extends StatefulWidget {
   final PlayContext ctx;
   final bool replaceCurrentPlayer;
 
@@ -58,18 +67,73 @@ class _StreamPickerModalRoute extends StatelessWidget {
   });
 
   @override
+  State<_StreamPickerModalRoute> createState() =>
+      _StreamPickerModalRouteState();
+}
+
+class _StreamPickerModalRouteState extends State<_StreamPickerModalRoute> {
+  double _dragOffsetY = 0.0;
+  bool _isDragging = false;
+  bool _dismissing = false;
+
+  void _dismissOnce({bool haptic = true}) {
+    if (_dismissing || !mounted) return;
+    _dismissing = true;
+    if (haptic) AppHaptics.light();
+    Navigator.of(context).maybePop();
+  }
+
+  void _resetDrag() {
+    if (_dismissing || !mounted) return;
+    if (_dragOffsetY != 0.0 || _isDragging) {
+      setState(() {
+        _dragOffsetY = 0.0;
+        _isDragging = false;
+      });
+    }
+  }
+
+  void _onHeaderDragUpdate(DragUpdateDetails details) {
+    if (_dismissing) return;
+    final dy = details.primaryDelta ?? 0.0;
+    if (dy == 0.0) return;
+    if (dy > 0 || _dragOffsetY > 0) {
+      setState(() {
+        _isDragging = true;
+        _dragOffsetY = (_dragOffsetY + dy).clamp(0.0, 500.0);
+      });
+    }
+  }
+
+  void _onHeaderDragEnd(DragEndDetails details) {
+    if (_dismissing) return;
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (_dragOffsetY > 110.0 || velocity > 600.0) {
+      _dismissOnce();
+    } else {
+      _resetDrag();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final isLandscape = mq.size.width > mq.size.height;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.of(context).pop(),
+      onTap: () => _dismissOnce(haptic: false),
       child: Align(
         alignment: Alignment.bottomCenter,
         child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
           onTap: () {},
-          child: Container(
+          child: AnimatedContainer(
+            duration: _isDragging
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(0.0, _dragOffsetY, 0.0),
             width: isLandscape ? 680 : double.infinity,
             height: mq.size.height * (isLandscape ? 0.90 : 0.82),
             decoration: const BoxDecoration(
@@ -80,8 +144,12 @@ class _StreamPickerModalRoute extends StatelessWidget {
             child: Material(
               type: MaterialType.transparency,
               child: _StreamPickerBody(
-                ctx: ctx,
-                replaceCurrentPlayer: replaceCurrentPlayer,
+                ctx: widget.ctx,
+                replaceCurrentPlayer: widget.replaceCurrentPlayer,
+                onHeaderDragUpdate: _onHeaderDragUpdate,
+                onHeaderDragEnd: _onHeaderDragEnd,
+                onHeaderDragCancel: _resetDrag,
+                onCloseTap: () => _dismissOnce(),
               ),
             ),
           ),
@@ -94,10 +162,18 @@ class _StreamPickerModalRoute extends StatelessWidget {
 class _StreamPickerBody extends StatefulWidget {
   final PlayContext ctx;
   final bool replaceCurrentPlayer;
+  final GestureDragUpdateCallback onHeaderDragUpdate;
+  final GestureDragEndCallback onHeaderDragEnd;
+  final VoidCallback onHeaderDragCancel;
+  final VoidCallback onCloseTap;
 
   const _StreamPickerBody({
     required this.ctx,
     required this.replaceCurrentPlayer,
+    required this.onHeaderDragUpdate,
+    required this.onHeaderDragEnd,
+    required this.onHeaderDragCancel,
+    required this.onCloseTap,
   });
 
   @override
@@ -173,7 +249,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
 
   Future<void> _playInsideApp(StreamItem stream, int idx) async {
     if (_resolvingIndex != null) return;
-    HapticFeedback.mediumImpact();
+    AppHaptics.medium();
     final appState = AppStateScope.of(context);
     setState(() => _resolvingIndex = idx);
 
@@ -206,9 +282,12 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
   }
 
   Future<void> _launchExternal(
-      StreamItem stream, int idx, String scheme) async {
+    StreamItem stream,
+    int idx,
+    String scheme,
+  ) async {
     if (_resolvingIndex != null) return;
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     final appState = AppStateScope.of(context);
     setState(() => _resolvingIndex = idx);
 
@@ -222,7 +301,8 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!ok && mounted) {
         _showErrorToast(
-            'Aplikace ${scheme.toUpperCase()} není v iPhonu nainstalována.');
+          'Aplikace ${scheme.toUpperCase()} není v iPhonu nainstalována.',
+        );
       }
     } catch (e) {
       if (!mounted) return;
@@ -313,56 +393,63 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
 
     return Column(
       children: [
-        Container(
-          width: 38,
-          height: 4,
-          margin: const EdgeInsets.only(top: 10, bottom: 12),
-          decoration: BoxDecoration(
-            color: Colors.white24,
-            borderRadius: BorderRadius.circular(999),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: Row(
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragUpdate: widget.onHeaderDragUpdate,
+          onVerticalDragEnd: widget.onHeaderDragEnd,
+          onVerticalDragCancel: widget.onHeaderDragCancel,
+          child: Column(
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Container(
+                width: 38,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Row(
                   children: [
-                    const Text(
-                      'Výběr streamu',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                        color: Colors.white,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Výběr streamu',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.ctx.displayTitle +
+                                (widget.ctx.year.isNotEmpty
+                                    ? ' (${widget.ctx.year})'
+                                    : ''),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: NetflixTheme.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.ctx.displayTitle +
-                          (widget.ctx.year.isNotEmpty
-                              ? ' (${widget.ctx.year})'
-                              : ''),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: NetflixTheme.textSecondary,
-                      ),
+                    LiquidGlassLensButton(
+                      icon: CupertinoIcons.xmark,
+                      size: 32,
+                      iconSize: 15,
+                      onTap: widget.onCloseTap,
                     ),
                   ],
                 ),
-              ),
-              LiquidGlassLensButton(
-                icon: CupertinoIcons.xmark,
-                size: 32,
-                iconSize: 15,
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  Navigator.of(context).pop();
-                },
               ),
             ],
           ),
@@ -409,10 +496,10 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
         if (!_loading && showPreVodWarning) _buildVodWarningBanner(vod),
         Expanded(
           child: _loading
-              ? Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              ? const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 20),
                   child: Column(
-                    children: const [
+                    children: [
                       ShimmerSkeleton(aspectRatio: 16 / 4.2),
                       SizedBox(height: 10),
                       ShimmerSkeleton(aspectRatio: 16 / 4.2),
@@ -439,17 +526,20 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                             const SizedBox(height: 16),
                             LiquidGlassPressable(
                               onTap: () {
-                                HapticFeedback.lightImpact();
+                                AppHaptics.light();
                                 Navigator.of(context).pop();
                                 Navigator.of(context).push(
                                   CupertinoPageRoute<void>(
-                                      builder: (_) => const SettingsScreen()),
+                                    builder: (_) => const SettingsScreen(),
+                                  ),
                                 );
                               },
                               haptic: false,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 20, vertical: 11),
+                                  horizontal: 20,
+                                  vertical: 11,
+                                ),
                                 decoration: BoxDecoration(
                                   color: NetflixTheme.netflixRed,
                                   borderRadius: BorderRadius.circular(11),
@@ -473,8 +563,9 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                           child: Text(
                             'Pro tento filtr nebyl nalezen žádný stream.',
                             style: TextStyle(
-                                color: NetflixTheme.textSecondary,
-                                fontSize: 14),
+                              color: NetflixTheme.textSecondary,
+                              fontSize: 14,
+                            ),
                           ),
                         )
                       : ListView.separated(
@@ -548,11 +639,7 @@ class _StreamOptionCard extends StatelessWidget {
       pressedScale: 0.98,
       child: LiquidGlassContainer(
         borderRadius: 15,
-        blurSigma: 24,
         activeHighlight: st.isPostVodVerified && !st.isKinorip,
-        tintColor: isWarn
-            ? const Color(0x7A1C0A0E)
-            : const Color(0x6014141A),
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -724,8 +811,6 @@ class _LiquidExtBtn extends StatelessWidget {
       haptic: false,
       child: LiquidGlassContainer(
         borderRadius: 10,
-        blurSigma: 16,
-        tintColor: const Color(0x4016161C),
         shadows: const [],
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Text(

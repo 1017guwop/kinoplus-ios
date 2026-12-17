@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/models.dart';
@@ -10,7 +9,8 @@ import '../theme/netflix_theme.dart';
 import 'liquid_glass.dart';
 
 /// Znovupoužitelný widget pro pravý horní roh na všech 4 hlavních záložkách.
-/// Zobrazuje avatar aktivního profilu (38 × 38 px) a kulaté Liquid Glass ozubené kolečko.
+/// Zobrazuje kulaté Liquid Glass tlačítko s nativní iOS ikonou panáčka (38 × 38 px)
+/// a kulaté Liquid Glass ozubené kolečko (38 × 38 px).
 class ProfileHeaderActions extends StatelessWidget {
   const ProfileHeaderActions({super.key});
 
@@ -105,8 +105,75 @@ class ProfileHeaderActions extends StatelessWidget {
     );
   }
 
+  static Future<void> _promptPinAndSwitch(
+    BuildContext context,
+    AppState appState,
+    UserProfile profile,
+  ) async {
+    if (!profile.hasPin) {
+      AppHaptics.selection();
+      await appState.switchProfile(profile.id);
+      return;
+    }
+    final pinCtrl = TextEditingController();
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text('PIN pro ${profile.name}'),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: CupertinoTextField(
+            controller: pinCtrl,
+            autofocus: true,
+            obscureText: true,
+            maxLength: 6,
+            keyboardType: TextInputType.number,
+            placeholder: 'Zadejte PIN',
+            placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
+            style: const TextStyle(
+              color: Color(0xFFFFFFFF),
+              letterSpacing: 4,
+            ),
+            textAlign: TextAlign.center,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1C1C22),
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Zrušit'),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () async {
+              final entered = pinCtrl.text.trim();
+              Navigator.of(ctx).pop();
+              if (entered == profile.pin) {
+                AppHaptics.selection();
+                await appState.switchProfile(profile.id);
+              } else if (context.mounted) {
+                AppHaptics.medium();
+                NetflixTheme.showIosToast(
+                  context,
+                  'Nesprávný PIN profilu',
+                  isError: true,
+                );
+              }
+            },
+            child: const Text('Potvrdit'),
+          ),
+        ],
+      ),
+    );
+    pinCtrl.dispose();
+  }
+
   static void showSwitchProfilesSheet(BuildContext context) {
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     final appState = AppStateScope.of(context);
 
     showCupertinoModalPopup<void>(
@@ -122,8 +189,9 @@ class ProfileHeaderActions extends StatelessWidget {
             return CupertinoActionSheetAction(
               onPressed: () {
                 Navigator.of(ctx).pop();
-                HapticFeedback.selectionClick();
-                appState.switchProfile(p.id);
+                if (!isActive) {
+                  _promptPinAndSwitch(context, appState, p);
+                }
               },
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -138,10 +206,20 @@ class ProfileHeaderActions extends StatelessWidget {
                   Text(
                     p.name,
                     style: TextStyle(
-                      color: isActive ? const Color(0xFF0A84FF) : const Color(0xFFFFFFFF),
+                      color: isActive
+                          ? const Color(0xFF0A84FF)
+                          : const Color(0xFFFFFFFF),
                       fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                     ),
                   ),
+                  if (p.hasPin) ...[
+                    const SizedBox(width: 6),
+                    const Icon(
+                      CupertinoIcons.lock_fill,
+                      color: Color(0xFF8E8E93),
+                      size: 13,
+                    ),
+                  ],
                   if (isActive) ...[
                     const SizedBox(width: 8),
                     const Icon(
@@ -179,33 +257,27 @@ class ProfileHeaderActions extends StatelessWidget {
   }
 
   static Future<void> showManageProfilesModal(BuildContext context) async {
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     await Navigator.of(context).push(
       CupertinoPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => const _ManageProfilesView(),
+        builder: (_) => const ManageProfilesScreen(),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = AppStateScope.of(context);
-    final activeProf = appState.activeProfile;
-
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 1. Avatar aktivního profilu (38 × 38 px)
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        // 1. Kulaté Liquid Glass tlačítko s nativní iOS ikonou panáčka (38 × 38 px)
+        LiquidGlassIconButton(
+          icon: CupertinoIcons.person_fill,
+          size: 38,
+          iconSize: 18,
+          shareBackdrop: true,
           onTap: () => showSwitchProfilesSheet(context),
-          child: buildAvatarWidget(
-            profile: activeProf,
-            size: 38,
-            fontSize: 14,
-            borderRadius: 999,
-          ),
         ),
         const SizedBox(width: 10),
         // 2. Kulaté Liquid Glass ozubené kolečko (38 × 38 px)
@@ -227,14 +299,14 @@ class ProfileHeaderActions extends StatelessWidget {
   }
 }
 
-class _ManageProfilesView extends StatefulWidget {
-  const _ManageProfilesView();
+class ManageProfilesScreen extends StatefulWidget {
+  const ManageProfilesScreen({super.key});
 
   @override
-  State<_ManageProfilesView> createState() => _ManageProfilesViewState();
+  State<ManageProfilesScreen> createState() => _ManageProfilesScreenState();
 }
 
-class _ManageProfilesViewState extends State<_ManageProfilesView> {
+class _ManageProfilesScreenState extends State<ManageProfilesScreen> {
   final ImagePicker _picker = ImagePicker();
 
   Future<void> _pickPhotoForProfile(
@@ -242,7 +314,7 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
     AppState appState,
     UserProfile profile,
   ) async {
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     try {
       final xFile = await _picker.pickImage(
         source: ImageSource.gallery,
@@ -260,6 +332,7 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
     BuildContext context,
     AppState appState,
   ) async {
+    AppHaptics.light();
     final ctrl = TextEditingController();
     await showCupertinoDialog<void>(
       context: context,
@@ -300,6 +373,7 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
         ],
       ),
     );
+    ctrl.dispose();
   }
 
   Future<void> _showRenameDialog(
@@ -307,6 +381,7 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
     AppState appState,
     UserProfile profile,
   ) async {
+    AppHaptics.light();
     final ctrl = TextEditingController(text: profile.name);
     await showCupertinoDialog<void>(
       context: context,
@@ -343,6 +418,129 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
               }
             },
             child: const Text('Uložit'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _showPinDialog(
+    BuildContext context,
+    AppState appState,
+    UserProfile profile,
+  ) async {
+    AppHaptics.light();
+    final ctrl = TextEditingController(text: profile.pin);
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(
+          profile.hasPin ? 'Upravit PIN (${profile.name})' : 'Nastavit PIN',
+        ),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(
+            children: [
+              const Text(
+                'Zadejte 4místný číselný PIN pro ochranu profilu při přepínání.',
+                style: TextStyle(color: Color(0xFF8E8E93), fontSize: 12.5),
+              ),
+              const SizedBox(height: 10),
+              CupertinoTextField(
+                controller: ctrl,
+                autofocus: true,
+                obscureText: true,
+                maxLength: 6,
+                keyboardType: TextInputType.number,
+                placeholder: 'Např. 1234',
+                placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
+                style: const TextStyle(
+                  color: Color(0xFFFFFFFF),
+                  letterSpacing: 4,
+                ),
+                textAlign: TextAlign.center,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1C22),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (profile.hasPin)
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await appState.setProfilePin(profile.id, '');
+                if (mounted) {
+                  setState(() {});
+                  NetflixTheme.showIosToast(context, 'PIN profilu odebrán');
+                }
+              },
+              child: const Text('Odebrat PIN'),
+            ),
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Zrušit'),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () async {
+              final pin = ctrl.text.trim();
+              Navigator.of(ctx).pop();
+              if (pin.length >= 4) {
+                await appState.setProfilePin(profile.id, pin);
+                if (mounted) {
+                  setState(() {});
+                  NetflixTheme.showIosToast(context, 'PIN profilu uložen');
+                }
+              } else if (pin.isNotEmpty && mounted) {
+                NetflixTheme.showIosToast(
+                  context,
+                  'PIN musí mít alespoň 4 číslice',
+                  isError: true,
+                );
+              }
+            },
+            child: const Text('Uložit'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _confirmDeleteProfile(
+    BuildContext context,
+    AppState appState,
+    UserProfile profile,
+  ) async {
+    AppHaptics.medium();
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: const Text('Smazat profil?'),
+        content: Text(
+          'Opravdu chcete odstranit profil „${profile.name}“ včetně jeho seznamu a historie?',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Zrušit'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await appState.deleteProfile(profile.id);
+              if (mounted) setState(() {});
+            },
+            child: const Text('Smazat'),
           ),
         ],
       ),
@@ -392,11 +590,12 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
             const Padding(
               padding: EdgeInsets.only(left: 4, bottom: 12),
               child: Text(
-                'Vyberte fotku z galerie iPhonu nebo upravte název jednotlivých profilů. Každý profil uchovává vlastní data.',
+                'Upravte název, nastavte PIN, nahrajte fotku z galerie iPhonu nebo přidejte nový profil. Každý profil má vlastní data.',
                 style: TextStyle(
                   color: Color(0xFF8E8E93),
                   fontSize: 13,
                   height: 1.4,
+                  decoration: TextDecoration.none,
                 ),
               ),
             ),
@@ -469,6 +668,7 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                                     color: Color(0xFFFFFFFF),
                                     fontSize: 16.5,
                                     fontWeight: FontWeight.w700,
+                                    decoration: TextDecoration.none,
                                   ),
                                 ),
                               ),
@@ -476,7 +676,9 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                                 const SizedBox(width: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: const Color(0x3330D158),
                                     borderRadius: BorderRadius.circular(6),
@@ -487,8 +689,17 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                                       color: Color(0xFF30D158),
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w800,
+                                      decoration: TextDecoration.none,
                                     ),
                                   ),
+                                ),
+                              ],
+                              if (p.hasPin) ...[
+                                const SizedBox(width: 5),
+                                const Icon(
+                                  CupertinoIcons.lock_fill,
+                                  color: Color(0xFFFFD60A),
+                                  size: 13,
                                 ),
                               ],
                             ],
@@ -497,23 +708,31 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                           Row(
                             children: [
                               GestureDetector(
-                                onTap: () => _pickPhotoForProfile(
-                                    context, appState, p),
+                                onTap: () =>
+                                    _pickPhotoForProfile(context, appState, p),
                                 child: Text(
-                                  hasCustomPhoto ? 'Změnit fotku' : 'Nahrát fotku',
+                                  hasCustomPhoto
+                                      ? 'Změnit fotku'
+                                      : 'Nahrát fotku',
                                   style: const TextStyle(
                                     color: Color(0xFF0A84FF),
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
+                                    decoration: TextDecoration.none,
                                   ),
                                 ),
                               ),
                               if (hasCustomPhoto) ...[
-                                const Text(' • ',
-                                    style: TextStyle(color: Color(0xFF8E8E93))),
+                                const Text(
+                                  ' • ',
+                                  style: TextStyle(
+                                    color: Color(0xFF8E8E93),
+                                    decoration: TextDecoration.none,
+                                  ),
+                                ),
                                 GestureDetector(
                                   onTap: () async {
-                                    HapticFeedback.lightImpact();
+                                    AppHaptics.light();
                                     await appState.removeProfileAvatar(p.id);
                                     if (mounted) setState(() {});
                                   },
@@ -523,6 +742,7 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                                       color: Color(0xFFFF453A),
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
+                                      decoration: TextDecoration.none,
                                     ),
                                   ),
                                 ),
@@ -533,7 +753,22 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                       ),
                     ),
                     CupertinoButton(
-                      padding: EdgeInsets.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
+                      onPressed: () => _showPinDialog(context, appState, p),
+                      child: Icon(
+                        p.hasPin
+                            ? CupertinoIcons.lock_fill
+                            : CupertinoIcons.lock_open,
+                        color: p.hasPin
+                            ? const Color(0xFFFFD60A)
+                            : const Color(0xFF8E8E93),
+                        size: 19,
+                      ),
+                    ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
                       onPressed: () => _showRenameDialog(context, appState, p),
                       child: const Icon(
                         CupertinoIcons.pencil,
@@ -543,12 +778,10 @@ class _ManageProfilesViewState extends State<_ManageProfilesView> {
                     ),
                     if (profiles.length > 1)
                       CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        onPressed: () async {
-                          HapticFeedback.mediumImpact();
-                          await appState.deleteProfile(p.id);
-                          if (mounted) setState(() {});
-                        },
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: Size.zero,
+                        onPressed: () =>
+                            _confirmDeleteProfile(context, appState, p),
                         child: const Icon(
                           CupertinoIcons.trash,
                           color: Color(0xFFFF453A),

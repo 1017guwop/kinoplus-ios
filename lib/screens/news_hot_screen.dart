@@ -1,10 +1,7 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
-import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
@@ -64,7 +61,7 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
                           iconSize: 17,
                           shareBackdrop: true,
                           onTap: () {
-                            HapticFeedback.lightImpact();
+                            AppHaptics.light();
                             appState.refreshCsfd();
                           },
                         ),
@@ -100,7 +97,12 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
             const SizedBox(height: 12),
             Expanded(
               child: _buildActiveSegmentBody(
-                  appState, items, cols, isCsfd, bottomPad),
+                appState,
+                items,
+                cols,
+                isCsfd,
+                bottomPad,
+              ),
             ),
           ],
         ),
@@ -207,7 +209,7 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          HapticFeedback.selectionClick();
+          AppHaptics.selection();
           setState(() => _segment = idx);
         },
         child: AnimatedContainer(
@@ -215,7 +217,9 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
           curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
           decoration: BoxDecoration(
-            color: active ? const Color(0xFFFFFFFF) : Colors.transparent,
+            color: active
+                ? const Color(0xFFFFFFFF)
+                : CupertinoColors.transparent,
             borderRadius: BorderRadius.circular(11),
           ),
           child: Row(
@@ -225,7 +229,9 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
               Icon(
                 icon,
                 size: 14,
-                color: active ? const Color(0xFF000000) : const Color(0xFF8E8E93),
+                color: active
+                    ? const Color(0xFF000000)
+                    : const Color(0xFF8E8E93),
               ),
               const SizedBox(width: 5),
               Flexible(
@@ -234,7 +240,9 @@ class _NewsHotScreenState extends State<NewsHotScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: active ? const Color(0xFF000000) : const Color(0xFFFFFFFF),
+                    color: active
+                        ? const Color(0xFF000000)
+                        : const Color(0xFFFFFFFF),
                     fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     fontSize: 12.5,
                     letterSpacing: -0.2,

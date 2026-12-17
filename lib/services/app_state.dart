@@ -71,6 +71,8 @@ class AppState extends ChangeNotifier {
     titulky = TitulkyService();
 
     settings = storage.loadSettings();
+    AppHaptics.enabled = settings.hapticsEnabled;
+
     profiles = storage.loadProfiles();
     activeProfileId = storage.loadActiveProfileId();
     if (!profiles.any((p) => p.id == activeProfileId)) {
@@ -137,6 +139,10 @@ class AppState extends ChangeNotifier {
     await _updateProfileById(profileId, (p) => p.copyWith(name: clean));
   }
 
+  Future<void> setProfilePin(String profileId, String pin) async {
+    await _updateProfileById(profileId, (p) => p.copyWith(pin: pin.trim()));
+  }
+
   Future<void> deleteProfile(String profileId) async {
     if (profiles.length <= 1) return;
     final target = profiles.firstWhere((p) => p.id == profileId);
@@ -198,6 +204,7 @@ class AppState extends ChangeNotifier {
     bool reloadHome = true,
   }) async {
     settings = next;
+    AppHaptics.enabled = next.hapticsEnabled;
     await storage.saveSettings(next);
     notifyListeners();
     if (reloadHome) {

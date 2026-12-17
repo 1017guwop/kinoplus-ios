@@ -1,12 +1,9 @@
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
-import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/media_card.dart';
@@ -30,26 +27,66 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   static final List<_GenreTile> _genreTiles = [
-    _GenreTile(28, 'Akční', [const Color(0xFF2B0B0E), const Color(0xFF141418)],
-        CupertinoIcons.flame_fill),
-    _GenreTile(878, 'Sci-Fi', [const Color(0xFF0B1B38), const Color(0xFF141418)],
-        CupertinoIcons.sparkles),
-    _GenreTile(35, 'Komedie', [const Color(0xFF332008), const Color(0xFF141418)],
-        CupertinoIcons.smiley_fill),
-    _GenreTile(27, 'Horory', [const Color(0xFF260D33), const Color(0xFF141418)],
-        CupertinoIcons.moon_stars_fill),
-    _GenreTile(53, 'Thrillery', [const Color(0xFF0A2626), const Color(0xFF141418)],
-        CupertinoIcons.eye_fill),
-    _GenreTile(16, 'Animované', [const Color(0xFF330D22), const Color(0xFF141418)],
-        CupertinoIcons.wand_stars),
-    _GenreTile(80, 'Krimi', [const Color(0xFF1E242B), const Color(0xFF141418)],
-        CupertinoIcons.shield_lefthalf_fill),
-    _GenreTile(12, 'Dobrodružné', [const Color(0xFF0D2916), const Color(0xFF141418)],
-        CupertinoIcons.compass_fill),
-    _GenreTile(14, 'Fantasy', [const Color(0xFF22113B), const Color(0xFF141418)],
-        CupertinoIcons.bolt_fill),
-    _GenreTile(10749, 'Romantické', [const Color(0xFF360D1A), const Color(0xFF141418)],
-        CupertinoIcons.heart_fill),
+    _GenreTile(
+      28,
+      'Akční',
+      [const Color(0xFF2B0B0E), const Color(0xFF141418)],
+      CupertinoIcons.flame_fill,
+    ),
+    _GenreTile(
+      878,
+      'Sci-Fi',
+      [const Color(0xFF0B1B38), const Color(0xFF141418)],
+      CupertinoIcons.sparkles,
+    ),
+    _GenreTile(
+      35,
+      'Komedie',
+      [const Color(0xFF332008), const Color(0xFF141418)],
+      CupertinoIcons.smiley_fill,
+    ),
+    _GenreTile(
+      27,
+      'Horory',
+      [const Color(0xFF260D33), const Color(0xFF141418)],
+      CupertinoIcons.moon_stars_fill,
+    ),
+    _GenreTile(
+      53,
+      'Thrillery',
+      [const Color(0xFF0A2626), const Color(0xFF141418)],
+      CupertinoIcons.eye_fill,
+    ),
+    _GenreTile(
+      16,
+      'Animované',
+      [const Color(0xFF330D22), const Color(0xFF141418)],
+      CupertinoIcons.wand_stars,
+    ),
+    _GenreTile(
+      80,
+      'Krimi',
+      [const Color(0xFF1E242B), const Color(0xFF141418)],
+      CupertinoIcons.shield_lefthalf_fill,
+    ),
+    _GenreTile(
+      12,
+      'Dobrodružné',
+      [const Color(0xFF0D2916), const Color(0xFF141418)],
+      CupertinoIcons.compass_fill,
+    ),
+    _GenreTile(
+      14,
+      'Fantasy',
+      [const Color(0xFF22113B), const Color(0xFF141418)],
+      CupertinoIcons.bolt_fill,
+    ),
+    _GenreTile(
+      10749,
+      'Romantické',
+      [const Color(0xFF360D1A), const Color(0xFF141418)],
+      CupertinoIcons.heart_fill,
+    ),
   ];
 
   final TextEditingController _ctrl = TextEditingController();
@@ -111,7 +148,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _openGenre(_GenreTile tile, {bool append = false}) async {
     final appState = AppStateScope.of(context);
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     if (!append) {
       FocusScope.of(context).unfocus();
       setState(() {
@@ -218,7 +255,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _deleteHistoryItem(AppState appState, int idx) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     appState.searchHistory.removeAt(idx);
     await appState.storage.saveSearchHistory(appState.searchHistory);
     if (mounted) setState(() {});
@@ -258,7 +295,9 @@ class _SearchScreenState extends State<SearchScreen> {
                         fontSize: 15,
                       ),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 10),
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
                       borderRadius: BorderRadius.circular(12),
                       backgroundColor: const Color(0xFF141418),
                       itemColor: const Color(0xFF8E8E93),
@@ -279,15 +318,17 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: GestureDetector(
                   onTap: () {
-                    HapticFeedback.lightImpact();
+                    AppHaptics.light();
                     setState(() {
                       _activeGenre = null;
                       _mediaResults = [];
                     });
                   },
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFE50914),
                       borderRadius: BorderRadius.circular(999),
@@ -295,8 +336,11 @@ class _SearchScreenState extends State<SearchScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(CupertinoIcons.chevron_back,
-                            color: Color(0xFFFFFFFF), size: 15),
+                        const Icon(
+                          CupertinoIcons.chevron_back,
+                          color: Color(0xFFFFFFFF),
+                          size: 15,
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           _activeGenre!.name,
@@ -413,7 +457,7 @@ class _SearchScreenState extends State<SearchScreen> {
           final p = _peopleResults[idx];
           return GestureDetector(
             onTap: () {
-              HapticFeedback.selectionClick();
+              AppHaptics.selection();
               if (_ctrl.text.trim().isNotEmpty) {
                 appState.addSearchHistory(_mode, _ctrl.text.trim());
               }
@@ -507,7 +551,9 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildModernDiscoverySections(
-      AppState appState, double gridBottomPad) {
+    AppState appState,
+    double gridBottomPad,
+  ) {
     final trending = appState.trending;
 
     return ListView(
@@ -529,7 +575,7 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               GestureDetector(
                 onTap: () {
-                  HapticFeedback.lightImpact();
+                  AppHaptics.light();
                   appState.clearSearchHistory();
                 },
                 child: const Text(
@@ -554,7 +600,7 @@ class _SearchScreenState extends State<SearchScreen> {
               final m = h['mode'] ?? 'multi';
               return GestureDetector(
                 onTap: () {
-                  HapticFeedback.selectionClick();
+                  AppHaptics.selection();
                   setState(() => _mode = m);
                   _ctrl.text = q;
                   _runSearch(append: false, recordHistory: false);
@@ -625,7 +671,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    HapticFeedback.lightImpact();
+                    AppHaptics.light();
                     showTitleDetailModal(
                       context,
                       item.mediaType,
@@ -666,7 +712,7 @@ class _SearchScreenState extends State<SearchScreen> {
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
                               colors: [
-                                Colors.transparent,
+                                Color(0x00000000),
                                 Color(0xD9000000),
                               ],
                               stops: [0.35, 1.0],

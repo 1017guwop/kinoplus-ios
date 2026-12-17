@@ -1,7 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -227,13 +226,13 @@ class _MediaCardState extends State<MediaCard> {
         onTapCancel: () => setState(() => _pressed = false),
         onTapUp: (_) => setState(() => _pressed = false),
         onTap: () {
-          HapticFeedback.lightImpact();
+          AppHaptics.light();
           widget.onTap();
         },
         onLongPress: widget.onLongPress == null
             ? null
             : () {
-                HapticFeedback.mediumImpact();
+                AppHaptics.medium();
                 widget.onLongPress!();
               },
         child: AnimatedScale(
@@ -289,10 +288,13 @@ class _MediaCardState extends State<MediaCard> {
                                     if (item.langTags.isNotEmpty)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 2.5),
+                                          horizontal: 6,
+                                          vertical: 2.5,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: NetflixTheme.badgeBackground(
-                                              item.langTags.first),
+                                            item.langTags.first,
+                                          ),
                                           borderRadius:
                                               BorderRadius.circular(5),
                                         ),
@@ -300,7 +302,8 @@ class _MediaCardState extends State<MediaCard> {
                                           item.langTags.first,
                                           style: TextStyle(
                                             color: NetflixTheme.badgeTextColor(
-                                                item.langTags.first),
+                                              item.langTags.first,
+                                            ),
                                             fontSize: 9.5,
                                             fontWeight: FontWeight.w800,
                                           ),
@@ -311,10 +314,13 @@ class _MediaCardState extends State<MediaCard> {
                                         const SizedBox(width: 4),
                                       Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 5.5, vertical: 2.5),
+                                          horizontal: 5.5,
+                                          vertical: 2.5,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: NetflixTheme.badgeBackground(
-                                              'VOD'),
+                                            'VOD',
+                                          ),
                                           borderRadius:
                                               BorderRadius.circular(5),
                                         ),
@@ -322,7 +328,8 @@ class _MediaCardState extends State<MediaCard> {
                                           'VOD',
                                           style: TextStyle(
                                             color: NetflixTheme.badgeTextColor(
-                                                'VOD'),
+                                              'VOD',
+                                            ),
                                             fontSize: 9.5,
                                             fontWeight: FontWeight.w800,
                                           ),
@@ -360,7 +367,9 @@ class _MediaCardState extends State<MediaCard> {
                                     color: Colors.black.withValues(alpha: 0.62),
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                        color: Colors.white70, width: 1.2),
+                                      color: Colors.white70,
+                                      width: 1.2,
+                                    ),
                                   ),
                                   child: const Icon(
                                     CupertinoIcons.play_fill,
@@ -375,7 +384,9 @@ class _MediaCardState extends State<MediaCard> {
                                 right: 6,
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 3),
+                                    horizontal: 6,
+                                    vertical: 3,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: Colors.black.withValues(alpha: 0.78),
                                     borderRadius: BorderRadius.circular(6),
@@ -433,7 +444,9 @@ class _MediaCardState extends State<MediaCard> {
                                         margin:
                                             const EdgeInsets.only(bottom: 3),
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 2),
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: NetflixTheme.netflixRed,
                                           borderRadius:
@@ -497,8 +510,9 @@ class _MediaCardState extends State<MediaCard> {
                                           backgroundColor: Colors.white24,
                                           valueColor:
                                               const AlwaysStoppedAnimation<
-                                                      Color>(
-                                                  NetflixTheme.netflixRed),
+                                                  Color>(
+                                            NetflixTheme.netflixRed,
+                                          ),
                                         ),
                                       ),
                                     ] else if (widget.showProgress) ...[
@@ -512,8 +526,9 @@ class _MediaCardState extends State<MediaCard> {
                                           backgroundColor: Colors.white24,
                                           valueColor:
                                               const AlwaysStoppedAnimation<
-                                                      Color>(
-                                                  NetflixTheme.netflixRed),
+                                                  Color>(
+                                            NetflixTheme.netflixRed,
+                                          ),
                                         ),
                                       ),
                                     ],

@@ -1,7 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -64,7 +63,7 @@ class _PersonScreenState extends State<PersonScreen> {
       label: 'Zpět',
       iconSize: 16,
       onTap: () {
-        HapticFeedback.lightImpact();
+        AppHaptics.light();
         Navigator.of(context).pop();
       },
     );
@@ -76,7 +75,7 @@ class _PersonScreenState extends State<PersonScreen> {
       size: 34,
       iconSize: 15,
       onTap: () {
-        HapticFeedback.lightImpact();
+        AppHaptics.light();
         Navigator.of(context).popUntil((route) => route.isFirst);
       },
     );
@@ -111,7 +110,7 @@ class _PersonScreenState extends State<PersonScreen> {
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
-                  HapticFeedback.selectionClick();
+                  AppHaptics.selection();
                   setState(() => _bioExpanded = !_bioExpanded);
                 },
                 child: Padding(

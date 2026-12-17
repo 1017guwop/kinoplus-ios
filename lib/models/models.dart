@@ -1,9 +1,26 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
 
 const String kDefaultDeviceUuid = 'a7b8c9d0-4e5f-4a1b-9c2d-8e7f6a5b4c3d';
 const String kDefaultTraktClientId =
     'jDqTydgrO1NtN2py17wi8Ng4kcIEiCEHfwXEP0QBb_Q';
 const String kDefaultTmdbApiKey = 'e426c5230d29359f992fd42737103915';
+
+class AppHaptics {
+  static bool enabled = true;
+
+  static void light() {
+    if (enabled) HapticFeedback.lightImpact();
+  }
+
+  static void medium() {
+    if (enabled) HapticFeedback.mediumImpact();
+  }
+
+  static void selection() {
+    if (enabled) HapticFeedback.selectionClick();
+  }
+}
 
 class VodInfo {
   final bool isOnVod;
@@ -55,6 +72,7 @@ class UserProfile {
   final String name;
   final int colorIndex;
   final String? avatarPath;
+  final String pin;
   final TraktSession? traktSession;
   final List<MediaItem> watchlist;
   final List<MediaItem> favorites;
@@ -67,6 +85,7 @@ class UserProfile {
     required this.name,
     this.colorIndex = 0,
     this.avatarPath,
+    this.pin = '',
     this.traktSession,
     this.watchlist = const [],
     this.favorites = const [],
@@ -75,12 +94,15 @@ class UserProfile {
     this.watchedEpisodes = const {},
   });
 
+  bool get hasPin => pin.trim().isNotEmpty;
+
   UserProfile copyWith({
     String? id,
     String? name,
     int? colorIndex,
     String? avatarPath,
     bool clearAvatar = false,
+    String? pin,
     TraktSession? traktSession,
     bool clearTrakt = false,
     List<MediaItem>? watchlist,
@@ -94,6 +116,7 @@ class UserProfile {
       name: name ?? this.name,
       colorIndex: colorIndex ?? this.colorIndex,
       avatarPath: clearAvatar ? null : (avatarPath ?? this.avatarPath),
+      pin: pin ?? this.pin,
       traktSession: clearTrakt ? null : (traktSession ?? this.traktSession),
       watchlist: watchlist ?? this.watchlist,
       favorites: favorites ?? this.favorites,
@@ -109,6 +132,7 @@ class UserProfile {
         'color_index': colorIndex,
         if (avatarPath != null && avatarPath!.isNotEmpty)
           'avatar_path': avatarPath,
+        if (pin.isNotEmpty) 'pin': pin,
         if (traktSession != null) 'trakt_session': traktSession!.toJson(),
         'watchlist': watchlist.map((e) => e.toJson()).toList(),
         'favorites': favorites.map((e) => e.toJson()).toList(),
@@ -146,6 +170,7 @@ class UserProfile {
       name: (json['name'] ?? 'Profil').toString(),
       colorIndex: int.tryParse(json['color_index']?.toString() ?? '0') ?? 0,
       avatarPath: json['avatar_path']?.toString(),
+      pin: (json['pin'] ?? '').toString(),
       traktSession: parseTrakt(json['trakt_session']),
       watchlist: parseList(json['watchlist']),
       favorites: parseList(json['favorites']),
@@ -190,7 +215,7 @@ class AppSettings {
   final String titulkyUsername;
   final String titulkyPassword;
   final int preferredLanguage; // 0 = CZ, 1 = SK, 2 = Orig
-  final int dialogueBoost; // 0 = Vypnuto, 1 = Střední, 2 = Vysoké
+  final int dialogueBoost; // 0 = Vypnuto, 1 = 150 %, 2 = 200 %
   final int preferredQuality; // 0 = Auto, 1 = 4K, 2 = 1080p, 3 = 720p
   final bool prioritizePostVod;
   final bool wifiOnlyOrWarnCellular;
@@ -201,11 +226,15 @@ class AppSettings {
   final bool autoSubtitlesForeign;
   final int subFontSizePreset; // 0 = Malé, 1 = Střední, 2 = Velké, 3 = Extra
   final int subStylePreset; // 0 = Bílé stín, 1 = Žluté stín, 2 = Bílé černý box
+  final int subColorPreset; // 0 = Bílá, 1 = Žlutá (kino), 2 = Světle modrá
+  final int subFontPreset; // 0 = Moderní Sans, 1 = Tučné (Bold), 2 = Filmové Serif
+  final int subBgPreset; // 0 = Stín bez pozadí, 1 = Poloprůhledný box, 2 = Plný černý box
   final bool preferCzSubs;
   final bool autoBgSubtitles;
   final bool autoPlayNextEpisode;
   final bool autoPipOnBackground;
   final bool enablePinchToZoom;
+  final bool hapticsEnabled;
   final String traktClientId;
   final bool traktScrobble;
   final String mdblistApiKey;
@@ -234,11 +263,15 @@ class AppSettings {
     this.autoSubtitlesForeign = true,
     this.subFontSizePreset = 1,
     this.subStylePreset = 0,
+    this.subColorPreset = 0,
+    this.subFontPreset = 0,
+    this.subBgPreset = 0,
     this.preferCzSubs = true,
     this.autoBgSubtitles = true,
     this.autoPlayNextEpisode = true,
     this.autoPipOnBackground = true,
     this.enablePinchToZoom = true,
+    this.hapticsEnabled = true,
     this.traktClientId = '',
     this.traktScrobble = true,
     this.mdblistApiKey = '',
@@ -290,11 +323,15 @@ class AppSettings {
     bool? autoSubtitlesForeign,
     int? subFontSizePreset,
     int? subStylePreset,
+    int? subColorPreset,
+    int? subFontPreset,
+    int? subBgPreset,
     bool? preferCzSubs,
     bool? autoBgSubtitles,
     bool? autoPlayNextEpisode,
     bool? autoPipOnBackground,
     bool? enablePinchToZoom,
+    bool? hapticsEnabled,
     String? traktClientId,
     bool? traktScrobble,
     String? mdblistApiKey,
@@ -324,11 +361,15 @@ class AppSettings {
       autoSubtitlesForeign: autoSubtitlesForeign ?? this.autoSubtitlesForeign,
       subFontSizePreset: subFontSizePreset ?? this.subFontSizePreset,
       subStylePreset: subStylePreset ?? this.subStylePreset,
+      subColorPreset: subColorPreset ?? this.subColorPreset,
+      subFontPreset: subFontPreset ?? this.subFontPreset,
+      subBgPreset: subBgPreset ?? this.subBgPreset,
       preferCzSubs: preferCzSubs ?? this.preferCzSubs,
       autoBgSubtitles: autoBgSubtitles ?? this.autoBgSubtitles,
       autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
       autoPipOnBackground: autoPipOnBackground ?? this.autoPipOnBackground,
       enablePinchToZoom: enablePinchToZoom ?? this.enablePinchToZoom,
+      hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       traktClientId: traktClientId ?? this.traktClientId,
       traktScrobble: traktScrobble ?? this.traktScrobble,
       mdblistApiKey: mdblistApiKey ?? this.mdblistApiKey,
@@ -359,11 +400,15 @@ class AppSettings {
         'auto_subtitles_foreign': autoSubtitlesForeign,
         'sub_font_size_preset': subFontSizePreset,
         'sub_style_preset': subStylePreset,
+        'sub_color_preset': subColorPreset,
+        'sub_font_preset': subFontPreset,
+        'sub_bg_preset': subBgPreset,
         'prefer_cz_subs': preferCzSubs,
         'auto_bg_subtitles': autoBgSubtitles,
         'auto_play_next_episode': autoPlayNextEpisode,
         'auto_pip_background': autoPipOnBackground,
         'enable_pinch_to_zoom': enablePinchToZoom,
+        'haptics_enabled': hapticsEnabled,
         'trakt_client_id': traktClientId,
         'trakt_scrobble': traktScrobble,
         'mdblist_api_key': mdblistApiKey,
@@ -384,6 +429,9 @@ class AppSettings {
     }
 
     final rawTmdb = (json['tmdb_api_key'] ?? '').toString().trim();
+    final stylePreset = parseInt(json['sub_style_preset'], 0);
+    final defColor = stylePreset == 1 ? 1 : 0;
+    final defBg = stylePreset == 2 ? 2 : 0;
 
     return AppSettings(
       tmdbApiKey: rawTmdb.isNotEmpty ? rawTmdb : kDefaultTmdbApiKey,
@@ -406,12 +454,16 @@ class AppSettings {
       subtitleMode: parseInt(json['subtitle_mode'], 0),
       autoSubtitlesForeign: parseBool(json['auto_subtitles_foreign'], true),
       subFontSizePreset: parseInt(json['sub_font_size_preset'], 1),
-      subStylePreset: parseInt(json['sub_style_preset'], 0),
+      subStylePreset: stylePreset,
+      subColorPreset: parseInt(json['sub_color_preset'], defColor),
+      subFontPreset: parseInt(json['sub_font_preset'], 0),
+      subBgPreset: parseInt(json['sub_bg_preset'], defBg),
       preferCzSubs: parseBool(json['prefer_cz_subs'], true),
       autoBgSubtitles: parseBool(json['auto_bg_subtitles'], true),
       autoPlayNextEpisode: parseBool(json['auto_play_next_episode'], true),
       autoPipOnBackground: parseBool(json['auto_pip_background'], true),
       enablePinchToZoom: parseBool(json['enable_pinch_to_zoom'], true),
+      hapticsEnabled: parseBool(json['haptics_enabled'], true),
       traktClientId: (json['trakt_client_id'] ?? '').toString(),
       traktScrobble: parseBool(json['trakt_scrobble'], true),
       mdblistApiKey: (json['mdblist_api_key'] ?? '').toString(),

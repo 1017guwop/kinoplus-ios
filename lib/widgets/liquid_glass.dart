@@ -1,11 +1,12 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
+import '../models/models.dart';
+
 /// Skleněný kontejner postavený na Impeller shaderu (`GlassSurface`)
-/// bez ostrých bílých obrysů (`rim: false, edge: false`).
+/// bez ostrých bílých obrysů (`rim: false, edge: false`) a bez vnitřního dvojitého rámečku.
 class LiquidGlassContainer extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -34,9 +35,13 @@ class LiquidGlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final effStyle =
         style ?? (activeHighlight ? GlassStyle.regular : GlassStyle.clear);
+    final paddedChild = padding != null
+        ? Padding(padding: padding!, child: child)
+        : child;
+
     return GlassSurface(
       borderRadius: BorderRadius.circular(borderRadius),
-      padding: padding ?? EdgeInsets.zero,
+      padding: EdgeInsets.zero,
       style: effStyle,
       shareBackdrop: shareBackdrop,
       rim: false,
@@ -50,14 +55,11 @@ class LiquidGlassContainer extends StatelessWidget {
             ),
           ],
       child: activeHighlight
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xCC0A0A0E),
-                borderRadius: BorderRadius.circular(borderRadius),
-              ),
-              child: child,
+          ? ColoredBox(
+              color: const Color(0xCC0A0A0E),
+              child: paddedChild,
             )
-          : child,
+          : paddedChild,
     );
   }
 }
@@ -116,7 +118,7 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
       onTap: widget.onTap == null
           ? null
           : () {
-              if (widget.haptic) HapticFeedback.lightImpact();
+              if (widget.haptic) AppHaptics.light();
               widget.onTap!();
             },
       child: AnimatedBuilder(
@@ -131,8 +133,8 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
   }
 }
 
-/// Kulatá skleněná čočka (‹, ✕, ikona) nad `GlassSurface` bez ostré linky,
-/// se zvětšením 1.0 -> 1.05 při dotyku.
+/// Kulatá skleněná čočka nebo pilulka s textem (`‹ Zpět`, `✕`, ikona) nad `GlassSurface`
+/// bez dvojitého vnitřního oválného okraje.
 class LiquidGlassIconButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -167,7 +169,7 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
       onTapCancel: () => setState(() => _pressed = false),
       onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
-        HapticFeedback.lightImpact();
+        AppHaptics.light();
         widget.onTap();
       },
       child: AnimatedScale(
@@ -187,43 +189,52 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
               offset: Offset(0, 5),
             ),
           ],
-          padding: hasLabel
-              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
-              : EdgeInsets.zero,
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: hasLabel
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(widget.icon,
-                          color: Colors.white, size: widget.iconSize),
-                      const SizedBox(width: 4),
-                      Text(
-                        widget.label!,
-                        style: const TextStyle(
+          padding: EdgeInsets.zero,
+          child: hasLabel
+              ? ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.16),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          widget.icon,
                           color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          decoration: TextDecoration.none,
+                          size: widget.iconSize,
                         ),
-                      ),
-                    ],
-                  )
-                : SizedBox(
-                    width: widget.size,
-                    height: widget.size,
-                    child: Icon(
-                      widget.icon,
-                      color: Colors.white,
-                      size: widget.iconSize,
+                        const SizedBox(width: 4),
+                        Text(
+                          widget.label!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-          ),
+                )
+              : Container(
+                  width: widget.size,
+                  height: widget.size,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.black.withValues(alpha: 0.16),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    widget.icon,
+                    color: Colors.white,
+                    size: widget.iconSize,
+                  ),
+                ),
         ),
       ),
     );
@@ -262,8 +273,7 @@ class LiquidGlassLensButton extends StatelessWidget {
   }
 }
 
-/// Plovoucí skleněná pilulka nad `GlassSurface` bez ostré bílé linky.
-/// Aktivní stav má zapuštěnou tmavou výplň s čitelným bílým textem.
+/// Plovoucí skleněná pilulka nad `GlassSurface` bez ostré bílé linky a bez dvojitého okraje.
 class LiquidGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -296,7 +306,7 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
       onTapCancel: () => setState(() => _pressed = false),
       onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
-        HapticFeedback.lightImpact();
+        AppHaptics.light();
         widget.onTap();
       },
       child: AnimatedScale(
@@ -317,36 +327,35 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
             ),
           ],
           padding: EdgeInsets.zero,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: BoxDecoration(
-              color: active
-                  ? const Color(0xCC0A0A0E)
-                  : Colors.black.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(
-                    widget.icon,
-                    size: 13.5,
-                    color: active ? Colors.white : const Color(0xFFE5E5EA),
+          child: ColoredBox(
+            color: active
+                ? const Color(0xCC0A0A0E)
+                : Colors.black.withValues(alpha: 0.14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(
+                      widget.icon,
+                      size: 13.5,
+                      color: active ? Colors.white : const Color(0xFFE5E5EA),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      color: active ? Colors.white : const Color(0xFFE5E5EA),
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                      letterSpacing: -0.15,
+                      decoration: TextDecoration.none,
+                    ),
                   ),
-                  const SizedBox(width: 5),
                 ],
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    color: active ? Colors.white : const Color(0xFFE5E5EA),
-                    fontSize: 12.5,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                    letterSpacing: -0.15,
-                    decoration: TextDecoration.none,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

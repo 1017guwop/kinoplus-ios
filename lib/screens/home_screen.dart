@@ -1,10 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
-import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
 import '../widgets/hero_billboard.dart';
 import '../widgets/liquid_glass.dart';
@@ -104,7 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _selectFilter(String? filter) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     final next = _activeFilter == filter ? null : filter;
     setState(() {
       _activeFilter = next;
@@ -265,8 +263,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0x8F000000),
-                      Color(0x38000000),
+                      Color(0x9E000000),
+                      Color(0x40000000),
                       Color(0x00000000),
                     ],
                     stops: [0.0, 0.55, 1.0],
@@ -291,29 +289,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       if (_activeFilter == null)
-                        Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.asset(
-                                'assets/icon.png',
-                                width: 28,
-                                height: 28,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            const Text(
-                              'KinoPlus',
-                              style: TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.5,
-                                color: Color(0xFFFFFFFF),
-                                decoration: TextDecoration.none,
-                              ),
-                            ),
-                          ],
+                        Image.asset(
+                          'assets/logo.png',
+                          height: 26,
+                          fit: BoxFit.contain,
                         )
                       else
                         LiquidGlassIconButton(
@@ -418,8 +397,12 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(
           controller: _homeScroll,
           physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(18,
-              MediaQuery.of(context).padding.top + 120.0, 18, bottomPad + 96.0),
+          padding: EdgeInsets.fromLTRB(
+            18,
+            MediaQuery.of(context).padding.top + 120.0,
+            18,
+            bottomPad + 96.0,
+          ),
           children: [
             Container(
               padding: const EdgeInsets.all(22),
@@ -456,16 +439,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 16),
                   LiquidGlassPressable(
                     onTap: () {
-                      HapticFeedback.lightImpact();
+                      AppHaptics.light();
                       Navigator.of(context).push(
                         CupertinoPageRoute<void>(
-                            builder: (_) => const SettingsScreen()),
+                          builder: (_) => const SettingsScreen(),
+                        ),
                       );
                     },
                     haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 11),
+                        horizontal: 18,
+                        vertical: 11,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFE50914),
                         borderRadius: BorderRadius.circular(11),
@@ -473,8 +459,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(CupertinoIcons.gear_solid,
-                              color: Color(0xFFFFFFFF), size: 17),
+                          Icon(
+                            CupertinoIcons.gear_solid,
+                            color: Color(0xFFFFFFFF),
+                            size: 17,
+                          ),
                           SizedBox(width: 8),
                           Text(
                             'Otevřít Nastavení',
@@ -494,9 +483,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             if (appState.csfdTips.isNotEmpty) ...[
               const SizedBox(height: 18),
-              _buildCarousel('ČSFD TV tipy dne', 'home_no_key_csfd',
-                  appState.csfdTips,
-                  portrait: false, isFirst: true),
+              _buildCarousel(
+                'ČSFD TV tipy dne',
+                'home_no_key_csfd',
+                appState.csfdTips,
+                portrait: false,
+                isFirst: true,
+              ),
             ],
           ],
         ),
@@ -523,13 +516,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 14),
                 LiquidGlassPressable(
                   onTap: () {
-                    HapticFeedback.lightImpact();
+                    AppHaptics.light();
                     appState.loadHome(forceRefresh: true);
                   },
                   haptic: false,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 11),
+                      horizontal: 20,
+                      vertical: 11,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFE50914),
                       borderRadius: BorderRadius.circular(11),
@@ -562,7 +557,8 @@ class _HomeScreenState extends State<HomeScreen> {
       child: CustomScrollView(
         controller: _homeScroll,
         physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics()),
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
         slivers: [
           CupertinoSliverRefreshControl(
             onRefresh: () => appState.loadHome(forceRefresh: true),
@@ -573,11 +569,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 items: heroItems,
                 onPlay: (item, heroTag) {
                   if (item.mediaType == 'tv') {
-                    showTitleDetailModal(context, item.mediaType, item.id,
-                        fallback: item, heroTag: heroTag);
+                    showTitleDetailModal(
+                      context,
+                      item.mediaType,
+                      item.id,
+                      fallback: item,
+                      heroTag: heroTag,
+                    );
                   } else {
                     showStreamPickerSheet(
-                        context, PlayContext.fromMediaItem(item));
+                      context,
+                      PlayContext.fromMediaItem(item),
+                    );
                   }
                 },
                 onInfo: (item, heroTag) => showTitleDetailModal(
@@ -619,15 +622,27 @@ class _HomeScreenState extends State<HomeScreen> {
                 _buildCarousel('Novinky', 'home_new', appState.newReleases),
                 if (appState.dubbedReleases.isNotEmpty)
                   _buildCarousel(
-                      'Novinky dabované', 'home_dub', appState.dubbedReleases),
+                    'Novinky dabované',
+                    'home_dub',
+                    appState.dubbedReleases,
+                  ),
                 _buildCarousel(
-                    'Populární filmy', 'home_popm', appState.popularMovies),
+                  'Populární filmy',
+                  'home_popm',
+                  appState.popularMovies,
+                ),
                 _buildCarousel(
-                    'Populární seriály', 'home_poptv', appState.popularTv),
+                  'Populární seriály',
+                  'home_poptv',
+                  appState.popularTv,
+                ),
                 if (appState.csfdTips.isNotEmpty)
                   _buildCarousel(
-                      'ČSFD TV tipy dne', 'home_csfd', appState.csfdTips,
-                      portrait: false),
+                    'ČSFD TV tipy dne',
+                    'home_csfd',
+                    appState.csfdTips,
+                    portrait: false,
+                  ),
                 SizedBox(height: feedBottomHeight),
               ],
             ),
@@ -695,7 +710,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                   it.episode != null) ||
                               it.mediaType == 'movie')) {
                         showStreamPickerSheet(
-                            context, PlayContext.fromMediaItem(it));
+                          context,
+                          PlayContext.fromMediaItem(it),
+                        );
                       } else {
                         showTitleDetailModal(
                           context,
@@ -717,7 +734,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildFilteredBody(
-      AppState appState, double topPad, double bottomPad) {
+    AppState appState,
+    double topPad,
+    double bottomPad,
+  ) {
     final mq = MediaQuery.of(context);
     final isLandscape = mq.size.width > mq.size.height;
     final genres =

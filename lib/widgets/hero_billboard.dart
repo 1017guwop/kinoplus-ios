@@ -1,7 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -66,13 +65,14 @@ class _HeroBillboardState extends State<HeroBillboard> {
                 physics: const BouncingScrollPhysics(),
                 itemCount: widget.items.length,
                 onPageChanged: (idx) {
-                  HapticFeedback.selectionClick();
+                  AppHaptics.selection();
                   setState(() => _activeIndex = idx);
                 },
                 itemBuilder: (context, idx) {
                   final item = widget.items[idx];
                   final heroTag = 'hero_${idx}_${item.uniqueKey}';
-                  final delta = (idx - _pageOffset).clamp(-1.0, 1.0).toDouble();
+                  final delta =
+                      (idx - _pageOffset).clamp(-1.0, 1.0).toDouble();
                   final inWl = appState.isInWatchlist(item.mediaType, item.id);
                   final imgUrl = isLandscape
                       ? item.bestBackdrop
@@ -83,43 +83,53 @@ class _HeroBillboardState extends State<HeroBillboard> {
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
-                      HapticFeedback.lightImpact();
+                      AppHaptics.light();
                       widget.onInfo(item, heroTag);
                     },
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        ClipRect(
-                          child: Transform.translate(
-                            offset: Offset(delta * 28.0, 0),
-                            child: Transform.scale(
-                              scale: 1.06,
-                              child: Hero(
-                                tag: heroTag,
-                                child: imgUrl.isNotEmpty
-                                    ? CachedNetworkImage(
-                                        imageUrl: imgUrl,
-                                        fit: BoxFit.cover,
-                                        alignment: Alignment.topCenter,
-                                        memCacheWidth:
-                                            isLandscape ? 1100 : 780,
-                                        fadeInDuration:
-                                            const Duration(milliseconds: 240),
-                                        errorWidget: (_, __, ___) =>
-                                            Image.asset(
-                                          'assets/fanart.jpg',
-                                          fit: BoxFit.cover,
-                                        ),
-                                      )
-                                    : Image.asset(
-                                        'assets/fanart.jpg',
-                                        fit: BoxFit.cover,
-                                      ),
+                        Positioned.fill(
+                          child: ClipRect(
+                            child: Transform.translate(
+                              offset: Offset(delta * 20.0, 0),
+                              child: Transform.scale(
+                                scale: 1.04,
+                                alignment: Alignment.center,
+                                child: Hero(
+                                  tag: heroTag,
+                                  child: SizedBox.expand(
+                                    child: imgUrl.isNotEmpty
+                                        ? CachedNetworkImage(
+                                            imageUrl: imgUrl,
+                                            fit: BoxFit.cover,
+                                            alignment: isLandscape
+                                                ? Alignment.center
+                                                : Alignment.topCenter,
+                                            memCacheWidth:
+                                                isLandscape ? 1100 : 780,
+                                            fadeInDuration: const Duration(
+                                              milliseconds: 240,
+                                            ),
+                                            errorWidget: (_, __, ___) =>
+                                                Image.asset(
+                                              'assets/fanart.jpg',
+                                              fit: BoxFit.cover,
+                                              alignment: Alignment.center,
+                                            ),
+                                          )
+                                        : Image.asset(
+                                            'assets/fanart.jpg',
+                                            fit: BoxFit.cover,
+                                            alignment: Alignment.center,
+                                          ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                        // Vícebodový Apple Music přechod do čistě černé (#000000)
+                        // Plynulý horní a spodní fade přechod do čistě černé (#000000) ve stylu Oneplay
                         Positioned.fill(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -127,14 +137,23 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  Colors.black.withValues(alpha: 0.42),
+                                  Colors.black.withValues(alpha: 0.72),
+                                  Colors.black.withValues(alpha: 0.32),
                                   Colors.transparent,
-                                  Colors.black.withValues(alpha: 0.16),
-                                  Colors.black.withValues(alpha: 0.68),
+                                  Colors.black.withValues(alpha: 0.20),
+                                  Colors.black.withValues(alpha: 0.70),
                                   Colors.black.withValues(alpha: 0.94),
                                   NetflixTheme.bgBlack,
                                 ],
-                                stops: const [0.0, 0.22, 0.46, 0.70, 0.88, 1.0],
+                                stops: const [
+                                  0.0,
+                                  0.13,
+                                  0.26,
+                                  0.50,
+                                  0.72,
+                                  0.89,
+                                  1.0,
+                                ],
                               ),
                             ),
                           ),
@@ -147,7 +166,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Transform.translate(
-                                offset: Offset(-delta * 14.0, 0),
+                                offset: Offset(-delta * 12.0, 0),
                                 child: item.clearlogo.isNotEmpty
                                     ? ConstrainedBox(
                                         constraints: const BoxConstraints(
@@ -159,7 +178,8 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                           fit: BoxFit.contain,
                                           memCacheWidth: 520,
                                           fadeInDuration: const Duration(
-                                              milliseconds: 220),
+                                            milliseconds: 220,
+                                          ),
                                           errorWidget: (_, __, ___) =>
                                               _HeroTextFallback(item.title),
                                         ),
@@ -173,19 +193,24 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                   if (item.langTags.isNotEmpty) ...[
                                     Container(
                                       padding: const EdgeInsets.symmetric(
-                                          horizontal: 7, vertical: 2.5),
+                                        horizontal: 7,
+                                        vertical: 2.5,
+                                      ),
                                       decoration: BoxDecoration(
                                         color: NetflixTheme.badgeBackground(
-                                            item.langTags.first),
+                                          item.langTags.first,
+                                        ),
                                         borderRadius: BorderRadius.circular(5),
                                       ),
                                       child: Text(
                                         item.langTags.first,
                                         style: TextStyle(
                                           color: NetflixTheme.badgeTextColor(
-                                              item.langTags.first),
+                                            item.langTags.first,
+                                          ),
                                           fontSize: 10,
                                           fontWeight: FontWeight.w800,
+                                          decoration: TextDecoration.none,
                                         ),
                                       ),
                                     ),
@@ -206,6 +231,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                         color: Colors.white70,
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
+                                        decoration: TextDecoration.none,
                                       ),
                                     ),
                                   ),
@@ -218,13 +244,14 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                     child: LiquidGlassPressable(
                                       pressedScale: 0.95,
                                       onTap: () {
-                                        HapticFeedback.mediumImpact();
+                                        AppHaptics.medium();
                                         widget.onPlay(item, heroTag);
                                       },
                                       haptic: false,
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                            vertical: 12),
+                                          vertical: 12,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: Colors.white,
                                           borderRadius:
@@ -234,8 +261,11 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                           mainAxisAlignment:
                                               MainAxisAlignment.center,
                                           children: [
-                                            Icon(CupertinoIcons.play_fill,
-                                                color: Colors.black, size: 19),
+                                            Icon(
+                                              CupertinoIcons.play_fill,
+                                              color: Colors.black,
+                                              size: 19,
+                                            ),
                                             SizedBox(width: 6),
                                             Text(
                                               'Přehrát',
@@ -244,6 +274,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                                 fontWeight: FontWeight.w800,
                                                 fontSize: 15,
                                                 letterSpacing: -0.2,
+                                                decoration: TextDecoration.none,
                                               ),
                                             ),
                                           ],
@@ -256,21 +287,17 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                     child: LiquidGlassPressable(
                                       pressedScale: 0.95,
                                       onTap: () {
-                                        HapticFeedback.lightImpact();
+                                        AppHaptics.light();
                                         appState.toggleWatchlist(item);
                                       },
                                       haptic: false,
                                       child: LiquidGlassContainer(
                                         borderRadius: 13,
-                                        blurSigma: 20,
                                         activeHighlight: inWl,
-                                        tintColor: inWl
-                                            ? Colors.white
-                                                .withValues(alpha: 0.22)
-                                            : const Color(0x5A16161C),
                                         shadows: const [],
                                         padding: const EdgeInsets.symmetric(
-                                            vertical: 12),
+                                          vertical: 12,
+                                        ),
                                         child: Row(
                                           mainAxisAlignment:
                                               MainAxisAlignment.center,
@@ -292,6 +319,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                                 fontWeight: FontWeight.w700,
                                                 fontSize: 14.5,
                                                 letterSpacing: -0.2,
+                                                decoration: TextDecoration.none,
                                               ),
                                             ),
                                           ],
@@ -354,6 +382,7 @@ class _HeroTextFallback extends StatelessWidget {
         fontWeight: FontWeight.w900,
         letterSpacing: -0.6,
         color: Colors.white,
+        decoration: TextDecoration.none,
         shadows: [
           Shadow(color: Colors.black54, blurRadius: 16),
         ],

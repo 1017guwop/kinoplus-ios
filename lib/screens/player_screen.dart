@@ -9,7 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:native_picture_in_picture/native_picture_in_picture.dart';
 import 'package:native_picture_in_picture/pip_event.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/models.dart';
@@ -118,7 +118,7 @@ class PipController extends ChangeNotifier {
   Future<void> togglePlayPause() async {
     final s = _session;
     if (s == null) return;
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     await s.player.playOrPause();
   }
 
@@ -188,12 +188,8 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
-  static const _kSubSizeKey = 'kp_sub_size_v1';
-  static const _kSubFontKey = 'kp_sub_font_v1';
-  static const _kSubColorKey = 'kp_sub_color_v1';
-  static const _kSubBgKey = 'kp_sub_bg_v1';
-
   static bool _ffmpegInitialized = false;
+  static final RegExp _segRouteRe = RegExp(r'^/seg_\d+\.ts$');
 
   late final Player _player;
   late final VideoController _controller;
@@ -203,12 +199,15 @@ class _PlayerScreenState extends State<PlayerScreen>
   StreamSubscription<PipEvent>? _pipEventSub;
   bool _pipSupported = false;
   bool _isSystemPipActive = false;
+  bool _preparingPip = false;
   bool _exitingSystemPip = false;
+  bool _restoringFromPip = false;
   Duration _pipBaseOffset = Duration.zero;
+
   HttpServer? _localServer;
-  String? _localRemuxBaseUrl;
+  Directory? _hlsDir;
+  String? _localHlsBaseUrl;
   dynamic _activeFfmpegSession;
-  String? _activePipePath;
 
   final List<StreamSubscription<dynamic>> _subs = [];
   Timer? _hudTimer;
@@ -331,85 +330,66 @@ class _PlayerScreenState extends State<PlayerScreen>
       _isBuffering = true;
     }
 
-    _loadSubtitlePrefs();
     WidgetsBinding.instance.addPostFrameCallback((_) => _initPlayback());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Při návratu do aplikace ponecháme spuštěné systémové PiP okno běžet dál.
+      return;
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
       if (_isSystemPipActive ||
+          _preparingPip ||
           _handedOffToInAppPip ||
           !_appState.settings.autoPipOnBackground) {
         return;
       }
-      if (_pipSupported && _isPlaying) {
+      if (_pipSupported && _isPlaying && _isDirectAvPlayerStream) {
         final pos = _positionNotifier.value;
         _player.pause();
-        if (_isDirectAvPlayerStream) {
-          _pipBaseOffset = Duration.zero;
-          unawaited(_nativePip.seekTo(pos));
-        } else if (_localRemuxBaseUrl != null) {
-          _pipBaseOffset = pos;
-          unawaited(
-              _nativePip.initialize('$_localRemuxBaseUrl?t=${pos.inSeconds}'));
-        }
+        _pipBaseOffset = Duration.zero;
+        unawaited(_nativePip.seekTo(pos));
       }
     }
-  }
-
-  Future<void> _loadSubtitlePrefs() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      setState(() {
-        _subFontSize = prefs.getDouble(_kSubSizeKey) ?? 24.0;
-        final fIdx = (prefs.getInt(_kSubFontKey) ?? 0)
-            .clamp(0, _SubFontMode.values.length - 1);
-        _subFontMode = _SubFontMode.values[fIdx];
-        _subColorIdx = (prefs.getInt(_kSubColorKey) ?? 0).clamp(0, 2);
-        final bIdx = (prefs.getInt(_kSubBgKey) ?? 0)
-            .clamp(0, _SubBgMode.values.length - 1);
-        _subBgMode = _SubBgMode.values[bIdx];
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _saveSubtitlePrefs() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_kSubSizeKey, _subFontSize);
-      await prefs.setInt(_kSubFontKey, _subFontMode.index);
-      await prefs.setInt(_kSubColorKey, _subColorIdx);
-      await prefs.setInt(_kSubBgKey, _subBgMode.index);
-    } catch (_) {}
   }
 
   void _applyAppSettingsDefaults(AppSettings s) {
     if (widget.existingPip == null) {
       _volume = switch (s.dialogueBoost) {
-        1 => 140.0,
-        2 => 180.0,
+        1 => 150.0,
+        2 => 200.0,
         _ => 100.0,
       };
-      _subFontSize = switch (s.subFontSizePreset) {
-        0 => 18.0,
-        2 => 30.0,
-        3 => 36.0,
-        _ => 24.0,
-      };
-      if (s.subStylePreset == 1) {
-        _subColorIdx = 1;
-        _subBgMode = _SubBgMode.shadow;
-      } else if (s.subStylePreset == 2) {
-        _subColorIdx = 0;
-        _subBgMode = _SubBgMode.solid;
-      } else {
-        _subColorIdx = 0;
-        _subBgMode = _SubBgMode.shadow;
-      }
     }
+    _subFontSize = switch (s.subFontSizePreset) {
+      0 => 18.0,
+      2 => 30.0,
+      3 => 36.0,
+      _ => 24.0,
+    };
+    _subFontMode =
+        _SubFontMode.values[s.subFontPreset.clamp(0, _SubFontMode.values.length - 1)];
+    _subColorIdx = s.subColorPreset.clamp(0, _subColors.length - 1);
+    _subBgMode =
+        _SubBgMode.values[s.subBgPreset.clamp(0, _SubBgMode.values.length - 1)];
+  }
+
+  Future<void> _persistSubtitleSettings() async {
+    final sizePreset = _subFontSize <= 18.0
+        ? 0
+        : (_subFontSize <= 24.0 ? 1 : (_subFontSize <= 30.0 ? 2 : 3));
+    await _appState.updateSettings(
+      _appState.settings.copyWith(
+        subFontSizePreset: sizePreset,
+        subFontPreset: _subFontMode.index,
+        subColorPreset: _subColorIdx,
+        subBgPreset: _subBgMode.index,
+      ),
+      reloadHome: false,
+    );
   }
 
   void _updateNextEpisodeCountdown(Duration pos) {
@@ -443,68 +423,161 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (_) {}
   }
 
+  Future<Directory> _ensureCleanHlsDir() async {
+    final tempDir = await getTemporaryDirectory();
+    final dir = Directory('${tempDir.path}/kp_pip_hls');
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+    await dir.create(recursive: true);
+    _hlsDir = dir;
+    return dir;
+  }
+
   Future<void> _prepareLocalMkvServer() async {
-    if (_localServer != null) return;
-    try {
-      if (!_ffmpegInitialized) {
-        await FFmpegKitExtended.initialize();
-        _ffmpegInitialized = true;
-      }
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      _localServer = server;
-      _localRemuxBaseUrl = 'http://127.0.0.1:${server.port}/stream.mp4';
+    if (_localServer != null && _localHlsBaseUrl != null) return;
+    if (!_ffmpegInitialized) {
+      await FFmpegKitExtended.initialize();
+      _ffmpegInitialized = true;
+    }
+    final dir = _hlsDir ?? await _ensureCleanHlsDir();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _localServer = server;
+    _localHlsBaseUrl = 'http://127.0.0.1:${server.port}/index.m3u8';
 
-      server.listen((HttpRequest request) async {
-        if (request.uri.path != '/stream.mp4') {
-          request.response.statusCode = HttpStatus.notFound;
+    server.listen((HttpRequest request) async {
+      final reqPath = request.uri.path;
+      final activeDir = _hlsDir ?? dir;
+
+      try {
+        if (reqPath == '/index.m3u8') {
+          final f = File('${activeDir.path}/index.m3u8');
+          if (!await f.exists()) {
+            request.response.statusCode = HttpStatus.notFound;
+            await request.response.close();
+            return;
+          }
+          final bytes = await f.readAsBytes();
+          request.response.statusCode = HttpStatus.ok;
+          request.response.headers.contentType =
+              ContentType('application', 'vnd.apple.mpegurl');
+          request.response.headers
+              .set(HttpHeaders.cacheControlHeader, 'no-cache');
+          request.response.headers.contentLength = bytes.length;
+          if (request.method.toUpperCase() != 'HEAD') {
+            request.response.add(bytes);
+          }
           await request.response.close();
           return;
         }
 
-        request.response.statusCode = HttpStatus.ok;
-        request.response.headers
-            .set(HttpHeaders.contentTypeHeader, 'video/mp4');
-        request.response.headers
-            .set(HttpHeaders.connectionHeader, 'keep-alive');
-        request.response.headers
-            .set(HttpHeaders.cacheControlHeader, 'no-cache');
+        if (_segRouteRe.hasMatch(reqPath)) {
+          final f = File('${activeDir.path}$reqPath');
+          if (!await f.exists()) {
+            request.response.statusCode = HttpStatus.notFound;
+            await request.response.close();
+            return;
+          }
+          final totalLen = await f.length();
+          final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+          request.response.headers.contentType = ContentType('video', 'mp2t');
+          request.response.headers
+              .set(HttpHeaders.acceptRangesHeader, 'bytes');
+          request.response.headers
+              .set(HttpHeaders.cacheControlHeader, 'no-cache');
 
-        if (request.method.toUpperCase() == 'HEAD') {
+          if (rangeHeader != null &&
+              rangeHeader.startsWith('bytes=') &&
+              totalLen > 0) {
+            final spec = rangeHeader.substring(6).split(',').first.trim();
+            final parts = spec.split('-');
+            final start = int.tryParse(parts[0]) ?? 0;
+            final end = (parts.length > 1 && parts[1].isNotEmpty)
+                ? (int.tryParse(parts[1]) ?? (totalLen - 1))
+                : (totalLen - 1);
+            final clampedStart = start.clamp(0, totalLen - 1);
+            final clampedEnd = end.clamp(clampedStart, totalLen - 1);
+            final sliceLen = clampedEnd - clampedStart + 1;
+
+            request.response.statusCode = HttpStatus.partialContent;
+            request.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $clampedStart-$clampedEnd/$totalLen',
+            );
+            request.response.headers.contentLength = sliceLen;
+            if (request.method.toUpperCase() != 'HEAD') {
+              await request.response
+                  .addStream(f.openRead(clampedStart, clampedEnd + 1));
+            }
+            await request.response.close();
+            return;
+          }
+
+          request.response.statusCode = HttpStatus.ok;
+          request.response.headers.contentLength = totalLen;
+          if (request.method.toUpperCase() != 'HEAD') {
+            await request.response.addStream(f.openRead());
+          }
           await request.response.close();
           return;
         }
 
-        await _cancelFfmpegOnly();
-
-        final String? pipePath = await FFmpegKitConfig.registerNewFFmpegPipe();
-        if (pipePath == null) {
-          request.response.statusCode = HttpStatus.internalServerError;
-          await request.response.close();
-          return;
-        }
-        _activePipePath = pipePath;
-
-        final startSec =
-            int.tryParse(request.uri.queryParameters['t'] ?? '') ??
-                _pipBaseOffset.inSeconds;
-        final safeUrl = widget.resolved.url.replaceAll('"', '\\"');
-        final cmd =
-            '-ss $startSec -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 '
-            '-i "$safeUrl" -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k '
-            '-f mp4 -movflags frag_keyframe+empty_moov+default_base_moof "$pipePath"';
-
-        final session = await FFmpegKit.executeAsync(cmd);
-        _activeFfmpegSession = session;
-
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      } catch (_) {
         try {
-          await request.response.addStream(File(pipePath).openRead());
           await request.response.close();
-        } catch (_) {
-        } finally {
-          await _closePipeSafe(pipePath);
-        }
-      });
-    } catch (_) {}
+        } catch (_) {}
+      }
+    });
+  }
+
+  Future<void> _startMkvHlsAndWaitReady(Duration startPos) async {
+    await _cancelFfmpegOnly();
+    await _prepareLocalMkvServer();
+    final dir = await _ensureCleanHlsDir();
+
+    final startSec = startPos.inSeconds.clamp(0, 86400);
+    final safeUrl = widget.resolved.url.replaceAll('"', '\\"');
+    final segPattern = '${dir.path}/seg_%03d.ts'.replaceAll('"', '\\"');
+    final m3u8Path = '${dir.path}/index.m3u8'.replaceAll('"', '\\"');
+
+    String headersArg = '';
+    if (widget.resolved.headers.isNotEmpty) {
+      final rawH = widget.resolved.headers.entries
+          .map((e) => '${e.key}: ${e.value}')
+          .join('\r\n');
+      final safeH = '$rawH\r\n'.replaceAll('"', '\\"');
+      headersArg = '-headers "$safeH" ';
+    }
+
+    final cmd =
+        '-ss $startSec -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 '
+        '$headersArg-i "$safeUrl" -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k -ac 2 '
+        '-f hls -hls_time 3 -hls_list_size 0 -hls_flags independent_segments '
+        '-hls_segment_filename "$segPattern" "$m3u8Path"';
+
+    _activeFfmpegSession = await FFmpegKit.executeAsync(cmd);
+
+    final m3u8File = File('${dir.path}/index.m3u8');
+    final seg0File = File('${dir.path}/seg_000.ts');
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    bool ready = false;
+
+    while (DateTime.now().isBefore(deadline) && mounted) {
+      if (await m3u8File.exists() &&
+          await seg0File.exists() &&
+          await m3u8File.length() > 0 &&
+          await seg0File.length() > 0) {
+        ready = true;
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
+    if (!ready) {
+      throw Exception('Lokální HLS stream pro PiP se nepodařilo připravit.');
+    }
   }
 
   Future<void> _initNativePip() async {
@@ -528,8 +601,17 @@ class _PlayerScreenState extends State<PlayerScreen>
               setState(() => _isSystemPipActive = true);
             }
           }
-        } else if (event == PipEvent.restoreUI || event == PipEvent.didStop) {
-          await _exitSystemPip(resumeInApp: event == PipEvent.restoreUI);
+        } else if (event == PipEvent.restoreUI) {
+          _restoringFromPip = true;
+          await _exitSystemPip(resumeInApp: true);
+        } else if (event == PipEvent.didStop) {
+          if (_restoringFromPip) {
+            _restoringFromPip = false;
+            return;
+          }
+          if (_isSystemPipActive) {
+            await _handlePipClosedByUser();
+          }
         }
       });
 
@@ -539,10 +621,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         await _nativePip.setAutoPipEnabled(autoPip);
       } else {
         await _prepareLocalMkvServer();
-        if (_localRemuxBaseUrl != null && mounted) {
-          await _nativePip.initialize('$_localRemuxBaseUrl?t=0');
-          await _nativePip.setAutoPipEnabled(autoPip);
-        }
+        await _nativePip.setAutoPipEnabled(false);
       }
     } catch (_) {
       _pipSupported = false;
@@ -814,8 +893,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _handlePipButton() async {
-    if (_isSystemPipActive) return;
-    HapticFeedback.mediumImpact();
+    if (_isSystemPipActive || _preparingPip) return;
+    AppHaptics.medium();
 
     if (!_pipSupported && !Platform.isIOS) {
       _enterInAppPipFallback();
@@ -829,21 +908,28 @@ class _PlayerScreenState extends State<PlayerScreen>
       await _player.pause();
       if (_isDirectAvPlayerStream) {
         _pipBaseOffset = Duration.zero;
+        await _nativePip.initialize(widget.resolved.url);
         await _nativePip.seekTo(curPos);
+        await Future<void>.delayed(const Duration(milliseconds: 450));
       } else {
-        await _prepareLocalMkvServer();
+        if (mounted) setState(() => _preparingPip = true);
         _pipBaseOffset = curPos;
-        if (_localRemuxBaseUrl != null) {
-          await _nativePip
-              .initialize('$_localRemuxBaseUrl?t=${curPos.inSeconds}');
-        }
+        await _startMkvHlsAndWaitReady(curPos);
+        if (!mounted) return;
+        await _nativePip.initialize(_localHlsBaseUrl!);
+        await Future<void>.delayed(const Duration(milliseconds: 450));
       }
       if (!mounted) return;
-      setState(() => _isSystemPipActive = true);
+      setState(() {
+        _preparingPip = false;
+        _isSystemPipActive = true;
+      });
       await _nativePip.startPiP();
     } catch (_) {
       if (!mounted) return;
+      await _cancelFfmpegOnly();
       setState(() {
+        _preparingPip = false;
         _isSystemPipActive = false;
         _pipBaseOffset = Duration.zero;
       });
@@ -853,7 +939,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _handleAirPlayButton() async {
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     _hudTimer?.cancel();
     final nativeShown =
         await AudioNowPlayingService.instance.showNativeAirPlayPicker();
@@ -889,7 +975,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _openSourcesSheet() {
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     _hudTimer?.cancel();
     showStreamPickerSheet(
       context,
@@ -900,14 +986,57 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  Future<void> _exitSystemPip({required bool resumeInApp}) async {
-    if (!_isSystemPipActive || _exitingSystemPip) return;
-    _exitingSystemPip = true;
-
+  Future<Duration> _readCurrentPipPosition() async {
     Duration pipPos = Duration.zero;
     try {
       pipPos = await _nativePip.getPosition();
     } catch (_) {}
+    final rawTarget = _pipBaseOffset + pipPos;
+    return rawTarget < Duration.zero
+        ? Duration.zero
+        : (_duration > Duration.zero && rawTarget > _duration
+            ? _duration
+            : rawTarget);
+  }
+
+  Future<void> _handlePipClosedByUser() async {
+    if (!_isSystemPipActive || _exitingSystemPip) return;
+    _exitingSystemPip = true;
+
+    final targetPos = await _readCurrentPipPosition();
+    try {
+      await _nativePip.pause();
+    } catch (_) {}
+    if (!_isDirectAvPlayerStream) {
+      await _cancelFfmpegOnly();
+    }
+
+    _pipBaseOffset = Duration.zero;
+    _positionNotifier.value = targetPos;
+    await _player.seek(targetPos);
+    await _player.pause();
+
+    _saveLocalProgress();
+    if (_lastScrobbleState != 'stop') {
+      _lastScrobbleState = 'stop';
+      _sendTraktScrobble('stop');
+    }
+
+    if (mounted) {
+      setState(() {
+        _isSystemPipActive = false;
+        _isPlaying = false;
+        _showControls = true;
+      });
+    }
+    _exitingSystemPip = false;
+  }
+
+  Future<void> _exitSystemPip({required bool resumeInApp}) async {
+    if (!_isSystemPipActive || _exitingSystemPip) return;
+    _exitingSystemPip = true;
+
+    final targetPos = await _readCurrentPipPosition();
     try {
       await _nativePip.pause();
     } catch (_) {}
@@ -915,13 +1044,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (!_isDirectAvPlayerStream) {
       await _cancelFfmpegOnly();
     }
-
-    final rawTarget = _pipBaseOffset + pipPos;
-    final targetPos = rawTarget < Duration.zero
-        ? Duration.zero
-        : (_duration > Duration.zero && rawTarget > _duration
-            ? _duration
-            : rawTarget);
 
     _pipBaseOffset = Duration.zero;
     _positionNotifier.value = targetPos;
@@ -936,8 +1058,9 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     if (_pipSupported) {
       try {
-        await _nativePip
-            .setAutoPipEnabled(_appState.settings.autoPipOnBackground);
+        await _nativePip.setAutoPipEnabled(
+          _isDirectAvPlayerStream && _appState.settings.autoPipOnBackground,
+        );
       } catch (_) {}
     }
 
@@ -950,11 +1073,13 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _returnFromSystemPipToFullscreen() async {
     if (!_isSystemPipActive) return;
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
+    _restoringFromPip = true;
     try {
       await _nativePip.stopPiP();
     } catch (_) {}
     await _exitSystemPip(resumeInApp: true);
+    _restoringFromPip = false;
   }
 
   Future<void> _cancelFfmpegOnly() async {
@@ -965,35 +1090,30 @@ class _PlayerScreenState extends State<PlayerScreen>
         FFmpegKit.cancel(sess);
       } catch (_) {}
     }
-    final pipe = _activePipePath;
-    _activePipePath = null;
-    if (pipe != null) {
-      await _closePipeSafe(pipe);
-    }
   }
 
-  Future<void> _closePipeSafe(String pipePath) async {
-    try {
-      FFmpegKitConfig.closeFFmpegPipe(pipePath);
-    } catch (_) {}
-    if (_activePipePath == pipePath) _activePipePath = null;
-  }
-
-  Future<void> _stopMkvRemuxServer() async {
+  Future<void> _stopMkvHlsServer() async {
     await _cancelFfmpegOnly();
     final srv = _localServer;
     _localServer = null;
-    _localRemuxBaseUrl = null;
+    _localHlsBaseUrl = null;
     if (srv != null) {
       try {
         await srv.close(force: true);
+      } catch (_) {}
+    }
+    final dir = _hlsDir;
+    _hlsDir = null;
+    if (dir != null) {
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
       } catch (_) {}
     }
   }
 
   void _enterInAppPipFallback() {
     if (_handedOffToInAppPip) return;
-    HapticFeedback.mediumImpact();
+    AppHaptics.medium();
     _handedOffToInAppPip = true;
 
     _hudTimer?.cancel();
@@ -1081,7 +1201,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _toggleZoomPreset() {
     if (!_appState.settings.enablePinchToZoom) return;
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     final next = _videoScale > 1.08 ? 1.0 : 1.28;
     setState(() => _videoScale = next);
     _showZoomBadge(next, autoHide: true);
@@ -1089,7 +1209,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _seekRelative(int seconds, {bool showRipple = false}) {
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     final cur = _positionNotifier.value;
     final target = cur + Duration(seconds: seconds);
     final clamped = target < Duration.zero
@@ -1120,7 +1240,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     } else if (pos.dx > (w * 2.0) / 3.0) {
       _seekRelative(10, showRipple: true);
     } else {
-      HapticFeedback.lightImpact();
+      AppHaptics.light();
       _player.playOrPause();
       _showCenterToast(
         _isPlaying ? 'Pozastaveno' : 'Přehrávání',
@@ -1208,12 +1328,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     final finishedAxis = _dragAxis;
     if (finishedAxis == _DragAxis.horizontal) {
       final target = _scrubTargetNotifier.value ?? _dragStartPos;
-      HapticFeedback.selectionClick();
+      AppHaptics.selection();
       _positionNotifier.value = target;
       _scrubTargetNotifier.value = null;
       _player.seek(target);
     } else if (finishedAxis == _DragAxis.pinch) {
-      HapticFeedback.selectionClick();
+      AppHaptics.selection();
       final snapped = _videoScale < 1.03 ? 1.0 : _videoScale;
       setState(() => _videoScale = snapped);
       _showZoomBadge(snapped, autoHide: true);
@@ -1223,19 +1343,19 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _setSpeed(double rate) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     setState(() => _playbackSpeed = rate);
     await _player.setRate(rate);
   }
 
   Future<void> _setVolumePreset(double vol) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     setState(() => _volume = vol);
     await _player.setVolume(vol);
   }
 
   Future<void> _shiftSubDelay(double delta) async {
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     final next = delta == 0.0
         ? 0.0
         : double.parse((_subDelaySec + delta).toStringAsFixed(1));
@@ -1248,7 +1368,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _setSleepTimer(int minutes, {bool atEpisodeEnd = false}) {
     _sleepTimer?.cancel();
-    HapticFeedback.selectionClick();
+    AppHaptics.selection();
     setState(() {
       _sleepMinutes = minutes;
       _sleepAtEpisodeEnd = atEpisodeEnd;
@@ -1261,10 +1381,14 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       });
       _showCenterToast(
-          'Časovač vypnutí: $minutes min', CupertinoIcons.moon_fill);
+        'Časovač vypnutí: $minutes min',
+        CupertinoIcons.moon_fill,
+      );
     } else if (atEpisodeEnd) {
       _showCenterToast(
-          'Vypnout po konci epizody', CupertinoIcons.moon_fill);
+        'Vypnout po konci epizody',
+        CupertinoIcons.moon_fill,
+      );
     } else {
       _showCenterToast('Časovač vypnut', CupertinoIcons.moon);
     }
@@ -1287,7 +1411,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     final nextEp = _nextEpisode;
     if (nextEp == null || _navigatedNextEpisode) return;
     _navigatedNextEpisode = true;
-    HapticFeedback.mediumImpact();
+    AppHaptics.medium();
     _lastScrobbleState = 'stop';
     _sendTraktScrobble('stop');
     _saveLocalProgress();
@@ -1412,6 +1536,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       context: context,
       isScrollControlled: true,
       backgroundColor: NetflixTheme.bgDeep,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -1450,7 +1575,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
           Future<void> activateTitulkyItem(TitulkyItem item) async {
             if (downloadingTitulkyId != null) return;
-            HapticFeedback.mediumImpact();
+            AppHaptics.medium();
             setModalState(() {
               downloadingTitulkyId = item.id;
               titulkyError = null;
@@ -1504,7 +1629,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {
-                HapticFeedback.selectionClick();
+                AppHaptics.selection();
                 onTap();
                 setModalState(() {});
               },
@@ -1663,13 +1788,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                 );
               }),
               const SizedBox(height: 10),
-              // Tlačítko a inline panel pro Titulky.com
               LiquidGlassPressable(
                 onTap: () {
-                  HapticFeedback.lightImpact();
+                  AppHaptics.light();
                   final nextShow = !showTitulkySearch;
                   setModalState(() => showTitulkySearch = nextShow);
-                  if (nextShow && titulkyResults.isEmpty && !searchingTitulky) {
+                  if (nextShow &&
+                      titulkyResults.isEmpty &&
+                      !searchingTitulky) {
                     runTitulkySearch();
                   }
                 },
@@ -1690,13 +1816,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                       width: 0.8,
                     ),
                   ),
-                  child: Row(
+                  child: const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(CupertinoIcons.cloud_download_fill,
+                      Icon(CupertinoIcons.cloud_download_fill,
                           color: NetflixTheme.iosBlue, size: 17),
-                      const SizedBox(width: 8),
-                      const Text(
+                      SizedBox(width: 8),
+                      Text(
                         'Hledat titulky na Titulky.com',
                         style: TextStyle(
                           color: Colors.white,
@@ -1955,7 +2081,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ])
                     pillBtn(entry.$1, _subFontSize == entry.$2, () {
                       setState(() => _subFontSize = entry.$2);
-                      _saveSubtitlePrefs();
+                      unawaited(_persistSubtitleSettings());
                     }),
                 ],
               ),
@@ -1971,13 +2097,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ..._SubFontMode.values
                       .map((m) => pillBtn(m.label, _subFontMode == m, () {
                             setState(() => _subFontMode = m);
-                            _saveSubtitlePrefs();
+                            unawaited(_persistSubtitleSettings());
                           })),
                   ...List.generate(
                     _subColors.length,
                     (i) => pillBtn(_subColorNames[i], _subColorIdx == i, () {
                       setState(() => _subColorIdx = i);
-                      _saveSubtitlePrefs();
+                      unawaited(_persistSubtitleSettings());
                     }),
                   ),
                 ],
@@ -1993,7 +2119,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 children: _SubBgMode.values
                     .map((b) => pillBtn(b.label, _subBgMode == b, () {
                           setState(() => _subBgMode = b);
-                          _saveSubtitlePrefs();
+                          unawaited(_persistSubtitleSettings());
                         }))
                     .toList(),
               ),
@@ -2033,7 +2159,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           size: 32,
                           iconSize: 15,
                           onTap: () {
-                            HapticFeedback.lightImpact();
+                            AppHaptics.light();
                             Navigator.of(ctx).pop();
                           },
                         ),
@@ -2098,6 +2224,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: NetflixTheme.bgDeep,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -2148,7 +2275,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         size: 32,
                         iconSize: 15,
                         onTap: () {
-                          HapticFeedback.lightImpact();
+                          AppHaptics.light();
                           Navigator.of(ctx).pop();
                         },
                       ),
@@ -2186,15 +2313,23 @@ class _PlayerScreenState extends State<PlayerScreen>
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      pill('Vypnuto',
-                          _sleepMinutes == 0 && !_sleepAtEpisodeEnd,
-                          () => _setSleepTimer(0)),
+                      pill(
+                        'Vypnuto',
+                        _sleepMinutes == 0 && !_sleepAtEpisodeEnd,
+                        () => _setSleepTimer(0),
+                      ),
                       for (final m in const [15, 30, 45, 60])
-                        pill('$m min', _sleepMinutes == m,
-                            () => _setSleepTimer(m)),
+                        pill(
+                          '$m min',
+                          _sleepMinutes == m,
+                          () => _setSleepTimer(m),
+                        ),
                       if (widget.ctx.mediaType == 'tv')
-                        pill('Na konci epizody', _sleepAtEpisodeEnd,
-                            () => _setSleepTimer(0, atEpisodeEnd: true)),
+                        pill(
+                          'Na konci epizody',
+                          _sleepAtEpisodeEnd,
+                          () => _setSleepTimer(0, atEpisodeEnd: true),
+                        ),
                     ],
                   ),
                 ],
@@ -2238,7 +2373,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         color: (color ?? Colors.white).withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(5),
         border: Border.all(
-            color: (color ?? Colors.white).withValues(alpha: 0.25), width: 0.6),
+          color: (color ?? Colors.white).withValues(alpha: 0.25),
+          width: 0.6,
+        ),
       ),
       child: Text(
         label,
@@ -2270,7 +2407,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     unawaited(WakelockPlus.disable());
     AudioNowPlayingService.instance.clear();
-    unawaited(_stopMkvRemuxServer());
+    unawaited(_stopMkvHlsServer());
     unawaited(() async {
       try {
         await _nativePip.stopPiP();
@@ -2295,8 +2432,10 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final maxMs =
-        _duration.inMilliseconds.toDouble().clamp(1.0, double.infinity).toDouble();
+    final maxMs = _duration.inMilliseconds
+        .toDouble()
+        .clamp(1.0, double.infinity)
+        .toDouble();
 
     if (_isSystemPipActive) {
       return Scaffold(
@@ -2339,7 +2478,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                     haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 12),
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
@@ -2348,9 +2489,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                              CupertinoIcons.arrow_up_left_arrow_down_right,
-                              color: Colors.black,
-                              size: 17),
+                            CupertinoIcons.arrow_up_left_arrow_down_right,
+                            color: Colors.black,
+                            size: 17,
+                          ),
                           SizedBox(width: 8),
                           Text(
                             'Vrátit zpět na celou obrazovku',
@@ -2414,7 +2556,8 @@ class _PlayerScreenState extends State<PlayerScreen>
               child: IgnorePointer(
                 child: Container(
                   color: Colors.black.withValues(
-                      alpha: (1.0 - _brightness).clamp(0.0, 0.75).toDouble()),
+                    alpha: (1.0 - _brightness).clamp(0.0, 0.75).toDouble(),
+                  ),
                 ),
               ),
             ),
@@ -2433,7 +2576,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               onDoubleTap: _handleDoubleTap,
               onLongPressStart: (_) async {
                 if (_isLocked) return;
-                HapticFeedback.mediumImpact();
+                AppHaptics.medium();
                 setState(() => _isSpeedBoostActive = true);
                 await _player.setRate(2.0);
               },
@@ -2449,7 +2592,37 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          if (_isBuffering && _dragAxis != _DragAxis.horizontal)
+          if (_preparingPip)
+            Center(
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.84),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CupertinoActivityIndicator(radius: 10),
+                      SizedBox(width: 12),
+                      Text(
+                        'Připravuji Obraz v obraze...',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (_isBuffering && _dragAxis != _DragAxis.horizontal)
             const Center(
               child: IgnorePointer(
                 child: CupertinoActivityIndicator(radius: 16),
@@ -2465,7 +2638,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: IgnorePointer(
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 8),
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.black.withValues(alpha: 0.78),
                       borderRadius: BorderRadius.circular(999),
@@ -2544,7 +2719,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                         target.inMilliseconds.toDouble().clamp(0.0, maxMs);
                     return Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 26, vertical: 16),
+                        horizontal: 26,
+                        vertical: 16,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.84),
                         borderRadius: BorderRadius.circular(18),
@@ -2573,7 +2750,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 backgroundColor: Colors.white24,
                                 valueColor:
                                     const AlwaysStoppedAnimation<Color>(
-                                        NetflixTheme.netflixRed),
+                                  NetflixTheme.netflixRed,
+                                ),
                               ),
                             ),
                           ),
@@ -2590,8 +2768,10 @@ class _PlayerScreenState extends State<PlayerScreen>
             Center(
               child: IgnorePointer(
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 14,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.82),
                     borderRadius: BorderRadius.circular(16),
@@ -2620,7 +2800,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                             minHeight: 5,
                             backgroundColor: Colors.white24,
                             valueColor: const AlwaysStoppedAnimation<Color>(
-                                Colors.white),
+                              Colors.white,
+                            ),
                           ),
                         ),
                       ),
@@ -2649,7 +2830,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                   borderRadius: 999,
                   shadows: const [],
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 18, vertical: 10),
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -2678,8 +2861,10 @@ class _PlayerScreenState extends State<PlayerScreen>
             Center(
               child: IgnorePointer(
                 child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.82),
                     borderRadius: BorderRadius.circular(999),
@@ -2750,8 +2935,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
                     child: Row(
                       children: [
                         LiquidGlassIconButton(
@@ -2780,8 +2967,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                               _badgeChip(widget.stream.resolution),
                               if (widget.stream.hdrLabel.isNotEmpty) ...[
                                 const SizedBox(width: 4),
-                                _badgeChip(widget.stream.hdrLabel,
-                                    color: const Color(0xFFFBBF24)),
+                                _badgeChip(
+                                  widget.stream.hdrLabel,
+                                  color: const Color(0xFFFBBF24),
+                                ),
                               ],
                               const SizedBox(width: 4),
                               _badgeChip(widget.stream.codecShort),
@@ -2807,7 +2996,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           size: 34,
                           iconSize: 16,
                           onTap: () {
-                            HapticFeedback.lightImpact();
+                            AppHaptics.light();
                             setState(() {
                               _isLocked = true;
                               _showControls = true;
@@ -2857,7 +3046,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       size: 68,
                       iconSize: 32,
                       onTap: () {
-                        HapticFeedback.lightImpact();
+                        AppHaptics.light();
                         _player.playOrPause();
                         _resetHudTimer();
                       },
@@ -2932,7 +3121,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                           trackHeight: 3.5,
                                           thumbShape:
                                               const RoundSliderThumbShape(
-                                                  enabledThumbRadius: 7),
+                                            enabledThumbRadius: 7,
+                                          ),
                                         ),
                                         child: Slider(
                                           min: 0.0,
@@ -2942,16 +3132,19 @@ class _PlayerScreenState extends State<PlayerScreen>
                                             _hudTimer?.cancel();
                                             _scrubTargetNotifier.value =
                                                 Duration(
-                                                    milliseconds: val.round());
+                                              milliseconds: val.round(),
+                                            );
                                           },
                                           onChanged: (val) {
                                             _scrubTargetNotifier.value =
                                                 Duration(
-                                                    milliseconds: val.round());
+                                              milliseconds: val.round(),
+                                            );
                                           },
                                           onChangeEnd: (val) {
                                             final target = Duration(
-                                                milliseconds: val.round());
+                                              milliseconds: val.round(),
+                                            );
                                             _positionNotifier.value = target;
                                             _scrubTargetNotifier.value = null;
                                             _player.seek(target);
@@ -3028,7 +3221,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                   pressedScale: 1.05,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 10),
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.94),
                       borderRadius: BorderRadius.circular(14),
@@ -3043,8 +3238,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(CupertinoIcons.play_fill,
-                            color: Colors.black, size: 15),
+                        const Icon(
+                          CupertinoIcons.play_fill,
+                          color: Colors.black,
+                          size: 15,
+                        ),
                         const SizedBox(width: 7),
                         Text(
                           'Další díl • ${_nextEpisodeRemainingSec}s',
@@ -3072,7 +3270,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   label: 'Odemknout',
                   iconSize: 15,
                   onTap: () {
-                    HapticFeedback.lightImpact();
+                    AppHaptics.light();
                     setState(() {
                       _isLocked = false;
                       _showControls = true;
@@ -3082,6 +3280,335 @@ class _PlayerScreenState extends State<PlayerScreen>
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+```
+
+---
+
+### 12. `lib/screens/main_shell.dart`
+
+```dart
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:liquid_glass_shader/liquid_glass_shader.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../models/models.dart';
+import '../services/app_state.dart';
+import '../theme/netflix_theme.dart';
+import '../widgets/liquid_glass.dart';
+import 'home_screen.dart';
+import 'my_netflix_screen.dart';
+import 'news_hot_screen.dart';
+import 'player_screen.dart';
+import 'search_screen.dart';
+
+class MainShell extends StatefulWidget {
+  const MainShell({super.key});
+
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  int _tabIndex = 0;
+
+  bool _pipControlsVisible = true;
+  bool _pipTop = false;
+  bool _pipLeft = false;
+  Offset? _pipDragOffset;
+
+  static const List<IconData> _idleIcons = [
+    CupertinoIcons.house,
+    CupertinoIcons.flame,
+    CupertinoIcons.search,
+    CupertinoIcons.person,
+  ];
+
+  static const List<IconData> _activeIcons = [
+    CupertinoIcons.house_fill,
+    CupertinoIcons.flame_fill,
+    CupertinoIcons.search,
+    CupertinoIcons.person_fill,
+  ];
+
+  static const List<String> _tabLabels = [
+    'Domů',
+    'Novinky',
+    'Hledat',
+    'Můj profil',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    PipController.instance.addListener(_onPipChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      AppStateScope.of(context).loadHome();
+    });
+  }
+
+  @override
+  void dispose() {
+    PipController.instance.removeListener(_onPipChanged);
+    super.dispose();
+  }
+
+  void _onPipChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _switchTab(int idx) {
+    if (_tabIndex == idx) return;
+    AppHaptics.light();
+    setState(() => _tabIndex = idx);
+  }
+
+  Future<void> _maximizePip() async {
+    final session = PipController.instance.detachForMaximize();
+    if (session == null || !mounted) return;
+    AppHaptics.medium();
+    await Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => PlayerScreen(
+          ctx: session.ctx,
+          stream: session.stream,
+          resolved: session.resolved,
+          existingPip: session,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final bottomPad = mq.padding.bottom;
+    final topPad = mq.padding.top;
+    final pipSession = PipController.instance.session;
+
+    const double pipW = 204.0;
+    const double pipH = 115.0;
+    final double minX = mq.padding.left + 14.0;
+    final double maxX =
+        (mq.size.width - pipW - mq.padding.right - 14.0).clamp(minX, 2000.0);
+    final double minY = topPad + 64.0;
+    final double maxY =
+        (mq.size.height - pipH - bottomPad - 84.0).clamp(minY, 2000.0);
+
+    final double snapX = _pipLeft ? minX : maxX;
+    final double snapY = _pipTop ? minY : maxY;
+    final double curX = (_pipDragOffset?.dx ?? snapX).clamp(minX, maxX);
+    final double curY = (_pipDragOffset?.dy ?? snapY).clamp(minY, maxY);
+
+    return Scaffold(
+      backgroundColor: NetflixTheme.bgBlack,
+      extendBody: true,
+      extendBodyBehindAppBar: true,
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: _tabIndex,
+            children: [
+              ColoredBox(
+                color: NetflixTheme.bgBlack,
+                child: HomeScreen(onOpenSearchTab: () => _switchTab(2)),
+              ),
+              const ColoredBox(
+                color: NetflixTheme.bgBlack,
+                child: NewsHotScreen(),
+              ),
+              const ColoredBox(
+                color: NetflixTheme.bgBlack,
+                child: SearchScreen(),
+              ),
+              const ColoredBox(
+                color: NetflixTheme.bgBlack,
+                child: MyNetflixScreen(),
+              ),
+            ],
+          ),
+
+          if (pipSession != null)
+            AnimatedPositioned(
+              duration: _pipDragOffset == null
+                  ? const Duration(milliseconds: 280)
+                  : Duration.zero,
+              curve: Curves.easeOutCubic,
+              left: curX,
+              top: curY,
+              width: pipW,
+              height: pipH,
+              child: GestureDetector(
+                onTap: () =>
+                    setState(() => _pipControlsVisible = !_pipControlsVisible),
+                onPanStart: (_) {
+                  setState(() {
+                    _pipDragOffset = Offset(curX, curY);
+                  });
+                },
+                onPanUpdate: (details) {
+                  final prev = _pipDragOffset ?? Offset(curX, curY);
+                  setState(() {
+                    _pipDragOffset = Offset(
+                      (prev.dx + details.delta.dx).clamp(minX, maxX),
+                      (prev.dy + details.delta.dy).clamp(minY, maxY),
+                    );
+                  });
+                },
+                onPanEnd: (_) {
+                  final pos = _pipDragOffset ?? Offset(curX, curY);
+                  final centerX = pos.dx + pipW / 2;
+                  final centerY = pos.dy + pipH / 2;
+                  AppHaptics.selection();
+                  setState(() {
+                    _pipLeft = centerX < mq.size.width / 2;
+                    _pipTop = centerY < mq.size.height / 2;
+                    _pipDragOffset = null;
+                  });
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.8),
+                        blurRadius: 26,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Video(
+                        controller: pipSession.controller,
+                        fit: BoxFit.cover,
+                        controls: NoVideoControls,
+                      ),
+                      AnimatedOpacity(
+                        opacity: _pipControlsVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 160),
+                        child: IgnorePointer(
+                          ignoring: !_pipControlsVisible,
+                          child: Container(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            child: Stack(
+                              children: [
+                                Positioned(
+                                  top: 5,
+                                  left: 5,
+                                  child: LiquidGlassIconButton(
+                                    icon: CupertinoIcons
+                                        .arrow_up_left_arrow_down_right,
+                                    size: 28,
+                                    iconSize: 13,
+                                    onTap: _maximizePip,
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 5,
+                                  right: 5,
+                                  child: LiquidGlassIconButton(
+                                    icon: CupertinoIcons.xmark,
+                                    size: 28,
+                                    iconSize: 13,
+                                    onTap: () =>
+                                        PipController.instance.closePip(),
+                                  ),
+                                ),
+                                Center(
+                                  child: LiquidGlassIconButton(
+                                    icon: PipController.instance.isPlaying
+                                        ? CupertinoIcons.pause_fill
+                                        : CupertinoIcons.play_fill,
+                                    size: 38,
+                                    iconSize: 18,
+                                    onTap: () => PipController.instance
+                                        .togglePlayPause(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          // Plovoucí LiquidTabBar bez ostrých bílých rámečků a s tmavou zapuštěnou kapkou
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: (bottomPad > 0.0 ? bottomPad : 12.0).toDouble(),
+            child: LiquidTabBar(
+              tabCount: 4,
+              selectedIndex: _tabIndex,
+              onSelected: _switchTab,
+              style: GlassStyle.clear,
+              shareBackdrop: true,
+              rim: false,
+              edge: false,
+              shadows: const [
+                BoxShadow(
+                  color: Color(0x45000000),
+                  blurRadius: 24,
+                  offset: Offset(0, 8),
+                ),
+              ],
+              metrics: LiquidTabBarMetrics.stacked.copyWith(
+                thickness: 62,
+                tabExtent: double.infinity,
+              ),
+              lens: const LiquidTabBarLens(
+                tint: Color(0xCC0A0A0E),
+                specular: 0.0,
+                magnification: 1.15,
+                liftedExtent: 1.15,
+              ),
+              motion: LiquidTabBarMotion.standard,
+              onTick: (_) => AppHaptics.light(),
+              tabBuilder: (context, index, active) {
+                final color =
+                    active ? Colors.white : const Color(0xFF8E8E93);
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      active ? _activeIcons[index] : _idleIcons[index],
+                      color: color,
+                      size: 22,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _tabLabels[index],
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 10.5,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                        letterSpacing: -0.2,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
