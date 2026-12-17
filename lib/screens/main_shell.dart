@@ -1,9 +1,9 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/liquid_glass.dart';
@@ -71,14 +71,14 @@ class _MainShellState extends State<MainShell> {
 
   void _switchTab(int idx) {
     if (_tabIndex == idx) return;
-    HapticFeedback.lightImpact();
+    AppHaptics.light();
     setState(() => _tabIndex = idx);
   }
 
   Future<void> _maximizePip() async {
     final session = PipController.instance.detachForMaximize();
     if (session == null || !mounted) return;
-    HapticFeedback.mediumImpact();
+    AppHaptics.medium();
     await Navigator.of(context).push(
       CupertinoPageRoute<void>(
         fullscreenDialog: true,
@@ -172,7 +172,7 @@ class _MainShellState extends State<MainShell> {
                   final pos = _pipDragOffset ?? Offset(curX, curY);
                   final centerX = pos.dx + pipW / 2;
                   final centerY = pos.dy + pipH / 2;
-                  HapticFeedback.selectionClick();
+                  AppHaptics.selection();
                   setState(() {
                     _pipLeft = centerX < mq.size.width / 2;
                     _pipTop = centerY < mq.size.height / 2;
@@ -284,7 +284,7 @@ class _MainShellState extends State<MainShell> {
                 liftedExtent: 1.15,
               ),
               motion: LiquidTabBarMotion.standard,
-              onTick: (_) => HapticFeedback.lightImpact(),
+              onTick: (_) => AppHaptics.light(),
               tabBuilder: (context, index, active) {
                 final color =
                     active ? Colors.white : const Color(0xFF8E8E93);
@@ -305,8 +305,7 @@ class _MainShellState extends State<MainShell> {
                       style: TextStyle(
                         color: color,
                         fontSize: 10.5,
-                        fontWeight:
-                            active ? FontWeight.w600 : FontWeight.w500,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                         letterSpacing: -0.2,
                         decoration: TextDecoration.none,
                       ),
