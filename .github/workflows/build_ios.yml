@@ -121,9 +121,16 @@ jobs:
                           dependencies: [
                               .product(name: "FFmpegKit", package: "FFmpegKit"),
                           ],
-                          path: "Sources/KSPlayer"{exclude_block}{resources_block}
+                          path: "Sources/KSPlayer"{exclude_block}{resources_block},
+                          swiftSettings: [
+                              .unsafeFlags([
+                                  "-strict-concurrency=minimal",
+                                  "-suppress-warnings",
+                              ])
+                          ]
                       ),
-                  ]
+                  ],
+                  swiftLanguageVersions: [.v5]
               )
               """).lstrip("\n")
 
@@ -930,11 +937,27 @@ jobs:
           pbx = pbx.replace("CODE_SIGN_STYLE = Automatic;", "CODE_SIGN_STYLE = Manual;")
           pbx = re.sub(r'DEVELOPMENT_TEAM\s*=\s*[^;]+;', 'DEVELOPMENT_TEAM = "";', pbx)
           pbx = re.sub(r'IPHONEOS_DEPLOYMENT_TARGET\s*=\s*[^;]+;', 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;', pbx)
+          pbx = re.sub(r'SWIFT_VERSION\s*=\s*[^;]+;', 'SWIFT_VERSION = 5.0;', pbx)
+          pbx = re.sub(r'SWIFT_STRICT_CONCURRENCY\s*=\s*[^;]+;', 'SWIFT_STRICT_CONCURRENCY = minimal;', pbx)
+          pbx = re.sub(r'SWIFT_TREAT_WARNINGS_AS_ERRORS\s*=\s*[^;]+;', 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO;', pbx)
+          pbx = re.sub(r'GCC_TREAT_WARNINGS_AS_ERRORS\s*=\s*[^;]+;', 'GCC_TREAT_WARNINGS_AS_ERRORS = NO;', pbx)
 
-          if "SWIFT_ENABLE_EXPLICIT_MODULES" not in pbx:
+          extra_settings = []
+          for key, val in [
+              ("SWIFT_ENABLE_EXPLICIT_MODULES", "NO"),
+              ("CLANG_ENABLE_EXPLICIT_MODULES", "NO"),
+              ("SWIFT_STRICT_CONCURRENCY", "minimal"),
+              ("SWIFT_TREAT_WARNINGS_AS_ERRORS", "NO"),
+              ("GCC_TREAT_WARNINGS_AS_ERRORS", "NO"),
+          ]:
+              if key not in pbx:
+                  extra_settings.append(f"\t\t\t\t{key} = {val};")
+
+          if extra_settings:
+              joined_settings = "\n".join(extra_settings) + "\n"
               pbx = re.sub(
                   r"(buildSettings\s*=\s*\{\n)",
-                  r"\1\t\t\t\tSWIFT_ENABLE_EXPLICIT_MODULES = NO;\n\t\t\t\tCLANG_ENABLE_EXPLICIT_MODULES = NO;\n",
+                  rf"\1{joined_settings}",
                   pbx
               )
 

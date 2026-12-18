@@ -228,7 +228,8 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             let format = AVPixelFormat(rawValue: codecpar.format)
             let resolvedBitDepth = format.bitDepth > 0 ? format.bitDepth : (dovi != nil ? 10 : 8)
             bitDepth = resolvedBitDepth
-            let effectiveDoviProfile: UInt8? = dovi.map { isConvertDoviProfile7To8 ? 8 : $0.dv_profile }
+            let convert7To8 = isConvertDoviProfile7To8
+            let effectiveDoviProfile: UInt8? = dovi.map { convert7To8 ? 8 : $0.dv_profile }
             let isDoviProfile5 = effectiveDoviProfile == 5
             let fullRange = isDoviProfile5 ? true : (codecpar.color_range == AVCOL_RANGE_JPEG)
 
@@ -254,7 +255,7 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             }
             if let dovi, let profile = effectiveDoviProfile {
                 let doviAtomKey = profile >= 8 ? "dvvC" : "dvcC"
-                extensionAtoms[doviAtomKey] = Self.makeDoviAtomData(from: dovi, convertProfile7To8: isConvertDoviProfile7To8)
+                extensionAtoms[doviAtomKey] = Self.makeDoviAtomData(from: dovi, convertProfile7To8: convert7To8)
             }
             if extensionAtoms.count > 0 {
                 dic[kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms] = extensionAtoms
