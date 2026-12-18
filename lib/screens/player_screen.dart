@@ -1,15 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:audio_session/audio_session.dart';
-import 'package:ffmpeg_kit_extended_flutter/ffmpeg_kit_extended_flutter.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:native_picture_in_picture/native_picture_in_picture.dart';
-import 'package:native_picture_in_picture/pip_event.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/models.dart';
@@ -188,30 +184,19 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
-  static bool _ffmpegInitialized = false;
-  static final RegExp _segRouteRe = RegExp(r'^/seg_\d+\.ts$');
+  static const MethodChannel _pipChannel =
+      MethodChannel('cz.kinoplus/native_pip');
 
   late final Player _player;
   late final VideoController _controller;
   bool _handedOffToInAppPip = false;
 
-  final NativePictureInPicture _nativePip = NativePictureInPicture();
-  StreamSubscription<PipEvent>? _pipEventSub;
   bool _pipSupported = false;
-  bool _nativePipReady = false;
   bool _startingSystemPip = false;
   bool _isSystemPipActive = false;
-  bool _exitingSystemPip = false;
   bool _restoringFromPip = false;
   bool _disposed = false;
-  Duration _pipBaseOffset = Duration.zero;
-
-  HttpServer? _localServer;
-  Directory? _hlsDir;
-  String? _localHlsBaseUrl;
-  dynamic _activeFfmpegSession;
-  int _hlsGen = 0;
-  Timer? _hlsSeekDebounce;
+  int _lastPipSyncSec = -1;
   Timer? _pipWatchdogTimer;
 
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -286,25 +271,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     'Světle modrá',
   ];
 
-  bool get _isDirectAvPlayerStream {
-    final urlPath =
-        (Uri.tryParse(widget.resolved.url)?.path ?? widget.resolved.url)
-            .toLowerCase();
-    final name = widget.stream.name.toLowerCase();
-    bool hasDirectExt(String s) =>
-        s.endsWith('.mp4') ||
-        s.endsWith('.m4v') ||
-        s.endsWith('.mov') ||
-        s.endsWith('.m3u8');
-    if (name.endsWith('.mkv') ||
-        urlPath.contains('.mkv') ||
-        name.endsWith('.avi') ||
-        urlPath.contains('.avi')) {
-      return false;
-    }
-    return hasDirectExt(urlPath) || hasDirectExt(name);
-  }
-
   @override
   void initState() {
     super.initState();
@@ -341,7 +307,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // Při návratu do aplikace ponecháme aktivní systémové PiP okno běžet dál.
+      // Při návratu uživatele zpět do aplikace ponecháme spuštěný nativní PiP běžet dál.
       return;
     }
     if (state == AppLifecycleState.inactive ||
@@ -352,18 +318,10 @@ class _PlayerScreenState extends State<PlayerScreen>
           !_appState.settings.autoPipOnBackground) {
         return;
       }
-      if (_pipSupported && _nativePipReady && _isPlaying) {
-        final pos = _positionNotifier.value;
-        _player.pause();
-        if (_isDirectAvPlayerStream) {
-          _pipBaseOffset = Duration.zero;
-          unawaited(_nativePip.seekTo(pos));
-        } else {
-          final rel = pos - _pipBaseOffset;
-          if (rel > Duration.zero) {
-            unawaited(_nativePip.seekTo(rel));
-          }
-        }
+      if (_pipSupported && _isPlaying && mounted) {
+        // Skryjeme ovládací HUD, aby nativní SampleBuffer PiP zachytával čistý obraz filmu.
+        setState(() => _showControls = false);
+        _syncNativePipState();
       }
     }
   }
@@ -435,300 +393,108 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (_) {}
   }
 
-  Future<Directory> _ensureCleanHlsDir() async {
-    final tempDir = await getTemporaryDirectory();
-    final dir = Directory('${tempDir.path}/kp_pip_hls');
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
-    }
-    await dir.create(recursive: true);
-    _hlsDir = dir;
-    return dir;
-  }
-
-  Future<void> _prepareLocalMkvServer() async {
-    if (_localServer != null && _localHlsBaseUrl != null) return;
-    if (!_ffmpegInitialized) {
-      await FFmpegKitExtended.initialize();
-      _ffmpegInitialized = true;
-    }
-    final dir = _hlsDir ?? await _ensureCleanHlsDir();
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _localServer = server;
-    _localHlsBaseUrl = 'http://127.0.0.1:${server.port}/index.m3u8';
-
-    server.listen((HttpRequest request) async {
-      final reqPath = request.uri.path;
-      final activeDir = _hlsDir ?? dir;
-
-      try {
-        if (reqPath == '/index.m3u8') {
-          final f = File('${activeDir.path}/index.m3u8');
-          if (!await f.exists()) {
-            request.response.statusCode = HttpStatus.notFound;
-            await request.response.close();
-            return;
-          }
-          final bytes = await f.readAsBytes();
-          request.response.statusCode = HttpStatus.ok;
-          request.response.headers.contentType =
-              ContentType('application', 'vnd.apple.mpegurl');
-          request.response.headers
-              .set(HttpHeaders.cacheControlHeader, 'no-cache');
-          request.response.headers.contentLength = bytes.length;
-          if (request.method.toUpperCase() != 'HEAD') {
-            request.response.add(bytes);
-          }
-          await request.response.close();
-          return;
-        }
-
-        if (_segRouteRe.hasMatch(reqPath)) {
-          final f = File('${activeDir.path}$reqPath');
-          if (!await f.exists()) {
-            request.response.statusCode = HttpStatus.notFound;
-            await request.response.close();
-            return;
-          }
-          final totalLen = await f.length();
-          final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
-          request.response.headers.contentType = ContentType('video', 'mp2t');
-          request.response.headers
-              .set(HttpHeaders.acceptRangesHeader, 'bytes');
-          request.response.headers
-              .set(HttpHeaders.cacheControlHeader, 'no-cache');
-
-          if (rangeHeader != null &&
-              rangeHeader.startsWith('bytes=') &&
-              totalLen > 0) {
-            final spec = rangeHeader.substring(6).split(',').first.trim();
-            final parts = spec.split('-');
-            final start = int.tryParse(parts[0]) ?? 0;
-            final end = (parts.length > 1 && parts[1].isNotEmpty)
-                ? (int.tryParse(parts[1]) ?? (totalLen - 1))
-                : (totalLen - 1);
-            final clampedStart = start.clamp(0, totalLen - 1);
-            final clampedEnd = end.clamp(clampedStart, totalLen - 1);
-            final sliceLen = clampedEnd - clampedStart + 1;
-
-            request.response.statusCode = HttpStatus.partialContent;
-            request.response.headers.set(
-              HttpHeaders.contentRangeHeader,
-              'bytes $clampedStart-$clampedEnd/$totalLen',
-            );
-            request.response.headers.contentLength = sliceLen;
-            if (request.method.toUpperCase() != 'HEAD') {
-              await request.response
-                  .addStream(f.openRead(clampedStart, clampedEnd + 1));
-            }
-            await request.response.close();
-            return;
-          }
-
-          request.response.statusCode = HttpStatus.ok;
-          request.response.headers.contentLength = totalLen;
-          if (request.method.toUpperCase() != 'HEAD') {
-            await request.response.addStream(f.openRead());
-          }
-          await request.response.close();
-          return;
-        }
-
-        request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
-      } catch (_) {
-        try {
-          await request.response.close();
-        } catch (_) {}
-      }
-    });
-  }
-
-  /// Spustí real-time HLS remux na pozadí od [startPos] a po dopsání `index.m3u8`
-  /// a `seg_001.ts` rovnou na pozadí předinicializuje `_nativePip`.
-  Future<void> _startBackgroundMkvHls(Duration startPos) async {
-    if (_disposed ||
-        !mounted ||
-        !_pipSupported ||
-        _isDirectAvPlayerStream ||
-        _isSystemPipActive ||
-        _handedOffToInAppPip) {
-      return;
-    }
-
-    final gen = ++_hlsGen;
-    _nativePipReady = false;
-    _pipBaseOffset = startPos < Duration.zero ? Duration.zero : startPos;
-
-    try {
-      await _cancelFfmpegOnly();
-      await _prepareLocalMkvServer();
-      if (_disposed || !mounted || gen != _hlsGen) return;
-
-      final dir = await _ensureCleanHlsDir();
-      if (_disposed || !mounted || gen != _hlsGen) return;
-
-      final startSec = _pipBaseOffset.inSeconds.clamp(0, 86400);
-      final safeUrl = widget.resolved.url.replaceAll('"', '\\"');
-      final segPattern = '${dir.path}/seg_%03d.ts'.replaceAll('"', '\\"');
-      final m3u8Path = '${dir.path}/index.m3u8'.replaceAll('"', '\\"');
-
-      String headersArg = '';
-      if (widget.resolved.headers.isNotEmpty) {
-        final rawH = widget.resolved.headers.entries
-            .map((e) => '${e.key}: ${e.value}')
-            .join('\r\n');
-        final safeH = '$rawH\r\n'.replaceAll('"', '\\"');
-        headersArg = '-headers "$safeH" ';
-      }
-
-      final cmd =
-          '-ss $startSec -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 '
-          '$headersArg-i "$safeUrl" -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k -ac 2 '
-          '-f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags independent_segments '
-          '-hls_segment_filename "$segPattern" "$m3u8Path"';
-
-      _activeFfmpegSession = await FFmpegKit.executeAsync(cmd);
-
-      final m3u8File = File('${dir.path}/index.m3u8');
-      final seg1File = File('${dir.path}/seg_001.ts');
-      final deadline = DateTime.now().add(const Duration(seconds: 30));
-
-      while (DateTime.now().isBefore(deadline) &&
-          !_disposed &&
-          mounted &&
-          gen == _hlsGen &&
-          !_isSystemPipActive &&
-          !_handedOffToInAppPip) {
-        if (await m3u8File.exists() &&
-            await seg1File.exists() &&
-            await m3u8File.length() > 0 &&
-            await seg1File.length() > 0) {
-          if (_disposed ||
-              !mounted ||
-              gen != _hlsGen ||
-              _isSystemPipActive ||
-              _handedOffToInAppPip) {
-            return;
-          }
-          await _nativePip.initialize(_localHlsBaseUrl!);
-          await _nativePip.setAutoPipEnabled(
-            _appState.settings.autoPipOnBackground,
-          );
-          if (!_disposed && mounted && gen == _hlsGen) {
-            _nativePipReady = true;
-          }
-          return;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      }
-    } catch (_) {
-      if (gen == _hlsGen) {
-        _nativePipReady = false;
-      }
-    }
-  }
-
-  void _scheduleBackgroundPipSeekSync(Duration targetPos, {bool immediate = false}) {
-    if (_disposed ||
-        !mounted ||
-        !_pipSupported ||
-        _isSystemPipActive ||
-        _handedOffToInAppPip) {
-      return;
-    }
-
-    if (_isDirectAvPlayerStream) {
-      if (_nativePipReady) {
-        unawaited(_nativePip.seekTo(targetPos));
-      }
-      return;
-    }
-
-    // MKV: pokud je rozdíl od aktuálního HLS základu větší než 4 s, přesuň HLS na pozadí.
-    if ((targetPos - _pipBaseOffset).abs() < const Duration(seconds: 4) &&
-        !immediate) {
-      return;
-    }
-    _hlsSeekDebounce?.cancel();
-    if (immediate) {
-      unawaited(_startBackgroundMkvHls(targetPos));
-      return;
-    }
-    _hlsSeekDebounce = Timer(const Duration(milliseconds: 420), () {
-      if (!_disposed && mounted && !_isSystemPipActive) {
-        unawaited(_startBackgroundMkvHls(targetPos));
-      }
-    });
-  }
-
   Future<void> _initNativePip() async {
+    if (!Platform.isIOS) {
+      _pipSupported = false;
+      return;
+    }
+    _pipChannel.setMethodCallHandler(_handleNativePipCall);
     try {
-      final supported = await _nativePip.isPipSupported();
+      final supported =
+          await _pipChannel.invokeMethod<bool>('isSupported') ?? false;
       if (_disposed || !mounted) return;
       _pipSupported = supported;
-      if (!supported) return;
-
-      _pipEventSub = _nativePip.onPipEvent.listen((PipEvent event) async {
-        if (_disposed || !mounted) return;
-        final isStartEvent =
-            event == PipEvent.willStart || event.name == 'didStart';
-        if (isStartEvent) {
-          _pipWatchdogTimer?.cancel();
-          _pipWatchdogTimer = null;
-          _startingSystemPip = false;
-          if (!_isSystemPipActive) {
-            final curPos = _positionNotifier.value;
-            if (_isPlaying) {
-              await _player.pause();
-            }
-            if (_isDirectAvPlayerStream) {
-              _pipBaseOffset = Duration.zero;
-              await _nativePip.seekTo(curPos);
-            }
-            if (mounted) {
-              setState(() => _isSystemPipActive = true);
-            }
-          }
-        } else if (event == PipEvent.restoreUI) {
-          _pipWatchdogTimer?.cancel();
-          _pipWatchdogTimer = null;
-          _startingSystemPip = false;
-          _restoringFromPip = true;
-          await _exitSystemPip(resumeInApp: true);
-        } else if (event == PipEvent.didStop) {
-          _pipWatchdogTimer?.cancel();
-          _pipWatchdogTimer = null;
-          _startingSystemPip = false;
-          if (_restoringFromPip) {
-            _restoringFromPip = false;
-            return;
-          }
-          if (_isSystemPipActive) {
-            await _handlePipClosedByUser();
-          }
-        }
-      });
-
-      final autoPip = _appState.settings.autoPipOnBackground;
-      if (_isDirectAvPlayerStream) {
-        await _nativePip.initialize(widget.resolved.url);
-        await _nativePip.setAutoPipEnabled(autoPip);
-        final curPos = _positionNotifier.value;
-        if (curPos > Duration.zero) {
-          await _nativePip.seekTo(curPos);
-        }
-        _nativePipReady = true;
-      } else {
-        final startAt = _pendingResumeSec != null
-            ? Duration(seconds: _pendingResumeSec!)
-            : _positionNotifier.value;
-        unawaited(_startBackgroundMkvHls(startAt));
+      if (_pipSupported) {
+        _syncNativePipState();
       }
     } catch (_) {
       _pipSupported = false;
-      _nativePipReady = false;
     }
+  }
+
+  void _syncNativePipState() {
+    if (!_pipSupported || _disposed || _handedOffToInAppPip) return;
+    _lastPipSyncSec = _positionNotifier.value.inSeconds;
+    unawaited(
+      _pipChannel.invokeMethod<bool>('updateState', {
+        'isPlaying': _isPlaying,
+        'positionSec': _positionNotifier.value.inSeconds.toDouble(),
+        'durationSec': _duration.inSeconds.toDouble(),
+        'autoPip': _appState.settings.autoPipOnBackground,
+      }).catchError((_) => false),
+    );
+  }
+
+  Future<dynamic> _handleNativePipCall(MethodCall call) async {
+    if (_disposed || !mounted) return null;
+    switch (call.method) {
+      case 'onPipTogglePlay':
+        final args = call.arguments as Map?;
+        final wantPlay = args?['playing'] as bool?;
+        if (wantPlay == true) {
+          await _player.play();
+        } else if (wantPlay == false) {
+          await _player.pause();
+        } else {
+          await _player.playOrPause();
+        }
+        _syncNativePipState();
+        break;
+      case 'onPipSkip':
+        final args = call.arguments as Map?;
+        final sec = (args?['seconds'] as num?)?.toInt() ?? 10;
+        _seekRelative(sec);
+        break;
+      case 'onPipStarted':
+        _pipWatchdogTimer?.cancel();
+        _pipWatchdogTimer = null;
+        _startingSystemPip = false;
+        if (mounted && !_isSystemPipActive) {
+          setState(() {
+            _isSystemPipActive = true;
+            _showControls = false;
+          });
+        }
+        break;
+      case 'onPipRestoreUI':
+        _pipWatchdogTimer?.cancel();
+        _pipWatchdogTimer = null;
+        _startingSystemPip = false;
+        _restoringFromPip = true;
+        if (mounted) {
+          setState(() {
+            _isSystemPipActive = false;
+            _showControls = true;
+          });
+          _resetHudTimer();
+        }
+        break;
+      case 'onPipStopped':
+        _pipWatchdogTimer?.cancel();
+        _pipWatchdogTimer = null;
+        _startingSystemPip = false;
+        if (_restoringFromPip) {
+          _restoringFromPip = false;
+          return null;
+        }
+        if (_isSystemPipActive) {
+          await _player.pause();
+          _saveLocalProgress();
+          if (_lastScrobbleState != 'stop') {
+            _lastScrobbleState = 'stop';
+            _sendTraktScrobble('stop');
+          }
+          if (mounted) {
+            setState(() {
+              _isSystemPipActive = false;
+              _isPlaying = false;
+              _showControls = true;
+            });
+          }
+        }
+        break;
+    }
+    return null;
   }
 
   void _attachSystemNowPlaying() {
@@ -752,7 +518,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       onPause: () async => _player.pause(),
       onSeek: (pos) async {
         await _player.seek(pos);
-        _scheduleBackgroundPipSeekSync(pos);
+        _syncNativePipState();
       },
       onSkip: (sec) async => _seekRelative(sec),
     );
@@ -773,6 +539,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _subs.add(_player.stream.playing.listen((v) {
       if (!mounted) return;
       setState(() => _isPlaying = v);
+      _syncNativePipState();
       AudioNowPlayingService.instance.updatePlaybackState(
         playing: v,
         position: _positionNotifier.value,
@@ -803,10 +570,14 @@ class _PlayerScreenState extends State<PlayerScreen>
         _positionNotifier.value = pos;
       }
       _updateNextEpisodeCountdown(pos);
+      if (_pipSupported && (pos.inSeconds - _lastPipSyncSec).abs() >= 2) {
+        _syncNativePipState();
+      }
     }));
     _subs.add(_player.stream.duration.listen((dur) {
       if (!mounted) return;
       setState(() => _duration = dur);
+      _syncNativePipState();
       _attachSystemNowPlaying();
       if (_pendingResumeSec != null &&
           dur.inSeconds > 60 &&
@@ -814,7 +585,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         final target = Duration(seconds: _pendingResumeSec!);
         _pendingResumeSec = null;
         _player.seek(target);
-        _scheduleBackgroundPipSeekSync(target, immediate: true);
+        _syncNativePipState();
       }
     }));
     _subs.add(_player.stream.tracks.listen((t) {
@@ -872,6 +643,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       const Duration(seconds: 8),
       (_) {
         _saveLocalProgress();
+        _syncNativePipState();
         AudioNowPlayingService.instance.updatePlaybackState(
           playing: _isPlaying,
           position: _positionNotifier.value,
@@ -969,7 +741,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (targetSec > 15) {
           final target = Duration(seconds: targetSec);
           await _player.seek(target);
-          _scheduleBackgroundPipSeekSync(target, immediate: true);
+          _syncNativePipState();
         }
       }
     } catch (_) {}
@@ -1002,64 +774,76 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _handlePipButton() async {
-    if (_isSystemPipActive || _startingSystemPip || _handedOffToInAppPip) {
+    if (_startingSystemPip || _handedOffToInAppPip) return;
+
+    if (_isSystemPipActive) {
+      await _returnFromSystemPipToFullscreen();
       return;
     }
+
     AppHaptics.medium();
     _hudTimer?.cancel();
 
-    // Pokud systémové PiP není podporované nebo HLS/AVPlayer ještě není předem připravené,
-    // okamžitě a plynule přepni do interního plovoucího okna bez jakéhokoliv čekání.
-    if (!_pipSupported || !_nativePipReady) {
+    if (!_pipSupported || !Platform.isIOS) {
       _enterInAppPipFallback();
       return;
     }
 
     _startingSystemPip = true;
-    final curPos = _positionNotifier.value;
+    // Skryjeme HUD, aby nativní PiP okamžitě zachytával čisté video bez tlačítek.
+    setState(() => _showControls = false);
+    _syncNativePipState();
+
+    _pipWatchdogTimer?.cancel();
+    _pipWatchdogTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted || _disposed || _isSystemPipActive || !_startingSystemPip) {
+        return;
+      }
+      _startingSystemPip = false;
+      if (!_handedOffToInAppPip) {
+        _enterInAppPipFallback();
+      }
+    });
 
     try {
-      await _player.pause();
-      if (_isDirectAvPlayerStream) {
-        _pipBaseOffset = Duration.zero;
-        await _nativePip.seekTo(curPos);
-      } else {
-        final rel = curPos - _pipBaseOffset;
-        if (rel > Duration.zero) {
-          await _nativePip.seekTo(rel);
-        }
-      }
-
-      if (!mounted || _handedOffToInAppPip) {
+      // Necháme proběhnout jeden snímek bez HUDu před prvním zachycením obrazu
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      if (!mounted || _disposed || _handedOffToInAppPip) {
         _startingSystemPip = false;
         return;
       }
-
-      _pipWatchdogTimer?.cancel();
-      _pipWatchdogTimer = Timer(const Duration(milliseconds: 1200), () async {
-        if (!mounted || _disposed || _isSystemPipActive || !_startingSystemPip) {
-          return;
-        }
+      final started = await _pipChannel.invokeMethod<bool>('startPip') ?? false;
+      if (!started && mounted && !_isSystemPipActive) {
+        _pipWatchdogTimer?.cancel();
+        _pipWatchdogTimer = null;
         _startingSystemPip = false;
-        try {
-          await _player.play();
-        } catch (_) {}
-        if (mounted && !_handedOffToInAppPip) {
-          _enterInAppPipFallback();
-        }
-      });
-
-      await _nativePip.startPiP();
+        _enterInAppPipFallback();
+      }
     } catch (_) {
       _pipWatchdogTimer?.cancel();
       _pipWatchdogTimer = null;
       _startingSystemPip = false;
-      if (!mounted) return;
-      try {
-        await _player.play();
-      } catch (_) {}
-      _enterInAppPipFallback();
+      if (mounted && !_isSystemPipActive) {
+        _enterInAppPipFallback();
+      }
     }
+  }
+
+  Future<void> _returnFromSystemPipToFullscreen() async {
+    if (!_isSystemPipActive) return;
+    AppHaptics.light();
+    _restoringFromPip = true;
+    try {
+      await _pipChannel.invokeMethod<bool>('stopPip');
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _isSystemPipActive = false;
+        _showControls = true;
+      });
+      _resetHudTimer();
+    }
+    _restoringFromPip = false;
   }
 
   Future<void> _handleAirPlayButton() async {
@@ -1110,143 +894,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  Future<Duration> _readCurrentPipPosition() async {
-    Duration pipPos = Duration.zero;
-    try {
-      pipPos = await _nativePip.getPosition();
-    } catch (_) {}
-    final rawTarget = _pipBaseOffset + pipPos;
-    return rawTarget < Duration.zero
-        ? Duration.zero
-        : (_duration > Duration.zero && rawTarget > _duration
-            ? _duration
-            : rawTarget);
-  }
-
-  Future<void> _handlePipClosedByUser() async {
-    if (!_isSystemPipActive || _exitingSystemPip) return;
-    _exitingSystemPip = true;
-
-    final targetPos = await _readCurrentPipPosition();
-    try {
-      await _nativePip.pause();
-    } catch (_) {}
-    if (!_isDirectAvPlayerStream) {
-      _hlsGen++;
-      _nativePipReady = false;
-      await _cancelFfmpegOnly();
-    }
-
-    _pipBaseOffset = Duration.zero;
-    _positionNotifier.value = targetPos;
-    await _player.seek(targetPos);
-    await _player.pause();
-
-    _saveLocalProgress();
-    if (_lastScrobbleState != 'stop') {
-      _lastScrobbleState = 'stop';
-      _sendTraktScrobble('stop');
-    }
-
-    if (mounted) {
-      setState(() {
-        _isSystemPipActive = false;
-        _isPlaying = false;
-        _showControls = true;
-      });
-      if (!_isDirectAvPlayerStream) {
-        unawaited(_startBackgroundMkvHls(targetPos));
-      }
-    }
-    _exitingSystemPip = false;
-  }
-
-  Future<void> _exitSystemPip({required bool resumeInApp}) async {
-    if (!_isSystemPipActive || _exitingSystemPip) return;
-    _exitingSystemPip = true;
-
-    final targetPos = await _readCurrentPipPosition();
-    try {
-      await _nativePip.pause();
-    } catch (_) {}
-
-    if (!_isDirectAvPlayerStream) {
-      _hlsGen++;
-      _nativePipReady = false;
-      await _cancelFfmpegOnly();
-    }
-
-    _pipBaseOffset = Duration.zero;
-    _positionNotifier.value = targetPos;
-    await _player.seek(targetPos);
-
-    if (mounted) {
-      setState(() {
-        _isSystemPipActive = false;
-        _showControls = true;
-      });
-    }
-
-    if (_pipSupported && _isDirectAvPlayerStream) {
-      try {
-        await _nativePip
-            .setAutoPipEnabled(_appState.settings.autoPipOnBackground);
-      } catch (_) {}
-    }
-
-    if (resumeInApp && mounted) {
-      await _player.play();
-      _resetHudTimer();
-      if (!_isDirectAvPlayerStream) {
-        unawaited(_startBackgroundMkvHls(targetPos));
-      }
-    }
-    _exitingSystemPip = false;
-  }
-
-  Future<void> _returnFromSystemPipToFullscreen() async {
-    if (!_isSystemPipActive) return;
-    AppHaptics.light();
-    _restoringFromPip = true;
-    try {
-      await _nativePip.stopPiP();
-    } catch (_) {}
-    await _exitSystemPip(resumeInApp: true);
-    _restoringFromPip = false;
-  }
-
-  Future<void> _cancelFfmpegOnly() async {
-    final sess = _activeFfmpegSession;
-    _activeFfmpegSession = null;
-    if (sess != null) {
-      try {
-        FFmpegKit.cancel(sess);
-      } catch (_) {}
-    }
-  }
-
-  Future<void> _stopMkvHlsServer() async {
-    _hlsGen++;
-    _hlsSeekDebounce?.cancel();
-    _hlsSeekDebounce = null;
-    await _cancelFfmpegOnly();
-    final srv = _localServer;
-    _localServer = null;
-    _localHlsBaseUrl = null;
-    if (srv != null) {
-      try {
-        await srv.close(force: true);
-      } catch (_) {}
-    }
-    final dir = _hlsDir;
-    _hlsDir = null;
-    if (dir != null) {
-      try {
-        if (await dir.exists()) await dir.delete(recursive: true);
-      } catch (_) {}
-    }
-  }
-
   void _enterInAppPipFallback() {
     if (_handedOffToInAppPip) return;
     AppHaptics.medium();
@@ -1261,7 +908,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _zoomBadgeTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _sleepTimer?.cancel();
-    _hlsSeekDebounce?.cancel();
     for (final s in _subs) {
       s.cancel();
     }
@@ -1287,17 +933,11 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _resetHudTimer() {
     _hudTimer?.cancel();
-    if (!_isPlaying ||
-        _dragAxis != _DragAxis.none ||
-        _isLocked ||
-        _isSystemPipActive) {
+    if (!_isPlaying || _dragAxis != _DragAxis.none || _isLocked) {
       return;
     }
     _hudTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted &&
-          _isPlaying &&
-          _dragAxis == _DragAxis.none &&
-          !_isSystemPipActive) {
+      if (mounted && _isPlaying && _dragAxis == _DragAxis.none) {
         setState(() => _showControls = false);
       }
     });
@@ -1359,7 +999,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             : target);
     _positionNotifier.value = clamped;
     _player.seek(clamped);
-    _scheduleBackgroundPipSeekSync(clamped);
+    _syncNativePipState();
     if (showRipple) {
       _doubleTapFeedbackTimer?.cancel();
       setState(() => _doubleTapFeedbackSec = seconds);
@@ -1371,7 +1011,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _handleDoubleTap() {
-    if (_isLocked || _isSystemPipActive) return;
+    if (_isLocked) return;
     final pos = _lastDoubleTapPos;
     final w = MediaQuery.of(context).size.width;
     if (pos == null || w <= 0) return;
@@ -1391,7 +1031,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _onScaleStart(ScaleStartDetails details) {
-    if (_isLocked || _isSystemPipActive) return;
+    if (_isLocked) return;
     _hudTimer?.cancel();
     _dragAxis = _DragAxis.none;
     _dragStartFocal = details.focalPoint;
@@ -1404,7 +1044,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
-    if (_isLocked || _isSystemPipActive) return;
+    if (_isLocked) return;
     final size = MediaQuery.of(context).size;
 
     if ((details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) &&
@@ -1465,7 +1105,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
-    if (_isLocked || _isSystemPipActive) return;
+    if (_isLocked) return;
     final finishedAxis = _dragAxis;
     if (finishedAxis == _DragAxis.horizontal) {
       final target = _scrubTargetNotifier.value ?? _dragStartPos;
@@ -1473,7 +1113,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _positionNotifier.value = target;
       _scrubTargetNotifier.value = null;
       _player.seek(target);
-      _scheduleBackgroundPipSeekSync(target);
+      _syncNativePipState();
     } else if (finishedAxis == _DragAxis.pinch) {
       AppHaptics.selection();
       final snapped = _videoScale < 1.03 ? 1.0 : _videoScale;
@@ -2540,9 +2180,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _zoomBadgeTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _sleepTimer?.cancel();
-    _hlsSeekDebounce?.cancel();
     _pipWatchdogTimer?.cancel();
-    _pipEventSub?.cancel();
     _positionNotifier.dispose();
     _scrubTargetNotifier.dispose();
     for (final s in _subs) {
@@ -2552,15 +2190,13 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     unawaited(WakelockPlus.disable());
     AudioNowPlayingService.instance.clear();
-    unawaited(_stopMkvHlsServer());
-    unawaited(() async {
-      try {
-        await _nativePip.stopPiP();
-      } catch (_) {}
-      try {
-        await _nativePip.dispose();
-      } catch (_) {}
-    }());
+
+    if (Platform.isIOS) {
+      _pipChannel.setMethodCallHandler(null);
+      if (_isSystemPipActive && !_handedOffToInAppPip) {
+        unawaited(_pipChannel.invokeMethod('stopPip').catchError((_) => false));
+      }
+    }
 
     if (!_handedOffToInAppPip) {
       if (_lastScrobbleState != 'stop') {
@@ -2581,97 +2217,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         .toDouble()
         .clamp(1.0, double.infinity)
         .toDouble();
-
-    if (_isSystemPipActive) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        body: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    CupertinoIcons.rectangle_on_rectangle,
-                    color: Colors.white70,
-                    size: 52,
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Přehrává se v okně Obraz v obraze',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    widget.ctx.displayTitle,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: NetflixTheme.textSecondary,
-                      fontSize: 13.5,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  LiquidGlassPressable(
-                    onTap: _returnFromSystemPipToFullscreen,
-                    pressedScale: 1.04,
-                    haptic: false,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            CupertinoIcons.arrow_up_left_arrow_down_right,
-                            color: Colors.black,
-                            size: 17,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Vrátit zpět na celou obrazovku',
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: Text(
-                        'Ukončit přehrávání',
-                        style: TextStyle(
-                          color: NetflixTheme.textSecondary,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -3263,9 +2808,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                             _positionNotifier.value = target;
                                             _scrubTargetNotifier.value = null;
                                             _player.seek(target);
-                                            _scheduleBackgroundPipSeekSync(
-                                              target,
-                                            );
+                                            _syncNativePipState();
                                             _resetHudTimer();
                                           },
                                         ),

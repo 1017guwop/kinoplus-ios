@@ -23,8 +23,6 @@ dependencies:
   url_launcher: ^6.3.1
   path_provider: ^2.1.5
   palette_generator: ^0.3.3+4
-  native_picture_in_picture: ^1.0.1
-  ffmpeg_kit_extended_flutter: ^1.0.3
   wakelock_plus: ^1.2.8
   audio_session: ^0.1.21
   audio_service: ^0.18.15
@@ -32,11 +30,6 @@ dependencies:
   webview_flutter_wkwebview: ^3.16.0
   liquid_glass_shader: ^0.4.1
   image_picker: ^1.1.2
-
-hooks:
-  user_defines:
-    ffmpeg_kit_extended_flutter:
-      bundle: audio
 
 dev_dependencies:
   flutter_test:

@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
@@ -28,10 +28,10 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Configure Info.plist, Podfile, AppDelegate (AirPlay + AudioSession) and disable codesign
+      - name: Configure Info.plist, Podfile, AppDelegate (AirPlay + Native 4K PiP + AudioSession) and disable codesign
         run: |
           python3 - << 'PY'
-          import plistlib, os, re
+          import os, plistlib, re, textwrap
 
           plist_path = "ios/Runner/Info.plist"
           with open(plist_path, "rb") as f:
@@ -62,23 +62,23 @@ jobs:
               with open(podfile_path, "r", encoding="utf-8") as f:
                   pod = f.read()
               pod = re.sub(r"#?\s*platform :ios,\s*'[^']+'", "platform :ios, '15.0'", pod)
-              nosign_hook = """
-          post_install do |installer|
-            installer.pods_project.targets.each do |target|
-              flutter_additional_ios_build_settings(target)
-              target.build_configurations.each do |config|
-                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
-                config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
-                config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-                config.build_settings['CODE_SIGN_IDENTITY'] = ''
+              nosign_hook = textwrap.dedent("""\
+              post_install do |installer|
+                installer.pods_project.targets.each do |target|
+                  flutter_additional_ios_build_settings(target)
+                  target.build_configurations.each do |config|
+                    config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+                    config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+                    config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
+                    config.build_settings['CODE_SIGN_IDENTITY'] = ''
+                  end
+                end
               end
-            end
-          end
-          """
+              """)
               if "post_install do |installer|" in pod:
-                  pod = re.sub(r"post_install do \|installer\|[\s\S]*$", nosign_hook.strip() + "\n", pod)
+                  pod = re.sub(r"post_install do \|installer\|[\s\S]*$", nosign_hook, pod)
               else:
-                  pod += "\n" + nosign_hook.strip() + "\n"
+                  pod += "\n" + nosign_hook
               with open(podfile_path, "w", encoding="utf-8") as f:
                   f.write(pod)
 
@@ -92,14 +92,407 @@ jobs:
                   f.write(pbx)
 
           app_del = "ios/Runner/AppDelegate.swift"
-          swift_code = """import Flutter
+          swift_code = textwrap.dedent("""\
+          import Flutter
           import UIKit
           import AVFoundation
           import AVKit
+          import CoreMedia
+          import CoreVideo
+
+          @available(iOS 15.0, *)
+          final class NativeSampleBufferPipManager: NSObject,
+            AVPictureInPictureControllerDelegate,
+            AVPictureInPictureSampleBufferPlaybackDelegate
+          {
+            private let channel: FlutterMethodChannel
+            private weak var hostView: UIView?
+            private let displayLayer = AVSampleBufferDisplayLayer()
+            private var pipController: AVPictureInPictureController?
+            private var displayLink: CADisplayLink?
+
+            private var pixelBuffer: CVPixelBuffer?
+            private var formatDescription: CMVideoFormatDescription?
+            private let captureWidth: Int = 960
+            private let captureHeight: Int = 540
+            private var hasPrimedFrame: Bool = false
+
+            private var isPlaying: Bool = true
+            private var positionSec: Double = 0.0
+            private var durationSec: Double = 0.0
+            private var autoPipEnabled: Bool = true
+
+            init(channel: FlutterMethodChannel, hostView: UIView) {
+              self.channel = channel
+              self.hostView = hostView
+              super.init()
+              setupLayerAndPip(in: hostView)
+            }
+
+            deinit {
+              stopDisplayLink()
+              displayLayer.removeFromSuperlayer()
+            }
+
+            private func setupLayerAndPip(in rootView: UIView) {
+              displayLayer.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+              displayLayer.opacity = 0.01
+              displayLayer.videoGravity = .resizeAspect
+
+              var timebase: CMTimebase?
+              CMTimebaseCreateWithSourceClock(
+                allocator: kCFAllocatorDefault,
+                sourceClock: CMClockGetHostTimeClock(),
+                timebaseOut: &timebase
+              )
+              if let tb = timebase {
+                displayLayer.controlTimebase = tb
+                CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
+                CMTimebaseSetRate(tb, rate: 1.0)
+              }
+
+              rootView.layer.addSublayer(displayLayer)
+              prepareReusablePixelBuffer()
+
+              if AVPictureInPictureController.isPictureInPictureSupported() {
+                let contentSource = AVPictureInPictureController.ContentSource(
+                  sampleBufferDisplayLayer: displayLayer,
+                  playbackDelegate: self
+                )
+                let controller = AVPictureInPictureController(contentSource: contentSource)
+                controller.delegate = self
+                controller.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
+                self.pipController = controller
+              }
+            }
+
+            private func prepareReusablePixelBuffer() {
+              if pixelBuffer != nil { return }
+              let attrs: [CFString: Any] = [
+                kCVPixelBufferCGImageCompatibilityKey: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]
+              ]
+              var pb: CVPixelBuffer?
+              let status = CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                captureWidth,
+                captureHeight,
+                kCVPixelFormatType_32BGRA,
+                attrs as CFDictionary,
+                &pb
+              )
+              if status == kCVReturnSuccess, let created = pb {
+                pixelBuffer = created
+                var desc: CMVideoFormatDescription?
+                CMVideoFormatDescriptionCreateForImageBuffer(
+                  allocator: kCFAllocatorDefault,
+                  imageBuffer: created,
+                  formatDescriptionOut: &desc
+                )
+                formatDescription = desc
+              }
+            }
+
+            func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+              DispatchQueue.main.async { [weak self] in
+                guard let self = self else {
+                  result(false)
+                  return
+                }
+                switch call.method {
+                case "isSupported":
+                  result(
+                    AVPictureInPictureController.isPictureInPictureSupported() &&
+                    self.pipController != nil
+                  )
+                case "startPip":
+                  result(self.startPip())
+                case "stopPip":
+                  self.stopPip()
+                  result(true)
+                case "updateState":
+                  if let args = call.arguments as? [String: Any] {
+                    self.updateState(args)
+                  }
+                  result(true)
+                default:
+                  result(FlutterMethodNotImplemented)
+                }
+              }
+            }
+
+            private func updateState(_ args: [String: Any]) {
+              let nextPlaying = (args["isPlaying"] as? Bool) ?? isPlaying
+              let nextPos = (args["positionSec"] as? NSNumber)?.doubleValue ?? positionSec
+              let nextDur = (args["durationSec"] as? NSNumber)?.doubleValue ?? durationSec
+              let nextAuto = (args["autoPip"] as? Bool) ?? autoPipEnabled
+
+              let stateChanged = (nextPlaying != isPlaying) || (abs(nextDur - durationSec) > 0.5)
+              isPlaying = nextPlaying
+              positionSec = max(0.0, nextPos)
+              durationSec = max(0.0, nextDur)
+              autoPipEnabled = nextAuto
+
+              pipController?.canStartPictureInPictureAutomaticallyFromInline = nextAuto
+              if stateChanged {
+                pipController?.invalidatePlaybackState()
+              }
+              if nextAuto && !hasPrimedFrame {
+                enqueueCurrentFrame()
+              }
+            }
+
+            private func startPip() -> Bool {
+              guard AVPictureInPictureController.isPictureInPictureSupported(),
+                    let pip = pipController else {
+                return false
+              }
+              if pip.isPictureInPictureActive {
+                return true
+              }
+              enqueueCurrentFrame()
+              startDisplayLink()
+              pip.startPictureInPicture()
+              return true
+            }
+
+            private func stopPip() {
+              stopDisplayLink()
+              if let pip = pipController, pip.isPictureInPictureActive {
+                pip.stopPictureInPicture()
+              }
+            }
+
+            private func startDisplayLink() {
+              if displayLink != nil { return }
+              let link = CADisplayLink(target: self, selector: #selector(onDisplayLinkTick))
+              link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 24,
+                maximum: 30,
+                preferred: 30
+              )
+              link.add(to: .main, forMode: .common)
+              displayLink = link
+            }
+
+            private func stopDisplayLink() {
+              displayLink?.invalidate()
+              displayLink = nil
+            }
+
+            @objc private func onDisplayLinkTick() {
+              guard let pip = pipController, pip.isPictureInPictureActive else {
+                return
+              }
+              enqueueCurrentFrame()
+            }
+
+            private func enqueueCurrentFrame() {
+              guard let rootView = hostView else { return }
+              if pixelBuffer == nil || formatDescription == nil {
+                prepareReusablePixelBuffer()
+              }
+              guard let pb = pixelBuffer, let fmtDesc = formatDescription else { return }
+
+              if displayLayer.status == .failed {
+                displayLayer.flush()
+              }
+
+              CVPixelBufferLockBaseAddress(pb, [])
+              defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+
+              guard let baseAddr = CVPixelBufferGetBaseAddress(pb) else { return }
+              let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+              let colorSpace = CGColorSpaceCreateDeviceRGB()
+              let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue |
+                CGImageAlphaInfo.premultipliedFirst.rawValue
+
+              guard let ctx = CGContext(
+                data: baseAddr,
+                width: captureWidth,
+                height: captureHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+              ) else {
+                return
+              }
+
+              ctx.setFillColor(UIColor.black.cgColor)
+              ctx.fill(CGRect(x: 0, y: 0, width: captureWidth, height: captureHeight))
+
+              let bounds = rootView.bounds
+              if bounds.width > 1 && bounds.height > 1 {
+                let targetW = CGFloat(captureWidth)
+                let targetH = CGFloat(captureHeight)
+                let isLandscape = bounds.width >= bounds.height
+                let scale = isLandscape
+                  ? max(targetW / bounds.width, targetH / bounds.height)
+                  : min(targetW / bounds.width, targetH / bounds.height)
+                let drawW = bounds.width * scale
+                let drawH = bounds.height * scale
+                let drawRect = CGRect(
+                  x: (targetW - drawW) * 0.5,
+                  y: (targetH - drawH) * 0.5,
+                  width: drawW,
+                  height: drawH
+                )
+
+                var rendered = false
+                if UIApplication.shared.applicationState != .background {
+                  UIGraphicsPushContext(ctx)
+                  // CGContext má opačnou osu Y oproti UIKit souřadnicím
+                  ctx.translateBy(x: 0, y: targetH)
+                  ctx.scaleBy(x: 1, y: -1)
+                  let flipRect = CGRect(
+                    x: drawRect.origin.x,
+                    y: targetH - drawRect.origin.y - drawRect.height,
+                    width: drawRect.width,
+                    height: drawRect.height
+                  )
+                  rendered = rootView.drawHierarchy(in: flipRect, afterScreenUpdates: false)
+                  UIGraphicsPopContext()
+                }
+                if !rendered {
+                  ctx.saveGState()
+                  ctx.translateBy(x: drawRect.origin.x, y: targetH - drawRect.origin.y)
+                  ctx.scaleBy(x: scale, y: -scale)
+                  (rootView.layer.presentation() ?? rootView.layer).render(in: ctx)
+                  ctx.restoreGState()
+                }
+              }
+
+              let now = CMClockGetTime(CMClockGetHostTimeClock())
+              var timing = CMSampleTimingInfo(
+                duration: CMTime(value: 1, timescale: 30),
+                presentationTimeStamp: now,
+                decodeTimeStamp: .invalid
+              )
+              var sampleBuffer: CMSampleBuffer?
+              let err = CMSampleBufferCreateReadyWithImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: pb,
+                formatDescription: fmtDesc,
+                sampleTiming: &timing,
+                sampleBufferOut: &sampleBuffer
+              )
+              guard err == noErr, let sb = sampleBuffer else { return }
+
+              if let attachments = CMSampleBufferGetSampleAttachmentsArray(
+                sb,
+                createIfNecessary: true
+              ) {
+                let dict = unsafeBitCast(
+                  CFArrayGetValueAtIndex(attachments, 0),
+                  to: CFMutableDictionary.self
+                )
+                CFDictionarySetValue(
+                  dict,
+                  Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                  Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+                )
+              }
+
+              if displayLayer.isReadyForMoreMediaData {
+                displayLayer.enqueue(sb)
+                hasPrimedFrame = true
+              }
+            }
+
+            // MARK: - AVPictureInPictureSampleBufferPlaybackDelegate
+
+            func pictureInPictureController(
+              _ pictureInPictureController: AVPictureInPictureController,
+              setPlaying playing: Bool
+            ) {
+              isPlaying = playing
+              channel.invokeMethod("onPipTogglePlay", arguments: ["playing": playing])
+              pipController?.invalidatePlaybackState()
+            }
+
+            func pictureInPictureControllerTimeRangeForPlayback(
+              _ pictureInPictureController: AVPictureInPictureController
+            ) -> CMTimeRange {
+              let dur = max(durationSec, 1.0)
+              return CMTimeRange(
+                start: .zero,
+                duration: CMTime(seconds: dur, preferredTimescale: 600)
+              )
+            }
+
+            func pictureInPictureControllerIsPlaybackPaused(
+              _ pictureInPictureController: AVPictureInPictureController
+            ) -> Bool {
+              return !isPlaying
+            }
+
+            func pictureInPictureController(
+              _ pictureInPictureController: AVPictureInPictureController,
+              didTransitionToRenderSize newRenderSize: CMVideoDimensions
+            ) {
+            }
+
+            func pictureInPictureController(
+              _ pictureInPictureController: AVPictureInPictureController,
+              skipByInterval skipInterval: CMTime,
+              completionHandler: @escaping () -> Void
+            ) {
+              let sec = Int(CMTimeGetSeconds(skipInterval).rounded())
+              channel.invokeMethod("onPipSkip", arguments: ["seconds": sec])
+              completionHandler()
+            }
+
+            // MARK: - AVPictureInPictureControllerDelegate
+
+            func pictureInPictureControllerWillStartPictureInPicture(
+              _ pictureInPictureController: AVPictureInPictureController
+            ) {
+              enqueueCurrentFrame()
+              startDisplayLink()
+            }
+
+            func pictureInPictureControllerDidStartPictureInPicture(
+              _ pictureInPictureController: AVPictureInPictureController
+            ) {
+              startDisplayLink()
+              channel.invokeMethod("onPipStarted", arguments: nil)
+            }
+
+            func pictureInPictureController(
+              _ pictureInPictureController: AVPictureInPictureController,
+              failedToStartPictureInPictureWithError error: Error
+            ) {
+              stopDisplayLink()
+              channel.invokeMethod("onPipStopped", arguments: ["error": error.localizedDescription])
+            }
+
+            func pictureInPictureController(
+              _ pictureInPictureController: AVPictureInPictureController,
+              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+            ) {
+              channel.invokeMethod("onPipRestoreUI", arguments: nil)
+              completionHandler(true)
+            }
+
+            func pictureInPictureControllerWillStopPictureInPicture(
+              _ pictureInPictureController: AVPictureInPictureController
+            ) {
+            }
+
+            func pictureInPictureControllerDidStopPictureInPicture(
+              _ pictureInPictureController: AVPictureInPictureController
+            ) {
+              stopDisplayLink()
+              channel.invokeMethod("onPipStopped", arguments: nil)
+            }
+          }
 
           @main
           @objc class AppDelegate: FlutterAppDelegate {
             private var airPlayPicker: AVRoutePickerView?
+            private var nativePipManager: AnyObject?
 
             override func application(
               _ application: UIApplication,
@@ -157,15 +550,30 @@ jobs:
                     result(FlutterMethodNotImplemented)
                   }
                 }
+
+                if #available(iOS 15.0, *) {
+                  let pipChannel = FlutterMethodChannel(
+                    name: "cz.kinoplus/native_pip",
+                    binaryMessenger: controller.binaryMessenger
+                  )
+                  let manager = NativeSampleBufferPipManager(
+                    channel: pipChannel,
+                    hostView: controller.view
+                  )
+                  self.nativePipManager = manager
+                  pipChannel.setMethodCallHandler { [weak manager] call, result in
+                    manager?.handle(call, result: result)
+                  }
+                }
               }
 
               return super.application(application, didFinishLaunchingWithOptions: launchOptions)
             }
           }
-          """
+          """)
           if os.path.exists(app_del):
               with open(app_del, "w", encoding="utf-8") as f:
-                  f.write("\n".join(line[10:] if line.startswith("          ") else line for line in swift_code.splitlines()) + "\n")
+                  f.write(swift_code)
           PY
 
       - name: Build iOS Release (No Codesign)

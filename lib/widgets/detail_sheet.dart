@@ -516,13 +516,13 @@ class _TitleDetailSheetBodyState extends State<_TitleDetailSheetBody> {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0x2630D158),
+                            color: const Color(0x2622C55E),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            '${(item.rating * 10).round()} % shoda',
+                            'TMDB ${(item.rating * 10).round()} %',
                             style: const TextStyle(
-                              color: Color(0xFF30D158),
+                              color: Color(0xFF4ADE80),
                               fontWeight: FontWeight.w800,
                               fontSize: 12.5,
                               decoration: TextDecoration.none,
