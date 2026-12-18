@@ -236,6 +236,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _restoringFromPip = false;
   bool _disposed = false;
   bool _mediaLoaded = false;
+  bool _didInitDeps = false;
   Timer? _pipWatchdogTimer;
 
   Timer? _hudTimer;
@@ -333,6 +334,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => _initPlayback());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _appState = AppStateScope.of(context);
+    if (!_didInitDeps) {
+      _didInitDeps = true;
+      _applyAppSettingsDefaults(_appState.settings);
+    }
   }
 
   @override
@@ -758,7 +769,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _initPlayback() async {
     if (!mounted) return;
     _appState = AppStateScope.of(context);
-    _applyAppSettingsDefaults(_appState.settings);
     unawaited(_ensureAudioSessionPlayback());
     _attachSystemNowPlaying();
 
