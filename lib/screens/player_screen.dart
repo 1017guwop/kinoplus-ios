@@ -1,7 +1,3 @@
-Níže jsou zbývající kompletní soubory `lib/screens/player_screen.dart` a `.github/workflows/build_ios.yml`.
-
-**Soubor: lib/screens/player_screen.dart**
-```dart
 import 'dart:async';
 import 'dart:io';
 import 'package:audio_session/audio_session.dart';

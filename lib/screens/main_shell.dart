@@ -1,9 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 
-import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/liquid_glass.dart';
@@ -195,11 +193,33 @@ class _MainShellState extends State<MainShell> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Video(
-                        controller: pipSession.controller,
-                        fit: BoxFit.cover,
-                        controls: NoVideoControls,
-                      ),
+                      if (pipSession.ctx.landscape.isNotEmpty ||
+                          pipSession.ctx.poster.isNotEmpty)
+                        Image.network(
+                          pipSession.ctx.landscape.isNotEmpty
+                              ? pipSession.ctx.landscape
+                              : pipSession.ctx.poster,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) =>
+                              const ColoredBox(color: Colors.black),
+                        )
+                      else
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Text(
+                              pipSession.ctx.displayTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
                       AnimatedOpacity(
                         opacity: _pipControlsVisible ? 1.0 : 0.0,
                         duration: const Duration(milliseconds: 160),
