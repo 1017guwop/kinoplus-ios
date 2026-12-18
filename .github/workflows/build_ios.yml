@@ -437,11 +437,11 @@ jobs:
             func pictureInPictureController(
               _ pictureInPictureController: AVPictureInPictureController,
               skipByInterval skipInterval: CMTime,
-              completionHandler: @escaping () -> Void
+              completion: @escaping () -> Void
             ) {
               let sec = Int(CMTimeGetSeconds(skipInterval).rounded())
               channel.invokeMethod("onPipSkip", arguments: ["seconds": sec])
-              completionHandler()
+              completion()
             }
 
             // MARK: - AVPictureInPictureControllerDelegate
