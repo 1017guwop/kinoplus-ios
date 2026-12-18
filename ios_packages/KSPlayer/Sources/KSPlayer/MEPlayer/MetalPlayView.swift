@@ -10,6 +10,7 @@ import Combine
 import CoreImage
 import CoreMedia
 import CoreText
+import CoreVideo
 #if canImport(MetalKit)
 import MetalKit
 #endif
@@ -368,7 +369,7 @@ private final class PipSubtitleCompositor {
 
         let baseImage = CIImage(cvPixelBuffer: sourceBuffer)
         let composited = subtitleImage.composited(over: baseImage)
-        let targetColorSpace = CVImageBufferGetColorSpace(sourceBuffer)?.takeUnretainedValue()
+        let targetColorSpace = sourceBuffer.colorspace
             ?? CGColorSpace(name: CGColorSpace.itur_2020)
             ?? CGColorSpaceCreateDeviceRGB()
 
