@@ -1,0 +1,372 @@
+//
+//  VideoToolboxDecode.swift
+//  KSPlayer
+//
+//  Created by kintan on 2018/3/10.
+//
+
+import FFmpegKit
+import Libavformat
+#if canImport(VideoToolbox)
+import VideoToolbox
+
+private let dolbyVisionHEVCCodecType: CMVideoCodecType = 0x64766831 // 'dvh1'
+
+class VideoToolboxDecode: DecodeProtocol {
+    private var session: DecompressionSession {
+        didSet {
+            VTDecompressionSessionInvalidate(oldValue.decompressionSession)
+        }
+    }
+
+    private let options: KSOptions
+    private var startTime = Int64(0)
+    private var lastPosition = Int64(0)
+    private var needReconfig = false
+
+    init(options: KSOptions, session: DecompressionSession) {
+        self.options = options
+        self.session = session
+    }
+
+    func decodeFrame(from packet: Packet, completionHandler: @escaping (Result<MEFrame, Error>) -> Void) {
+        if needReconfig {
+            // 解决从后台切换到前台，解码失败的问题
+            if let newSession = DecompressionSession(assetTrack: session.assetTrack, options: options) {
+                session = newSession
+                doFlushCodec()
+            }
+            needReconfig = false
+        }
+        guard let corePacket = packet.corePacket?.pointee, let data = corePacket.data else {
+            return
+        }
+        do {
+            guard let sampleBuffer = try session.formatDescription.getSampleBuffer(
+                isConvertNALSize: session.assetTrack.isConvertNALSize,
+                nalLengthSize: session.assetTrack.nalLengthSize,
+                stripDoviEL: session.assetTrack.isConvertDoviProfile7To8,
+                data: data,
+                size: Int(corePacket.size)
+            ) else {
+                return
+            }
+            let flags: VTDecodeFrameFlags = [
+                ._EnableAsynchronousDecompression,
+            ]
+            var flagOut = VTDecodeInfoFlags.frameDropped
+            let timestamp = packet.timestamp
+            let packetFlags = corePacket.flags
+            let duration = corePacket.duration
+            let size = corePacket.size
+            let status = VTDecompressionSessionDecodeFrame(session.decompressionSession, sampleBuffer: sampleBuffer, flags: flags, infoFlagsOut: &flagOut) { [weak self] status, infoFlags, imageBuffer, _, _ in
+                // Drží referenci na packet po dobu asynchronní dekomprese
+                _ = packet
+                guard let self, !infoFlags.contains(.frameDropped) else {
+                    return
+                }
+                guard status == noErr else {
+                    if status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr || status == kVTVideoDecoderBadDataErr {
+                        if packet.isKeyFrame {
+                            completionHandler(.failure(NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)))
+                        } else {
+                            // 解决从后台切换到前台，解码失败的问题
+                            self.needReconfig = true
+                        }
+                    }
+                    return
+                }
+                let frame = VideoVTBFrame(fps: self.session.assetTrack.nominalFrameRate, isDovi: self.session.assetTrack.dovi != nil)
+                frame.corePixelBuffer = imageBuffer
+                frame.timebase = self.session.assetTrack.timebase
+                if packet.isKeyFrame, packetFlags & AV_PKT_FLAG_DISCARD != 0, self.lastPosition > 0 {
+                    self.startTime = self.lastPosition - timestamp
+                }
+                self.lastPosition = max(self.lastPosition, timestamp)
+                frame.position = packet.position
+                frame.timestamp = self.startTime + timestamp
+                frame.duration = duration
+                frame.size = size
+                self.lastPosition += frame.duration
+                completionHandler(.success(frame))
+            }
+            if status == noErr {
+                if !flags.contains(._EnableAsynchronousDecompression) {
+                    VTDecompressionSessionWaitForAsynchronousFrames(session.decompressionSession)
+                }
+            } else if status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr || status == kVTVideoDecoderBadDataErr {
+                if packet.isKeyFrame {
+                    throw NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)
+                } else {
+                    // 解决从后台切换到前台，解码失败的问题
+                    needReconfig = true
+                }
+            }
+        } catch {
+            completionHandler(.failure(error))
+        }
+    }
+
+    func doFlushCodec() {
+        lastPosition = 0
+        startTime = 0
+    }
+
+    func shutdown() {
+        VTDecompressionSessionInvalidate(session.decompressionSession)
+    }
+
+    func decode() {
+        lastPosition = 0
+        startTime = 0
+    }
+}
+
+class DecompressionSession {
+    fileprivate let formatDescription: CMFormatDescription
+    fileprivate let decompressionSession: VTDecompressionSession
+    fileprivate var assetTrack: FFmpegAssetTrack
+
+    init?(assetTrack: FFmpegAssetTrack, options: KSOptions) {
+        self.assetTrack = assetTrack
+        guard let pixelFormatType = assetTrack.pixelFormatType, let initialFormatDescription = assetTrack.formatDescription else {
+            return nil
+        }
+        #if os(macOS)
+        VTRegisterProfessionalVideoWorkflowVideoDecoders()
+        if #available(macOS 11.0, *) {
+            VTRegisterSupplementalVideoDecoderIfAvailable(initialFormatDescription.mediaSubType.rawValue)
+        }
+        #endif
+
+        let attributes: NSMutableDictionary = [
+            kCVPixelBufferPixelFormatTypeKey: pixelFormatType,
+            kCVPixelBufferMetalCompatibilityKey: true,
+            kCVPixelBufferWidthKey: assetTrack.codecpar.width,
+            kCVPixelBufferHeightKey: assetTrack.codecpar.height,
+            kCVPixelBufferIOSurfacePropertiesKey: NSDictionary(),
+        ]
+
+        var activeFormatDescription = initialFormatDescription
+        var session: VTDecompressionSession?
+        // swiftlint:disable line_length
+        var status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: activeFormatDescription,
+            decoderSpecification: CMFormatDescriptionGetExtensions(activeFormatDescription),
+            imageBufferAttributes: attributes,
+            outputCallback: nil,
+            decompressionSessionOut: &session
+        )
+
+        // Pokud by zařízení nepodporovalo 'dvh1' pro zpětně kompatibilní profil 8.1, přepne se na standardní HEVC HDR10
+        if status != noErr,
+           activeFormatDescription.mediaSubType.rawValue == dolbyVisionHEVCCodecType,
+           assetTrack.dovi?.dv_profile != 5,
+           let fallbackDesc = Self.makeHEVCFallbackDescription(from: initialFormatDescription, track: assetTrack)
+        {
+            status = VTDecompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                formatDescription: fallbackDesc,
+                decoderSpecification: CMFormatDescriptionGetExtensions(fallbackDesc),
+                imageBufferAttributes: attributes,
+                outputCallback: nil,
+                decompressionSessionOut: &session
+            )
+            if status == noErr {
+                activeFormatDescription = fallbackDesc
+            }
+        }
+        // swiftlint:enable line_length
+
+        guard status == noErr, let decompressionSession = session else {
+            return nil
+        }
+        self.formatDescription = activeFormatDescription
+        if #available(iOS 14.0, tvOS 14.0, macOS 11.0, *) {
+            VTSessionSetProperty(
+                decompressionSession,
+                key: kVTDecompressionPropertyKey_PropagatePerFrameHDRDisplayMetadata,
+                value: kCFBooleanTrue
+            )
+        }
+        if let destinationDynamicRange = options.availableDynamicRange(nil) {
+            let pixelTransferProperties = [
+                kVTPixelTransferPropertyKey_DestinationColorPrimaries: destinationDynamicRange.colorPrimaries,
+                kVTPixelTransferPropertyKey_DestinationTransferFunction: destinationDynamicRange.transferFunction,
+                kVTPixelTransferPropertyKey_DestinationYCbCrMatrix: destinationDynamicRange.yCbCrMatrix,
+            ]
+            VTSessionSetProperty(
+                decompressionSession,
+                key: kVTDecompressionPropertyKey_PixelTransferProperties,
+                value: pixelTransferProperties as CFDictionary
+            )
+        } else if let dovi = assetTrack.dovi {
+            let isHLG = dovi.dv_profile == 8 && assetTrack.codecpar.color_trc == AVCOL_TRC_ARIB_STD_B67
+            let pixelTransferProperties: [CFString: CFString] = [
+                kVTPixelTransferPropertyKey_DestinationColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_2020,
+                kVTPixelTransferPropertyKey_DestinationTransferFunction: isHLG ? kCVImageBufferTransferFunction_ITU_R_2100_HLG : kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,
+                kVTPixelTransferPropertyKey_DestinationYCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_2020,
+            ]
+            VTSessionSetProperty(
+                decompressionSession,
+                key: kVTDecompressionPropertyKey_PixelTransferProperties,
+                value: pixelTransferProperties as CFDictionary
+            )
+        }
+        self.decompressionSession = decompressionSession
+    }
+
+    private static func makeHEVCFallbackDescription(from source: CMFormatDescription, track: FFmpegAssetTrack) -> CMFormatDescription? {
+        guard let extDict = CMFormatDescriptionGetExtensions(source) as? [CFString: Any] else {
+            return nil
+        }
+        let mutableExt = NSMutableDictionary(dictionary: extDict)
+        if let atoms = extDict[kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms] as? [String: Any],
+           let hvcc = atoms["hvcC"]
+        {
+            mutableExt[kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms] = ["hvcC": hvcc]
+        }
+        var outDesc: CMFormatDescription?
+        let status = CMVideoFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            codecType: kCMVideoCodecType_HEVC,
+            width: track.codecpar.width,
+            height: track.codecpar.height,
+            extensions: mutableExt,
+            formatDescriptionOut: &outDesc
+        )
+        return status == noErr ? outDesc : nil
+    }
+}
+#endif
+
+extension CMFormatDescription {
+    fileprivate func getSampleBuffer(
+        isConvertNALSize: Bool,
+        nalLengthSize: Int,
+        stripDoviEL: Bool,
+        data: UnsafeMutablePointer<UInt8>,
+        size: Int
+    ) throws -> CMSampleBuffer? {
+        if stripDoviEL || isConvertNALSize {
+            let inputLenSize = isConvertNALSize ? 3 : max(1, min(4, nalLengthSize))
+            var outputData = Data()
+            outputData.reserveCapacity(size)
+            var offset = 0
+            while offset + inputLenSize <= size {
+                var nalSize = 0
+                for i in 0 ..< inputLenSize {
+                    nalSize = (nalSize << 8) | Int(data[offset + i])
+                }
+                offset += inputLenSize
+                if nalSize <= 0 || offset + nalSize > size {
+                    break
+                }
+                if stripDoviEL, nalSize >= 2 {
+                    let b0 = data[offset]
+                    let b1 = data[offset + 1]
+                    let nalType = (b0 >> 1) & 0x3F
+                    let nuhLayerId = ((b0 & 0x01) << 5) | ((b1 >> 3) & 0x1F)
+                    // Odstraní Enhancement Layer (nal_unit_type == 63) a ne-RPU vrstvy s nuh_layer_id > 0; RPU (62) a Base Layer ponechá
+                    if nalType == 63 || (nalType != 62 && nuhLayerId > 0) {
+                        offset += nalSize
+                        continue
+                    }
+                }
+                var beSize = UInt32(nalSize).bigEndian
+                withUnsafeBytes(of: &beSize) { outputData.append(contentsOf: $0) }
+                outputData.append(data.advanced(by: offset), count: nalSize)
+                offset += nalSize
+            }
+            if outputData.isEmpty {
+                return nil
+            }
+            return try createOwnedSampleBuffer(from: outputData)
+        } else {
+            return try createSampleBuffer(data: data, size: size)
+        }
+    }
+
+    private func createOwnedSampleBuffer(from payload: Data) throws -> CMSampleBuffer {
+        let size = payload.count
+        var blockBuffer: CMBlockBuffer?
+        var status = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: size,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: size,
+            flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &blockBuffer
+        )
+        if status == noErr, let blockBuffer {
+            status = payload.withUnsafeBytes { rawBuffer in
+                guard let baseAddress = rawBuffer.baseAddress else {
+                    return kCMBlockBufferBadLengthParameterErr
+                }
+                return CMBlockBufferReplaceDataBytes(
+                    with: baseAddress,
+                    blockBuffer: blockBuffer,
+                    offsetIntoDestination: 0,
+                    dataLength: size
+                )
+            }
+            if status == noErr {
+                var sampleBuffer: CMSampleBuffer?
+                status = CMSampleBufferCreate(
+                    allocator: kCFAllocatorDefault,
+                    dataBuffer: blockBuffer,
+                    dataReady: true,
+                    makeDataReadyCallback: nil,
+                    refcon: nil,
+                    formatDescription: self,
+                    sampleCount: 1,
+                    sampleTimingEntryCount: 0,
+                    sampleTimingArray: nil,
+                    sampleSizeEntryCount: 0,
+                    sampleSizeArray: nil,
+                    sampleBufferOut: &sampleBuffer
+                )
+                if let sampleBuffer {
+                    return sampleBuffer
+                }
+            }
+        }
+        throw NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)
+    }
+
+    private func createSampleBuffer(data: UnsafeMutablePointer<UInt8>?, size: Int) throws -> CMSampleBuffer {
+        var blockBuffer: CMBlockBuffer?
+        var sampleBuffer: CMSampleBuffer?
+        // swiftlint:disable line_length
+        var status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: data, blockLength: size, blockAllocator: kCFAllocatorNull, customBlockSource: nil, offsetToData: 0, dataLength: size, flags: 0, blockBufferOut: &blockBuffer)
+        if status == noErr {
+            status = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: blockBuffer, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: self, sampleCount: 1, sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sampleBuffer)
+            if let sampleBuffer {
+                return sampleBuffer
+            }
+        }
+        throw NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)
+        // swiftlint:enable line_length
+    }
+}
+
+extension CMVideoCodecType {
+    var avc: String {
+        switch self {
+        case kCMVideoCodecType_MPEG4Video:
+            return "esds"
+        case kCMVideoCodecType_H264:
+            return "avcC"
+        case kCMVideoCodecType_HEVC, dolbyVisionHEVCCodecType:
+            return "hvcC"
+        case kCMVideoCodecType_VP9:
+            return "vpcC"
+        default:
+            return "avcC"
+        }
+    }
+}

@@ -17,9 +17,6 @@ dependencies:
   xml: ^6.5.0
   archive: ^3.6.1
   cached_network_image: ^3.4.1
-  media_kit: ^1.1.11
-  media_kit_video: ^1.2.5
-  media_kit_libs_video: ^1.0.5
   url_launcher: ^6.3.1
   path_provider: ^2.1.5
   palette_generator: ^0.3.3+4

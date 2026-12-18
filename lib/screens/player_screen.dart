@@ -1,11 +1,13 @@
+Níže jsou zbývající kompletní soubory `lib/screens/player_screen.dart` a `.github/workflows/build_ios.yml`.
+
+**Soubor: lib/screens/player_screen.dart**
+```dart
 import 'dart:async';
 import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/models.dart';
@@ -36,9 +38,78 @@ enum _SubFontMode {
   const _SubFontMode(this.label);
 }
 
+class KsAudioTrack {
+  final String id;
+  final String? title;
+  final String? language;
+
+  const KsAudioTrack({
+    required this.id,
+    this.title,
+    this.language,
+  });
+
+  factory KsAudioTrack.auto() => const KsAudioTrack(id: 'auto');
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KsAudioTrack && runtimeType == other.runtimeType && id == other.id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
+class KsSubtitleTrack {
+  final String id;
+  final String? title;
+  final String? language;
+  final String? uri;
+
+  const KsSubtitleTrack({
+    required this.id,
+    this.title,
+    this.language,
+    this.uri,
+  });
+
+  factory KsSubtitleTrack.auto() => const KsSubtitleTrack(id: 'auto');
+  factory KsSubtitleTrack.no() => const KsSubtitleTrack(id: 'no');
+  factory KsSubtitleTrack.uri(
+    String uri, {
+    String? title,
+    String? language,
+  }) =>
+      KsSubtitleTrack(
+        id: 'external',
+        title: title,
+        language: language,
+        uri: uri,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KsSubtitleTrack &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          uri == other.uri;
+
+  @override
+  int get hashCode => Object.hash(id, uri);
+}
+
+class KsTracks {
+  final List<KsAudioTrack> audio;
+  final List<KsSubtitleTrack> subtitle;
+
+  const KsTracks({
+    this.audio = const [],
+    this.subtitle = const [],
+  });
+}
+
 class PipSession {
-  final Player player;
-  final VideoController controller;
   final PlayContext ctx;
   final StreamItem stream;
   final ResolvedStream resolved;
@@ -48,10 +119,10 @@ class PipSession {
   final double volume;
   final double subDelaySec;
   String lastScrobbleState;
+  Duration position;
+  Duration duration;
 
   PipSession({
-    required this.player,
-    required this.controller,
     required this.ctx,
     required this.stream,
     required this.resolved,
@@ -61,6 +132,8 @@ class PipSession {
     required this.volume,
     required this.subDelaySec,
     required this.lastScrobbleState,
+    this.position = Duration.zero,
+    this.duration = Duration.zero,
   });
 }
 
@@ -68,43 +141,21 @@ class PipController extends ChangeNotifier {
   static final PipController instance = PipController._();
   PipController._();
 
+  static const MethodChannel _ksChannel = MethodChannel('cz.kinoplus/ksplayer');
+
   PipSession? _session;
   PipSession? get session => _session;
   bool get hasActivePip => _session != null;
 
   bool isPlaying = true;
-  final List<StreamSubscription<dynamic>> _subs = [];
-  Timer? _saveTimer;
 
   void enterPip(PipSession session) {
-    _clearSubsAndTimer();
     _session = session;
-    isPlaying = session.player.state.playing;
-
-    _subs.add(session.player.stream.playing.listen((v) {
-      isPlaying = v;
-      notifyListeners();
-    }));
-    _subs.add(session.player.stream.completed.listen((done) {
-      if (done && _session != null) {
-        _saveAndScrobbleStop(_session!);
-      }
-    }));
-
-    _saveTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-      final s = _session;
-      if (s == null) return;
-      s.appState.recordWatchProgress(
-        s.ctx,
-        positionSec: s.player.state.position.inSeconds,
-        durationSec: s.player.state.duration.inSeconds,
-      );
-    });
+    isPlaying = true;
     notifyListeners();
   }
 
   PipSession? detachForMaximize() {
-    _clearSubsAndTimer();
     final s = _session;
     _session = null;
     notifyListeners();
@@ -112,27 +163,29 @@ class PipController extends ChangeNotifier {
   }
 
   Future<void> togglePlayPause() async {
-    final s = _session;
-    if (s == null) return;
+    if (_session == null) return;
     AppHaptics.light();
-    await s.player.playOrPause();
+    isPlaying = !isPlaying;
+    notifyListeners();
+    try {
+      await _ksChannel.invokeMethod<bool>('playOrPause');
+    } catch (_) {}
   }
 
   Future<void> closePip() async {
     final s = _session;
     if (s == null) return;
-    _clearSubsAndTimer();
     _session = null;
     notifyListeners();
     await _saveAndScrobbleStop(s);
     try {
-      await s.player.dispose();
+      await _ksChannel.invokeMethod<bool>('dispose');
     } catch (_) {}
   }
 
   Future<void> _saveAndScrobbleStop(PipSession s) async {
-    final pos = s.player.state.position;
-    final dur = s.player.state.duration;
+    final pos = s.position;
+    final dur = s.duration;
     await s.appState.recordWatchProgress(
       s.ctx,
       positionSec: pos.inSeconds,
@@ -152,15 +205,6 @@ class PipController extends ChangeNotifier {
         );
       } catch (_) {}
     }
-  }
-
-  void _clearSubsAndTimer() {
-    _saveTimer?.cancel();
-    _saveTimer = null;
-    for (final sub in _subs) {
-      sub.cancel();
-    }
-    _subs.clear();
   }
 }
 
@@ -184,22 +228,20 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
+  static const MethodChannel _ksChannel = MethodChannel('cz.kinoplus/ksplayer');
   static const MethodChannel _pipChannel =
       MethodChannel('cz.kinoplus/native_pip');
 
-  late final Player _player;
-  late final VideoController _controller;
-  bool _handedOffToInAppPip = false;
+  final Completer<void> _platformViewCompleter = Completer<void>();
 
   bool _pipSupported = false;
   bool _startingSystemPip = false;
   bool _isSystemPipActive = false;
   bool _restoringFromPip = false;
   bool _disposed = false;
-  int _lastPipSyncSec = -1;
+  bool _mediaLoaded = false;
   Timer? _pipWatchdogTimer;
 
-  final List<StreamSubscription<dynamic>> _subs = [];
   Timer? _hudTimer;
   Timer? _saveTimer;
   Timer? _centerToastTimer;
@@ -210,15 +252,16 @@ class _PlayerScreenState extends State<PlayerScreen>
   final ValueNotifier<Duration> _positionNotifier =
       ValueNotifier(Duration.zero);
   final ValueNotifier<Duration?> _scrubTargetNotifier = ValueNotifier(null);
+  final ValueNotifier<String> _subtitleTextNotifier = ValueNotifier('');
 
   bool _showControls = true;
   bool _isLocked = false;
   bool _isPlaying = true;
-  bool _isBuffering = false;
+  bool _isBuffering = true;
   Duration _duration = Duration.zero;
-  Tracks _tracks = const Tracks();
-  AudioTrack _activeAudio = AudioTrack.auto();
-  SubtitleTrack _activeSub = SubtitleTrack.auto();
+  KsTracks _tracks = const KsTracks();
+  KsAudioTrack _activeAudio = KsAudioTrack.auto();
+  KsSubtitleTrack _activeSub = KsSubtitleTrack.auto();
   bool _didAutoSelectTracks = false;
 
   double _videoScale = 1.0;
@@ -279,26 +322,18 @@ class _PlayerScreenState extends State<PlayerScreen>
     StorageService.applyPreferredOrientation(forceLandscape: true);
     unawaited(WakelockPlus.enable());
 
+    _ksChannel.setMethodCallHandler(_handleKsPlayerCall);
+
     final pip = widget.existingPip;
     if (pip != null) {
-      _player = pip.player;
-      _controller = pip.controller;
       _videoScale = pip.videoScale;
       _playbackSpeed = pip.playbackSpeed;
       _volume = pip.volume;
       _subDelaySec = pip.subDelaySec;
       _lastScrobbleState = pip.lastScrobbleState;
-      _didAutoSelectTracks = true;
-      _positionNotifier.value = _player.state.position;
-      _duration = _player.state.duration;
-      _isPlaying = _player.state.playing;
-      _tracks = _player.state.tracks;
-      _activeAudio = _player.state.track.audio;
-      _activeSub = _player.state.track.subtitle;
-    } else {
-      _player = Player();
-      _controller = VideoController(_player);
-      _isBuffering = true;
+      _positionNotifier.value = pip.position;
+      _duration = pip.duration;
+      _pendingResumeSec = pip.position.inSeconds;
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => _initPlayback());
@@ -307,23 +342,163 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // Při návratu uživatele zpět do aplikace ponecháme spuštěný nativní PiP běžet dál.
       return;
     }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
       if (_isSystemPipActive ||
           _startingSystemPip ||
-          _handedOffToInAppPip ||
           !_appState.settings.autoPipOnBackground) {
         return;
       }
       if (_pipSupported && _isPlaying && mounted) {
-        // Skryjeme ovládací HUD, aby nativní SampleBuffer PiP zachytával čistý obraz filmu.
         setState(() => _showControls = false);
         _syncNativePipState();
       }
     }
+  }
+
+  void _onPlatformViewCreated() {
+    if (!_platformViewCompleter.isCompleted) {
+      _platformViewCompleter.complete();
+    }
+  }
+
+  Future<dynamic> _handleKsPlayerCall(MethodCall call) async {
+    if (_disposed || !mounted) return null;
+    final args = call.arguments as Map?;
+    switch (call.method) {
+      case 'onPlaybackState':
+        final nextPlaying = (args?['isPlaying'] as bool?) ?? _isPlaying;
+        final nextBuffering = (args?['isBuffering'] as bool?) ?? _isBuffering;
+        final wasPlaying = _isPlaying;
+        setState(() {
+          _isPlaying = nextPlaying;
+          _isBuffering = nextBuffering;
+        });
+        if (nextPlaying != wasPlaying) {
+          _syncNativePipState();
+          if (nextPlaying && _lastScrobbleState != 'start') {
+            _lastScrobbleState = 'start';
+            _sendTraktScrobble('start');
+          } else if (!nextPlaying && _lastScrobbleState == 'start') {
+            _lastScrobbleState = 'pause';
+            _sendTraktScrobble('pause');
+          }
+          if (nextPlaying && _showControls) {
+            _resetHudTimer();
+          }
+        }
+        AudioNowPlayingService.instance.updatePlaybackState(
+          playing: _isPlaying,
+          position: _positionNotifier.value,
+          speed: _playbackSpeed,
+          buffering: _isBuffering,
+        );
+        break;
+
+      case 'onPosition':
+        final posMs = (args?['positionMs'] as num?)?.toInt() ?? 0;
+        final durMs = (args?['durationMs'] as num?)?.toInt() ?? 0;
+        final pos = Duration(milliseconds: posMs);
+        final dur = Duration(milliseconds: durMs);
+        if (_scrubTargetNotifier.value == null) {
+          _positionNotifier.value = pos;
+        }
+        if (dur != _duration && dur > Duration.zero) {
+          setState(() => _duration = dur);
+          _attachSystemNowPlaying();
+          if (_pendingResumeSec != null &&
+              dur.inSeconds > 60 &&
+              pos.inSeconds < 10) {
+            final target = Duration(seconds: _pendingResumeSec!);
+            _pendingResumeSec = null;
+            unawaited(_seekTo(target));
+          }
+        }
+        _updateNextEpisodeCountdown(pos);
+        break;
+
+      case 'onTracks':
+        final rawAudio = (args?['audio'] as List?) ?? const [];
+        final rawSub = (args?['subtitle'] as List?) ?? const [];
+        final activeAudioId = (args?['activeAudioId'] as String?) ?? 'auto';
+        final activeSubId = (args?['activeSubtitleId'] as String?) ?? 'auto';
+
+        final audioList = rawAudio.map((e) {
+          final m = Map<String, dynamic>.from(e as Map);
+          return KsAudioTrack(
+            id: (m['id'] ?? '').toString(),
+            title: m['title']?.toString(),
+            language: m['language']?.toString(),
+          );
+        }).toList();
+
+        final subList = rawSub.map((e) {
+          final m = Map<String, dynamic>.from(e as Map);
+          return KsSubtitleTrack(
+            id: (m['id'] ?? '').toString(),
+            title: m['title']?.toString(),
+            language: m['language']?.toString(),
+          );
+        }).toList();
+
+        final nextTracks = KsTracks(audio: audioList, subtitle: subList);
+        setState(() {
+          _tracks = nextTracks;
+          _activeAudio = audioList.firstWhere(
+            (a) => a.id == activeAudioId,
+            orElse: () => KsAudioTrack.auto(),
+          );
+          if (activeSubId == 'no') {
+            _activeSub = KsSubtitleTrack.no();
+          } else if (activeSubId == 'external') {
+            if (_activeSub.uri == null) {
+              _activeSub = KsSubtitleTrack.uri('', title: 'Externí titulky');
+            }
+          } else {
+            _activeSub = subList.firstWhere(
+              (s) => s.id == activeSubId,
+              orElse: () => KsSubtitleTrack.auto(),
+            );
+          }
+        });
+
+        if (!_didAutoSelectTracks &&
+            (audioList.isNotEmpty || subList.isNotEmpty)) {
+          _didAutoSelectTracks = true;
+          unawaited(_autoSelectAudioAndSubtitles(nextTracks));
+        }
+        break;
+
+      case 'onSubtitle':
+        final text = (args?['text'] as String?) ?? '';
+        if (_subtitleTextNotifier.value != text) {
+          _subtitleTextNotifier.value = text;
+        }
+        break;
+
+      case 'onCompleted':
+        _lastScrobbleState = 'stop';
+        _sendTraktScrobble('stop');
+        _saveLocalProgress();
+        if (_sleepAtEpisodeEnd) {
+          Navigator.of(context).pop();
+        } else if (_appState.settings.autoPlayNextEpisode &&
+            _nextEpisode != null) {
+          unawaited(_goToNextEpisode());
+        }
+        break;
+
+      case 'onError':
+        final msg = (args?['message'] as String?) ?? 'Chyba přehrávání';
+        if (mounted) {
+          setState(() => _isBuffering = false);
+          NetflixTheme.showIosToast(context, msg);
+        }
+        break;
+    }
+    return null;
   }
 
   void _applyAppSettingsDefaults(AppSettings s) {
@@ -413,8 +588,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _syncNativePipState() {
-    if (!_pipSupported || _disposed || _handedOffToInAppPip) return;
-    _lastPipSyncSec = _positionNotifier.value.inSeconds;
+    if (!_pipSupported || _disposed) return;
     unawaited(
       _pipChannel.invokeMethod<bool>('updateState', {
         'isPlaying': _isPlaying,
@@ -432,11 +606,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         final args = call.arguments as Map?;
         final wantPlay = args?['playing'] as bool?;
         if (wantPlay == true) {
-          await _player.play();
+          await _play();
         } else if (wantPlay == false) {
-          await _player.pause();
+          await _pause();
         } else {
-          await _player.playOrPause();
+          await _playOrPause();
         }
         _syncNativePipState();
         break;
@@ -478,7 +652,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           return null;
         }
         if (_isSystemPipActive) {
-          await _player.pause();
+          await _pause();
           _saveLocalProgress();
           if (_lastScrobbleState != 'stop') {
             _lastScrobbleState = 'stop';
@@ -514,14 +688,75 @@ class _PlayerScreenState extends State<PlayerScreen>
           : (widget.ctx.duration > 0
               ? Duration(seconds: widget.ctx.duration)
               : null),
-      onPlay: () async => _player.play(),
-      onPause: () async => _player.pause(),
+      onPlay: _play,
+      onPause: _pause,
       onSeek: (pos) async {
-        await _player.seek(pos);
+        await _seekTo(pos);
         _syncNativePipState();
       },
       onSkip: (sec) async => _seekRelative(sec),
     );
+  }
+
+  Future<void> _play() async {
+    try {
+      await _ksChannel.invokeMethod<bool>('play');
+    } catch (_) {}
+  }
+
+  Future<void> _pause() async {
+    try {
+      await _ksChannel.invokeMethod<bool>('pause');
+    } catch (_) {}
+  }
+
+  Future<void> _playOrPause() async {
+    try {
+      await _ksChannel.invokeMethod<bool>('playOrPause');
+    } catch (_) {}
+  }
+
+  Future<void> _seekTo(Duration target) async {
+    _positionNotifier.value = target;
+    try {
+      await _ksChannel.invokeMethod<bool>('seek', {
+        'positionMs': target.inMilliseconds,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _setNativeVolume(double vol) async {
+    try {
+      await _ksChannel.invokeMethod<bool>('setVolume', {'volume': vol});
+    } catch (_) {}
+  }
+
+  Future<void> _setNativeRate(double rate) async {
+    try {
+      await _ksChannel.invokeMethod<bool>('setRate', {'rate': rate});
+    } catch (_) {}
+  }
+
+  Future<void> _setNativeAudioTrack(KsAudioTrack track) async {
+    setState(() => _activeAudio = track);
+    try {
+      await _ksChannel.invokeMethod<bool>('setAudioTrack', {'id': track.id});
+    } catch (_) {}
+  }
+
+  Future<void> _setNativeSubtitleTrack(KsSubtitleTrack track) async {
+    setState(() => _activeSub = track);
+    if (track.id == 'no') {
+      _subtitleTextNotifier.value = '';
+    }
+    try {
+      await _ksChannel.invokeMethod<bool>('setSubtitleTrack', {
+        'id': track.id,
+        'uri': track.uri,
+        'title': track.title,
+        'language': track.language,
+      });
+    } catch (_) {}
   }
 
   Future<void> _initPlayback() async {
@@ -531,111 +766,38 @@ class _PlayerScreenState extends State<PlayerScreen>
     unawaited(_ensureAudioSessionPlayback());
     _attachSystemNowPlaying();
 
-    try {
-      final dynamic platform = _player.platform;
-      await platform.setProperty('volume-max', '200');
-    } catch (_) {}
-
-    _subs.add(_player.stream.playing.listen((v) {
-      if (!mounted) return;
-      setState(() => _isPlaying = v);
-      _syncNativePipState();
-      AudioNowPlayingService.instance.updatePlaybackState(
-        playing: v,
-        position: _positionNotifier.value,
-        speed: _playbackSpeed,
-        buffering: _isBuffering,
-      );
-      if (v && _lastScrobbleState != 'start') {
-        _lastScrobbleState = 'start';
-        _sendTraktScrobble('start');
-      } else if (!v && _lastScrobbleState == 'start') {
-        _lastScrobbleState = 'pause';
-        _sendTraktScrobble('pause');
-      }
-    }));
-    _subs.add(_player.stream.buffering.listen((v) {
-      if (!mounted) return;
-      setState(() => _isBuffering = v);
-      AudioNowPlayingService.instance.updatePlaybackState(
-        playing: _isPlaying,
-        position: _positionNotifier.value,
-        speed: _playbackSpeed,
-        buffering: v,
-      );
-    }));
-    _subs.add(_player.stream.position.listen((pos) {
-      if (!mounted) return;
-      if (_scrubTargetNotifier.value == null) {
-        _positionNotifier.value = pos;
-      }
-      _updateNextEpisodeCountdown(pos);
-      if (_pipSupported && (pos.inSeconds - _lastPipSyncSec).abs() >= 2) {
-        _syncNativePipState();
-      }
-    }));
-    _subs.add(_player.stream.duration.listen((dur) {
-      if (!mounted) return;
-      setState(() => _duration = dur);
-      _syncNativePipState();
-      _attachSystemNowPlaying();
-      if (_pendingResumeSec != null &&
-          dur.inSeconds > 60 &&
-          _positionNotifier.value.inSeconds < 10) {
-        final target = Duration(seconds: _pendingResumeSec!);
-        _pendingResumeSec = null;
-        _player.seek(target);
-        _syncNativePipState();
-      }
-    }));
-    _subs.add(_player.stream.tracks.listen((t) {
-      if (!mounted) return;
-      setState(() => _tracks = t);
-      if (!_didAutoSelectTracks &&
-          (t.audio.length > 2 || t.subtitle.length > 2)) {
-        _didAutoSelectTracks = true;
-        _autoSelectAudioAndSubtitles(t);
-      }
-    }));
-    _subs.add(_player.stream.track.listen((t) {
-      if (mounted) {
-        setState(() {
-          _activeAudio = t.audio;
-          _activeSub = t.subtitle;
-        });
-      }
-    }));
-    _subs.add(_player.stream.completed.listen((done) {
-      if (done && mounted) {
-        _lastScrobbleState = 'stop';
-        _sendTraktScrobble('stop');
-        _saveLocalProgress();
-        if (_sleepAtEpisodeEnd) {
-          Navigator.of(context).pop();
-        } else if (_appState.settings.autoPlayNextEpisode &&
-            _nextEpisode != null) {
-          _goToNextEpisode();
-        }
-      }
-    }));
+    await _platformViewCompleter.future;
+    if (!mounted || _disposed) return;
 
     if (widget.existingPip == null) {
       final savedSec = _appState.getSavedPositionSec(widget.ctx);
       if (savedSec > 10) {
         _pendingResumeSec = savedSec;
       }
-
-      await _player.open(
-        Media(widget.resolved.url, httpHeaders: widget.resolved.headers),
-      );
-      if (!mounted) return;
-      await _player.setVolume(_volume);
-      if (_appState.settings.autoSubtitlesForeign) {
-        unawaited(_loadExternalSubtitles());
-      }
-      unawaited(_checkTraktResumeProgress());
     }
 
+    await _ksChannel.invokeMethod<bool>('load', {
+      'url': widget.resolved.url,
+      'headers': widget.resolved.headers,
+      if (_pendingResumeSec != null) 'resumeSec': _pendingResumeSec,
+    });
+    _mediaLoaded = true;
+    if (!mounted || _disposed) return;
+
+    await _setNativeVolume(_volume);
+    if (_playbackSpeed != 1.0) {
+      await _setNativeRate(_playbackSpeed);
+    }
+    if (_subDelaySec != 0.0) {
+      await _ksChannel.invokeMethod<bool>('setSubtitleDelay', {
+        'delaySec': _subDelaySec,
+      });
+    }
+
+    if (_appState.settings.autoSubtitlesForeign) {
+      unawaited(_loadExternalSubtitles());
+    }
+    unawaited(_checkTraktResumeProgress());
     unawaited(_initNativePip());
 
     _resetHudTimer();
@@ -654,9 +816,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  Future<void> _autoSelectAudioAndSubtitles(Tracks tracks) async {
+  Future<void> _autoSelectAudioAndSubtitles(KsTracks tracks) async {
     final preferOrig = _appState.settings.preferredLanguage == 2;
-    AudioTrack? czAudio;
+    KsAudioTrack? czAudio;
     for (final a in tracks.audio) {
       if (a.id == 'no' || a.id == 'auto') continue;
       final meta = '${a.language ?? ''} ${a.title ?? ''}'.toLowerCase();
@@ -675,15 +837,16 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     if (czAudio != null && !preferOrig) {
-      await _player.setAudioTrack(czAudio);
-      if (_appState.settings.subtitleMode == 0) {
-        await _player.setSubtitleTrack(SubtitleTrack.no());
+      await _setNativeAudioTrack(czAudio);
+      if (_appState.settings.subtitleMode == 0 && _activeSub.uri == null) {
+        await _setNativeSubtitleTrack(KsSubtitleTrack.no());
       }
       return;
     }
 
     if (_appState.settings.autoSubtitlesForeign &&
-        _appState.settings.subtitleMode != 2) {
+        _appState.settings.subtitleMode != 2 &&
+        _activeSub.uri == null) {
       for (final s in tracks.subtitle) {
         if (s.id == 'no' || s.id == 'auto') continue;
         final meta = '${s.language ?? ''} ${s.title ?? ''}'.toLowerCase();
@@ -694,7 +857,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             meta.contains('česk') ||
             meta.contains('sk') ||
             meta.contains('slk')) {
-          await _player.setSubtitleTrack(s);
+          await _setNativeSubtitleTrack(s);
           break;
         }
       }
@@ -709,9 +872,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         ctx: widget.ctx,
         ptSubUrl: widget.resolved.prehrajtoSubUrl,
       );
-      if (path != null && mounted && !_handedOffToInAppPip) {
-        await _player.setSubtitleTrack(
-          SubtitleTrack.uri(
+      if (path != null && mounted && !_disposed) {
+        await _setNativeSubtitleTrack(
+          KsSubtitleTrack.uri(
             Uri.file(path).toString(),
             title: 'CZ / SK externí titulky',
             language: 'cs',
@@ -734,13 +897,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       if (pct != null &&
           mounted &&
-          !_handedOffToInAppPip &&
+          !_disposed &&
           _duration.inSeconds > 60 &&
           _positionNotifier.value.inSeconds < 15) {
         final targetSec = ((pct / 100.0) * _duration.inSeconds).round();
         if (targetSec > 15) {
           final target = Duration(seconds: targetSec);
-          await _player.seek(target);
+          await _seekTo(target);
           _syncNativePipState();
         }
       }
@@ -774,7 +937,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _handlePipButton() async {
-    if (_startingSystemPip || _handedOffToInAppPip) return;
+    if (_startingSystemPip) return;
 
     if (_isSystemPipActive) {
       await _returnFromSystemPipToFullscreen();
@@ -785,46 +948,47 @@ class _PlayerScreenState extends State<PlayerScreen>
     _hudTimer?.cancel();
 
     if (!_pipSupported || !Platform.isIOS) {
-      _enterInAppPipFallback();
+      if (mounted) {
+        NetflixTheme.showIosToast(
+          context,
+          'Picture-in-Picture není na tomto zařízení podporován.',
+        );
+      }
       return;
     }
 
     _startingSystemPip = true;
-    // Skryjeme HUD, aby nativní PiP okamžitě zachytával čisté video bez tlačítek.
     setState(() => _showControls = false);
     _syncNativePipState();
 
     _pipWatchdogTimer?.cancel();
-    _pipWatchdogTimer = Timer(const Duration(milliseconds: 1200), () {
+    _pipWatchdogTimer = Timer(const Duration(milliseconds: 1500), () {
       if (!mounted || _disposed || _isSystemPipActive || !_startingSystemPip) {
         return;
       }
       _startingSystemPip = false;
-      if (!_handedOffToInAppPip) {
-        _enterInAppPipFallback();
+      if (mounted) {
+        setState(() => _showControls = true);
+        _resetHudTimer();
       }
     });
 
     try {
-      // Necháme proběhnout jeden snímek bez HUDu před prvním zachycením obrazu
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      if (!mounted || _disposed || _handedOffToInAppPip) {
-        _startingSystemPip = false;
-        return;
-      }
       final started = await _pipChannel.invokeMethod<bool>('startPip') ?? false;
       if (!started && mounted && !_isSystemPipActive) {
         _pipWatchdogTimer?.cancel();
         _pipWatchdogTimer = null;
         _startingSystemPip = false;
-        _enterInAppPipFallback();
+        setState(() => _showControls = true);
+        _resetHudTimer();
       }
     } catch (_) {
       _pipWatchdogTimer?.cancel();
       _pipWatchdogTimer = null;
       _startingSystemPip = false;
       if (mounted && !_isSystemPipActive) {
-        _enterInAppPipFallback();
+        setState(() => _showControls = true);
+        _resetHudTimer();
       }
     }
   }
@@ -894,43 +1058,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  void _enterInAppPipFallback() {
-    if (_handedOffToInAppPip) return;
-    AppHaptics.medium();
-    _handedOffToInAppPip = true;
-    _startingSystemPip = false;
-    _pipWatchdogTimer?.cancel();
-    _pipWatchdogTimer = null;
-
-    _hudTimer?.cancel();
-    _saveTimer?.cancel();
-    _centerToastTimer?.cancel();
-    _zoomBadgeTimer?.cancel();
-    _doubleTapFeedbackTimer?.cancel();
-    _sleepTimer?.cancel();
-    for (final s in _subs) {
-      s.cancel();
-    }
-    _subs.clear();
-
-    PipController.instance.enterPip(
-      PipSession(
-        player: _player,
-        controller: _controller,
-        ctx: widget.ctx,
-        stream: widget.stream,
-        resolved: widget.resolved,
-        appState: _appState,
-        videoScale: _videoScale,
-        playbackSpeed: _playbackSpeed,
-        volume: _volume,
-        subDelaySec: _subDelaySec,
-        lastScrobbleState: _lastScrobbleState,
-      ),
-    );
-    Navigator.of(context).pop();
-  }
-
   void _resetHudTimer() {
     _hudTimer?.cancel();
     if (!_isPlaying || _dragAxis != _DragAxis.none || _isLocked) {
@@ -997,8 +1124,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         : (_duration > Duration.zero && target > _duration
             ? _duration
             : target);
-    _positionNotifier.value = clamped;
-    _player.seek(clamped);
+    unawaited(_seekTo(clamped));
     _syncNativePipState();
     if (showRipple) {
       _doubleTapFeedbackTimer?.cancel();
@@ -1022,7 +1148,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _seekRelative(10, showRipple: true);
     } else {
       AppHaptics.light();
-      _player.playOrPause();
+      unawaited(_playOrPause());
       _showCenterToast(
         _isPlaying ? 'Pozastaveno' : 'Přehrávání',
         _isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
@@ -1100,7 +1226,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       final delta = -(_dragAccumDy / (screenH * 0.65)) * 200.0;
       final nextVol = (_dragStartVolume + delta).clamp(0.0, 200.0).toDouble();
       setState(() => _volume = nextVol);
-      _player.setVolume(nextVol);
+      unawaited(_setNativeVolume(nextVol));
     }
   }
 
@@ -1110,9 +1236,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (finishedAxis == _DragAxis.horizontal) {
       final target = _scrubTargetNotifier.value ?? _dragStartPos;
       AppHaptics.selection();
-      _positionNotifier.value = target;
       _scrubTargetNotifier.value = null;
-      _player.seek(target);
+      unawaited(_seekTo(target));
       _syncNativePipState();
     } else if (finishedAxis == _DragAxis.pinch) {
       AppHaptics.selection();
@@ -1127,13 +1252,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _setSpeed(double rate) async {
     AppHaptics.selection();
     setState(() => _playbackSpeed = rate);
-    await _player.setRate(rate);
+    await _setNativeRate(rate);
   }
 
   Future<void> _setVolumePreset(double vol) async {
     AppHaptics.selection();
     setState(() => _volume = vol);
-    await _player.setVolume(vol);
+    await _setNativeVolume(vol);
   }
 
   Future<void> _shiftSubDelay(double delta) async {
@@ -1143,8 +1268,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         : double.parse((_subDelaySec + delta).toStringAsFixed(1));
     setState(() => _subDelaySec = next);
     try {
-      final dynamic platform = _player.platform;
-      await platform.setProperty('sub-delay', next.toStringAsFixed(2));
+      await _ksChannel.invokeMethod<bool>('setSubtitleDelay', {
+        'delaySec': next,
+      });
     } catch (_) {}
   }
 
@@ -1158,7 +1284,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (minutes > 0) {
       _sleepTimer = Timer(Duration(minutes: minutes), () {
         if (mounted) {
-          _player.pause();
+          unawaited(_pause());
           Navigator.of(context).pop();
         }
       });
@@ -1197,7 +1323,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _lastScrobbleState = 'stop';
     _sendTraktScrobble('stop');
     _saveLocalProgress();
-    await _player.stop();
+    try {
+      await _ksChannel.invokeMethod<bool>('stop');
+    } catch (_) {}
     if (!mounted) return;
     final nextCtx = PlayContext(
       mediaType: 'tv',
@@ -1225,7 +1353,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     showStreamPickerSheet(nav.context, nextCtx);
   }
 
-  SubtitleViewConfiguration _buildSubtitleConfig() {
+  TextStyle _buildSubtitleStyle() {
     final color = _subColors[_subColorIdx];
     final FontWeight weight =
         _subFontMode == _SubFontMode.bold ? FontWeight.w800 : FontWeight.w600;
@@ -1243,17 +1371,14 @@ class _PlayerScreenState extends State<PlayerScreen>
           ]
         : null;
 
-    return SubtitleViewConfiguration(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-      style: TextStyle(
-        fontSize: _subFontSize,
-        height: 1.35,
-        color: color,
-        fontWeight: weight,
-        fontFamily: family,
-        backgroundColor: bgColor,
-        shadows: shadows,
-      ),
+    return TextStyle(
+      fontSize: _subFontSize,
+      height: 1.35,
+      color: color,
+      fontWeight: weight,
+      fontFamily: family,
+      backgroundColor: bgColor,
+      shadows: shadows,
     );
   }
 
@@ -1368,8 +1493,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                 item,
               );
               if (!mounted) return;
-              await _player.setSubtitleTrack(
-                SubtitleTrack.uri(
+              await _setNativeSubtitleTrack(
+                KsSubtitleTrack.uri(
                   Uri.file(localPath).toString(),
                   title: 'Titulky.com • ${item.title}',
                   language: item.language.toLowerCase(),
@@ -1527,7 +1652,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   return trackCheckRow(
                     label: label,
                     selected: tr == _activeAudio,
-                    onTap: () => _player.setAudioTrack(tr),
+                    onTap: () => _setNativeAudioTrack(tr),
                   );
                 }),
             ],
@@ -1547,9 +1672,15 @@ class _PlayerScreenState extends State<PlayerScreen>
               const SizedBox(height: 8),
               trackCheckRow(
                 label: 'Vypnuto',
-                selected: _activeSub == SubtitleTrack.no(),
-                onTap: () => _player.setSubtitleTrack(SubtitleTrack.no()),
+                selected: _activeSub == KsSubtitleTrack.no(),
+                onTap: () => _setNativeSubtitleTrack(KsSubtitleTrack.no()),
               ),
+              if (_activeSub.uri != null && _activeSub.uri!.isNotEmpty)
+                trackCheckRow(
+                  label: _activeSub.title ?? 'Externí titulky (CZ/SK)',
+                  selected: true,
+                  onTap: () {},
+                ),
               ...List.generate(subTracks.length, (i) {
                 final tr = subTracks[i];
                 final langNice = _formatLangName(tr.language);
@@ -1566,7 +1697,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 return trackCheckRow(
                   label: label,
                   selected: tr == _activeSub,
-                  onTap: () => _player.setSubtitleTrack(tr),
+                  onTap: () => _setNativeSubtitleTrack(tr),
                 );
               }),
               const SizedBox(height: 10),
@@ -2183,27 +2314,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     _pipWatchdogTimer?.cancel();
     _positionNotifier.dispose();
     _scrubTargetNotifier.dispose();
-    for (final s in _subs) {
-      s.cancel();
-    }
-    _subs.clear();
+    _subtitleTextNotifier.dispose();
 
     unawaited(WakelockPlus.disable());
     AudioNowPlayingService.instance.clear();
 
     if (Platform.isIOS) {
       _pipChannel.setMethodCallHandler(null);
-      if (_isSystemPipActive && !_handedOffToInAppPip) {
+      if (_isSystemPipActive) {
         unawaited(_pipChannel.invokeMethod('stopPip').catchError((_) => false));
       }
     }
+    _ksChannel.setMethodCallHandler(null);
 
-    if (!_handedOffToInAppPip) {
-      if (_lastScrobbleState != 'stop') {
-        _sendTraktScrobble('stop');
-      }
-      _saveLocalProgress();
-      _player.dispose();
+    if (_lastScrobbleState != 'stop') {
+      _sendTraktScrobble('stop');
+    }
+    _saveLocalProgress();
+
+    if (_mediaLoaded) {
+      unawaited(_ksChannel.invokeMethod('dispose').catchError((_) => false));
     }
 
     StorageService.applyPreferredOrientation();
@@ -2227,19 +2357,38 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: ClipRect(
               child: Transform.scale(
                 scale: _videoScale,
-                child: LayoutBuilder(
-                  builder: (_, constraints) => Video(
-                    controller: _controller,
-                    width: constraints.maxWidth,
-                    height: constraints.maxHeight,
-                    fit: BoxFit.contain,
-                    controls: NoVideoControls,
-                    subtitleViewConfiguration: _buildSubtitleConfig(),
-                  ),
-                ),
+                child: Platform.isIOS
+                    ? UiKitView(
+                        viewType: 'cz.kinoplus/ksplayer_view',
+                        creationParamsCodec: const StandardMessageCodec(),
+                        onPlatformViewCreated: (_) => _onPlatformViewCreated(),
+                      )
+                    : const SizedBox.expand(),
               ),
             ),
           ),
+
+          if (!_isSystemPipActive)
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: 28,
+              child: IgnorePointer(
+                child: ValueListenableBuilder<String>(
+                  valueListenable: _subtitleTextNotifier,
+                  builder: (_, text, __) {
+                    if (text.isEmpty) return const SizedBox.shrink();
+                    return Center(
+                      child: Text(
+                        text,
+                        textAlign: TextAlign.center,
+                        style: _buildSubtitleStyle(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
 
           if (_brightness < 0.99)
             Positioned.fill(
@@ -2268,12 +2417,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                 if (_isLocked) return;
                 AppHaptics.medium();
                 setState(() => _isSpeedBoostActive = true);
-                await _player.setRate(2.0);
+                await _setNativeRate(2.0);
               },
               onLongPressEnd: (_) async {
                 if (!_isSpeedBoostActive) return;
                 setState(() => _isSpeedBoostActive = false);
-                await _player.setRate(_playbackSpeed);
+                await _setNativeRate(_playbackSpeed);
               },
               onScaleStart: _onScaleStart,
               onScaleUpdate: _onScaleUpdate,
@@ -2707,7 +2856,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       iconSize: 32,
                       onTap: () {
                         AppHaptics.light();
-                        _player.playOrPause();
+                        unawaited(_playOrPause());
                         _resetHudTimer();
                       },
                     ),
@@ -2805,9 +2954,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                             final target = Duration(
                                               milliseconds: val.round(),
                                             );
-                                            _positionNotifier.value = target;
                                             _scrubTargetNotifier.value = null;
-                                            _player.seek(target);
+                                            unawaited(_seekTo(target));
                                             _syncNativePipState();
                                             _resetHudTimer();
                                           },
