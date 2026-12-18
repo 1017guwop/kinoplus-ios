@@ -4,6 +4,7 @@ import 'package:flutter/physics.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
 import '../models/models.dart';
+export '../models/models.dart' show AppHaptics;
 
 /// Skleněný kontejner postavený na Impeller shaderu (`GlassSurface`)
 /// bez ostrých bílých obrysů (`rim: false, edge: false`) a bez vnitřního dvojitého rámečku.

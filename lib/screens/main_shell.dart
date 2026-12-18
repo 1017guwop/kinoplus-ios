@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
+import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/liquid_glass.dart';
