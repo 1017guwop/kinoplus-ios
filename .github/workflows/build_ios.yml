@@ -28,7 +28,7 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Configure Info.plist, Podfile (KSPlayer + FFmpegKit iOS 15.0+), AppDelegate and disable codesign
+      - name: Configure Info.plist, Podfile, Swift Package (KSPlayer), AppDelegate and disable codesign
         run: |
           python3 - << 'PY'
           import os, plistlib, re, textwrap
@@ -79,17 +79,12 @@ jobs:
                   pod = f.read()
 
               pod = re.sub(r"#?\s*platform :ios,\s*'[^']+'", "platform :ios, '15.0'", pod)
+              pod = re.sub(r"^\s*pod\s+'KSPlayer'.*\n", "", pod, flags=re.MULTILINE)
 
               if "use_modular_headers!" not in pod:
                   pod = pod.replace(
                       "use_frameworks!",
                       "use_frameworks!\n  use_modular_headers!"
-                  )
-
-              if "pod 'KSPlayer'" not in pod:
-                  pod = pod.replace(
-                      "flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))",
-                      "flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))\n  pod 'KSPlayer', :path => '../ios_packages/KSPlayer'"
                   )
 
               if "post_install do |installer|" in pod:
@@ -131,7 +126,6 @@ jobs:
                 use_modular_headers!
 
                 flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
-                pod 'KSPlayer', :path => '../ios_packages/KSPlayer'
               end
 
               """) + nosign_hook
@@ -143,9 +137,95 @@ jobs:
           if os.path.exists(pbx_path):
               with open(pbx_path, "r", encoding="utf-8") as f:
                   pbx = f.read()
+
               pbx = pbx.replace("CODE_SIGN_STYLE = Automatic;", "CODE_SIGN_STYLE = Manual;")
               pbx = re.sub(r'DEVELOPMENT_TEAM = [^;]+;', 'DEVELOPMENT_TEAM = "";', pbx)
               pbx = re.sub(r'IPHONEOS_DEPLOYMENT_TARGET = [^;]+;', 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;', pbx)
+
+              if "XCLocalSwiftPackageReference" not in pbx:
+                  pkg_ref_id = "A1B2C3D4E5F6000000000001"
+                  pkg_prod_id = "A1B2C3D4E5F6000000000002"
+                  build_file_id = "A1B2C3D4E5F6000000000003"
+
+                  # 1. PBXBuildFile pro KSPlayer produkt
+                  pbx = pbx.replace(
+                      "/* Begin PBXBuildFile section */\n",
+                      "/* Begin PBXBuildFile section */\n"
+                      f"\t\t{build_file_id} /* KSPlayer in Frameworks */ = {{isa = PBXBuildFile; productRef = {pkg_prod_id} /* KSPlayer */; }};\n",
+                      1
+                  )
+
+                  # 2. Najít Runner PBXNativeTarget a jeho Frameworks buildPhase
+                  runner_target_re = re.compile(
+                      r"([0-9A-F]{24}\s*/\*\s*Runner\s*\*/\s*=\s*\{\s*isa = PBXNativeTarget;[\s\S]*?\n\t\t\};)"
+                  )
+                  runner_match = runner_target_re.search(pbx)
+                  if not runner_match:
+                      raise RuntimeError("Runner PBXNativeTarget not found in project.pbxproj")
+                  runner_block = runner_match.group(1)
+
+                  fw_match = re.search(r"([0-9A-F]{24})\s*/\*\s*Frameworks\s*\*/", runner_block)
+                  if not fw_match:
+                      raise RuntimeError("Frameworks buildPhase not found in Runner target")
+                  fw_phase_id = fw_match.group(1)
+
+                  # Přidat packageProductDependencies do targetu Runner
+                  if "packageProductDependencies" not in runner_block:
+                      updated_runner_block = runner_block.replace(
+                          "\t\t\tproductName = Runner;",
+                          "\t\t\tpackageProductDependencies = (\n"
+                          f"\t\t\t\t{pkg_prod_id} /* KSPlayer */,\n"
+                          "\t\t\t);\n"
+                          "\t\t\tproductName = Runner;",
+                          1
+                      )
+                      pbx = pbx.replace(runner_block, updated_runner_block, 1)
+
+                  # Přidat KSPlayer do PBXFrameworksBuildPhase targetu Runner
+                  fw_phase_re = re.compile(
+                      rf"({fw_phase_id}\s*/\*\s*Frameworks\s*\*/\s*=\s*\{{[\s\S]*?files = \(\n)"
+                  )
+                  pbx, fw_count = fw_phase_re.subn(
+                      rf"\1\t\t\t\t{build_file_id} /* KSPlayer in Frameworks */,\n",
+                      pbx,
+                      count=1
+                  )
+                  if fw_count == 0:
+                      raise RuntimeError("Failed to insert KSPlayer into Runner Frameworks buildPhase")
+
+                  # 3. Přidat packageReferences do PBXProject
+                  proj_re = re.compile(
+                      r"([0-9A-F]{24}\s*/\*\s*Project object\s*\*/\s*=\s*\{\s*isa = PBXProject;[\s\S]*?)(\t\t\tprojectDirPath = )"
+                  )
+                  pbx, proj_count = proj_re.subn(
+                      rf'\1\t\t\tpackageReferences = (\n\t\t\t\t{pkg_ref_id} /* XCLocalSwiftPackageReference "../ios_packages/KSPlayer" */,\n\t\t\t);\n\2',
+                      pbx,
+                      count=1
+                  )
+                  if proj_count == 0:
+                      raise RuntimeError("Failed to insert packageReferences into PBXProject")
+
+                  # 4. Přidat XCLocalSwiftPackageReference a XCSwiftPackageProductDependency sekce
+                  spm_sections = (
+                      "/* Begin XCLocalSwiftPackageReference section */\n"
+                      f"\t\t{pkg_ref_id} /* XCLocalSwiftPackageReference \"../ios_packages/KSPlayer\" */ = {{\n"
+                      "\t\t\tisa = XCLocalSwiftPackageReference;\n"
+                      "\t\t\trelativePath = \"../ios_packages/KSPlayer\";\n"
+                      "\t\t};\n"
+                      "/* End XCLocalSwiftPackageReference section */\n\n"
+                      "/* Begin XCSwiftPackageProductDependency section */\n"
+                      f"\t\t{pkg_prod_id} /* KSPlayer */ = {{\n"
+                      "\t\t\tisa = XCSwiftPackageProductDependency;\n"
+                      "\t\t\tproductName = KSPlayer;\n"
+                      "\t\t};\n"
+                      "/* End XCSwiftPackageProductDependency section */\n\n"
+                  )
+                  pbx = pbx.replace(
+                      "/* Begin XCBuildConfiguration section */",
+                      spm_sections + "/* Begin XCBuildConfiguration section */",
+                      1
+                  )
+
               with open(pbx_path, "w", encoding="utf-8") as f:
                   f.write(pbx)
 
@@ -942,10 +1022,14 @@ jobs:
                   f.write(swift_code)
           PY
 
-      - name: Install iOS CocoaPods (KSPlayer + FFmpegKit)
+      - name: Install iOS CocoaPods (Flutter plugins)
         run: |
           cd ios
           pod install --repo-update
+
+      - name: Resolve Swift Package Dependencies (KSPlayer)
+        run: |
+          xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner
 
       - name: Build iOS Release (No Codesign)
         run: flutter build ios --release --no-codesign
