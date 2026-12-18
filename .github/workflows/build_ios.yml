@@ -317,6 +317,29 @@ jobs:
               private init() {}
           }
 
+          private final class PlayerCleanupBox {
+              var pipCancellable: AnyCancellable?
+              var playerLayer: KSPlayerLayer?
+
+              func cleanup() {
+                  pipCancellable?.cancel()
+                  pipCancellable = nil
+                  guard let layer = playerLayer else { return }
+                  playerLayer = nil
+                  if Thread.isMainThread {
+                      layer.delegate = nil
+                      layer.pause()
+                      layer.stop()
+                  } else {
+                      DispatchQueue.main.async {
+                          layer.delegate = nil
+                          layer.pause()
+                          layer.stop()
+                      }
+                  }
+              }
+          }
+
           final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDelegate {
               private let containerView: UIView = {
                   let v = UIView(frame: .zero)
@@ -327,9 +350,17 @@ jobs:
 
               private let ksChannel: FlutterMethodChannel
               private let pipChannel: FlutterMethodChannel
+              private let cleanupBox = PlayerCleanupBox()
 
-              private var playerLayer: KSPlayerLayer?
-              private var pipCancellable: AnyCancellable?
+              private var playerLayer: KSPlayerLayer? {
+                  get { cleanupBox.playerLayer }
+                  set { cleanupBox.playerLayer = newValue }
+              }
+
+              private var pipCancellable: AnyCancellable? {
+                  get { cleanupBox.pipCancellable }
+                  set { cleanupBox.pipCancellable = newValue }
+              }
 
               private var pendingResumeSec: Int?
               private var desiredVolume: Float = 1.0
@@ -367,10 +398,7 @@ jobs:
               }
 
               deinit {
-                  cleanupPlayer()
-                  if KSPlayerViewRegistry.shared.activeView === self {
-                      KSPlayerViewRegistry.shared.activeView = nil
-                  }
+                  cleanupBox.cleanup()
               }
 
               func view() -> UIView {
@@ -565,16 +593,13 @@ jobs:
               }
 
               private func cleanupPlayer() {
-                  pipCancellable?.cancel()
-                  pipCancellable = nil
                   if let mePlayer = playerLayer?.player as? KSMEPlayer,
                      let metalView = mePlayer.videoOutput as? MetalPlayView
                   {
                       metalView.isPipSubtitleEnabled = false
                       metalView.pipSubtitleProvider = nil
                   }
-                  playerLayer?.resetPlayer()
-                  playerLayer = nil
+                  cleanupBox.cleanup()
                   for subview in containerView.subviews {
                       subview.removeFromSuperview()
                   }
@@ -827,7 +852,9 @@ jobs:
                   viewIdentifier viewId: Int64,
                   arguments _: Any?
               ) -> FlutterPlatformView {
-                  KSPlayerPlatformView(frame: frame, viewIdentifier: viewId, messenger: messenger)
+                  MainActor.assumeIsolated {
+                      KSPlayerPlatformView(frame: frame, viewIdentifier: viewId, messenger: messenger)
+                  }
               }
 
               func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
