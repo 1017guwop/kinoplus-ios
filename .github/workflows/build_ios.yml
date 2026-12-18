@@ -28,7 +28,7 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Configure Info.plist, Podfile, AppDelegate and disable codesign
+      - name: Configure Info.plist, Podfile, KSPlayer Package.swift and AppDelegate
         run: |
           python3 - << 'PY'
           import os, plistlib, re, textwrap
@@ -42,7 +42,7 @@ jobs:
           pl["CFBundleName"] = "KinoPlus"
           pl["NSAppTransportSecurity"] = {"NSAllowsArbitraryLoads": True}
           pl["NSLocalNetworkUsageDescription"] = "Aplikace využívá lokální síťové připojení pro plynulé přehrávání videa a AirPlay."
-          pl["NSPhotoLibraryUsageDescription"] = "KinoPlus potřebuje přístup k fotkám pro nastavení profilového obráku."
+          pl["NSPhotoLibraryUsageDescription"] = "KinoPlus potřebuje přístup k fotkám pro nastavení profilového obrázku."
           pl["CADisableMinimumFrameDurationOnPhone"] = True
           pl["UIViewControllerBasedStatusBarAppearance"] = False
           pl["UIStatusBarStyle"] = "UIStatusBarStyleLightContent"
@@ -132,6 +132,57 @@ jobs:
 
           with open(podfile_path, "w", encoding="utf-8") as f:
               f.write(pod)
+
+          # Vygeneruje ios_packages/KSPlayer/Package.swift, pokud v repozitáři chybí
+          pkg_dir = "ios_packages/KSPlayer"
+          pkg_swift_path = os.path.join(pkg_dir, "Package.swift")
+          if not os.path.exists(pkg_swift_path):
+              src_dir = os.path.join(pkg_dir, "Sources", "KSPlayer")
+              assert os.path.isdir(src_dir), f"Missing {src_dir}"
+              resources = []
+              for root, dirs, _ in os.walk(src_dir):
+                  rel_root = os.path.relpath(root, src_dir).replace("\\", "/")
+                  for d in list(dirs):
+                      if d.endswith((".xcassets", ".bundle", ".lproj")):
+                          rel_path = d if rel_root == "." else f"{rel_root}/{d}"
+                          resources.append(f'                .process("{rel_path}")')
+                          dirs.remove(d)
+              resources_block = ""
+              if resources:
+                  resources_block = ",\n            resources: [\n" + ",\n".join(resources) + "\n            ]"
+
+              package_swift = textwrap.dedent(f"""
+              // swift-tools-version:5.9
+              import PackageDescription
+
+              let package = Package(
+                  name: "KSPlayer",
+                  defaultLocalization: "en",
+                  platforms: [.iOS(.v15)],
+                  products: [
+                      .library(
+                          name: "KSPlayer",
+                          targets: ["KSPlayer"]
+                      ),
+                  ],
+                  dependencies: [
+                      .package(url: "https://github.com/kingslay/FFmpegKit.git", .upToNextMinor(from: "6.1.0")),
+                  ],
+                  targets: [
+                      .target(
+                          name: "KSPlayer",
+                          dependencies: [
+                              .product(name: "FFmpegKit", package: "FFmpegKit"),
+                          ],
+                          path: "Sources/KSPlayer"{resources_block}
+                      ),
+                  ]
+              )
+              """).lstrip("\n")
+
+              with open(pkg_swift_path, "w", encoding="utf-8") as f:
+                  f.write(package_swift)
+              print("Generated ios_packages/KSPlayer/Package.swift")
 
           app_del = "ios/Runner/AppDelegate.swift"
           swift_code = textwrap.dedent(r"""
@@ -950,7 +1001,6 @@ jobs:
               pkg_prod_id = "A1B2C3D4E5F6000000000002"
               build_file_id = "A1B2C3D4E5F6000000000003"
 
-              # 1. PBXBuildFile pro KSPlayer produkt
               pbx, bf_cnt = re.subn(
                   r"(/\* Begin PBXBuildFile section \*/\s*\n)",
                   rf"\1\t\t{build_file_id} /* KSPlayer in Frameworks */ = {{isa = PBXBuildFile; productRef = {pkg_prod_id} /* KSPlayer */; }};\n",
@@ -959,7 +1009,6 @@ jobs:
               )
               assert bf_cnt == 1, "PBXBuildFile section not found"
 
-              # 2. Najít Runner PBXNativeTarget (com.apple.product-type.application) a jeho Frameworks buildPhase
               runner_target_re = re.compile(
                   r'([0-9A-F]{24}\s*/\*\s*Runner\s*\*/\s*=\s*\{\s*isa\s*=\s*PBXNativeTarget;[\s\S]*?productType\s*=\s*"com\.apple\.product-type\.application";\s*\n[ \t]*\};)'
               )
@@ -981,7 +1030,6 @@ jobs:
                   assert pd_cnt == 1, "Failed to insert packageProductDependencies into Runner target"
                   pbx = pbx.replace(runner_block, updated_runner_block, 1)
 
-              # 3. Přidat KSPlayer do PBXFrameworksBuildPhase targetu Runner
               fw_phase_re = re.compile(
                   rf"({fw_phase_id}\s*/\*\s*Frameworks\s*\*/\s*=\s*\{{[\s\S]*?files\s*=\s*\()"
               )
@@ -992,7 +1040,6 @@ jobs:
               )
               assert fw_cnt == 1, "Failed to insert KSPlayer into Runner Frameworks buildPhase"
 
-              # 4. Přidat packageReferences do PBXProject
               proj_re = re.compile(
                   r"([0-9A-F]{24}\s*/\*\s*Project object\s*\*/\s*=\s*\{\s*isa\s*=\s*PBXProject;[\s\S]*?)([ \t]*projectDirPath\s*=)"
               )
@@ -1003,7 +1050,6 @@ jobs:
               )
               assert proj_cnt == 1, "Failed to insert packageReferences into PBXProject"
 
-              # 5. Přidat XCLocalSwiftPackageReference a XCSwiftPackageProductDependency sekce
               spm_sections = (
                   "/* Begin XCLocalSwiftPackageReference section */\n"
                   f"\t\t{pkg_ref_id} /* XCLocalSwiftPackageReference \"../ios_packages/KSPlayer\" */ = {{\n"
