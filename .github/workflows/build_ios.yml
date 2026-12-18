@@ -19,17 +19,9 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate iOS platform files
+      - name: Generate iOS platform files and switch to pure SPM
         run: |
           flutter create --platforms=ios --org cz.kinoplus --project-name kinoplus . && rm -rf test
-          flutter pub get
-          dart run flutter_launcher_icons || true
-
-      - name: Analyze Dart code
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
-      - name: Remove CocoaPods integration (pure SPM)
-        run: |
           if [ -d ios/Pods ] || [ -f ios/Podfile ]; then
             (cd ios && pod deintegrate || true)
           fi
@@ -46,6 +38,11 @@ jobs:
                       f.write(new_txt)
                   print(f"Removed Pods include from {path}")
           PY
+          flutter pub get
+          dart run flutter_launcher_icons || true
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Configure Info.plist, KSPlayer Package.swift, AppDelegate and attach KSPlayer SPM
         run: |
@@ -995,30 +992,30 @@ jobs:
               )
               assert fw_cnt == 1, "Failed to insert KSPlayer into Runner Frameworks buildPhase"
 
-              # 4. Přidat packageReferences do PBXProject (připojit k existujícímu nebo vytvořit nové)
-              proj_block_re = re.compile(
-                  r"([0-9A-F]{24}\s*/\*\s*Project object\s*\*/\s*=\s*\{\s*isa\s*=\s*PBXProject;[\s\S]*?\n[ \t]*\};)"
+              # 4. Přidat packageReferences do celé PBXProject sekce (bez předčasného zastavení na attributes = { ... };)
+              proj_sec_re = re.compile(
+                  r"(/\* Begin PBXProject section \*/[\s\S]*?/\* End PBXProject section \*/)"
               )
-              proj_match = proj_block_re.search(pbx)
-              assert proj_match is not None, "PBXProject block not found"
-              proj_block = proj_match.group(1)
+              proj_match = proj_sec_re.search(pbx)
+              assert proj_match is not None, "PBXProject section not found"
+              proj_sec = proj_match.group(1)
 
-              if "packageReferences" in proj_block:
-                  updated_proj_block, pr_cnt = re.subn(
+              if "packageReferences" in proj_sec:
+                  updated_proj_sec, pr_cnt = re.subn(
                       r"(packageReferences\s*=\s*\()",
                       rf'\1\n\t\t\t\t{pkg_ref_id} /* XCLocalSwiftPackageReference "../ios_packages/KSPlayer" */,',
-                      proj_block,
+                      proj_sec,
                       count=1
                   )
               else:
-                  updated_proj_block, pr_cnt = re.subn(
+                  updated_proj_sec, pr_cnt = re.subn(
                       r"([ \t]*)(projectDirPath\s*=)",
                       rf'\1packageReferences = (\n\1\t{pkg_ref_id} /* XCLocalSwiftPackageReference "../ios_packages/KSPlayer" */,\n\1);\n\1\2',
-                      proj_block,
+                      proj_sec,
                       count=1
                   )
               assert pr_cnt == 1, "Failed to insert packageReferences into PBXProject"
-              pbx = pbx.replace(proj_block, updated_proj_block, 1)
+              pbx = pbx.replace(proj_sec, updated_proj_sec, 1)
 
               # 5. Přidat XCLocalSwiftPackageReference (do existující sekce nebo vytvořit novou)
               local_ref_entry = (
