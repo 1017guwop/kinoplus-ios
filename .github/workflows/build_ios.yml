@@ -68,6 +68,8 @@ jobs:
                 config.build_settings['CODE_SIGN_IDENTITY'] = ''
                 config.build_settings['ENABLE_BITCODE'] = 'NO'
                 config.build_settings['CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES'] = 'YES'
+                config.build_settings['SWIFT_ENABLE_EXPLICIT_MODULES'] = 'NO'
+                config.build_settings['CLANG_ENABLE_EXPLICIT_MODULES'] = 'NO'
               end
             end
           end
@@ -133,20 +135,27 @@ jobs:
           with open(podfile_path, "w", encoding="utf-8") as f:
               f.write(pod)
 
-          # Vygeneruje ios_packages/KSPlayer/Package.swift, pokud v repozitáři chybí
           pkg_dir = "ios_packages/KSPlayer"
           pkg_swift_path = os.path.join(pkg_dir, "Package.swift")
           if not os.path.exists(pkg_swift_path):
               src_dir = os.path.join(pkg_dir, "Sources", "KSPlayer")
               assert os.path.isdir(src_dir), f"Missing {src_dir}"
               resources = []
-              for root, dirs, _ in os.walk(src_dir):
+              excludes = []
+              for root, dirs, files in os.walk(src_dir):
                   rel_root = os.path.relpath(root, src_dir).replace("\\", "/")
                   for d in list(dirs):
                       if d.endswith((".xcassets", ".bundle", ".lproj")):
                           rel_path = d if rel_root == "." else f"{rel_root}/{d}"
                           resources.append(f'                .process("{rel_path}")')
                           dirs.remove(d)
+                  for fname in sorted(files):
+                      if not fname.endswith((".swift", ".metal")):
+                          rel_file = fname if rel_root == "." else f"{rel_root}/{fname}"
+                          excludes.append(f'                "{rel_file}"')
+              exclude_block = ""
+              if excludes:
+                  exclude_block = ",\n            exclude: [\n" + ",\n".join(excludes) + "\n            ]"
               resources_block = ""
               if resources:
                   resources_block = ",\n            resources: [\n" + ",\n".join(resources) + "\n            ]"
@@ -174,7 +183,7 @@ jobs:
                           dependencies: [
                               .product(name: "FFmpegKit", package: "FFmpegKit"),
                           ],
-                          path: "Sources/KSPlayer"{resources_block}
+                          path: "Sources/KSPlayer"{exclude_block}{resources_block}
                       ),
                   ]
               )
@@ -976,14 +985,13 @@ jobs:
           with open(app_del, "w", encoding="utf-8") as f:
               f.write(swift_code)
           PY
-          head -n 10 ios/Runner/AppDelegate.swift
 
       - name: Install iOS CocoaPods (Flutter plugins)
         run: |
           cd ios
           pod install --repo-update
 
-      - name: Attach local KSPlayer Swift Package to Runner.xcodeproj
+      - name: Attach local KSPlayer Swift Package to Runner.xcodeproj and disable Explicit Modules
         run: |
           python3 - << 'PY'
           import re
@@ -995,6 +1003,13 @@ jobs:
           pbx = pbx.replace("CODE_SIGN_STYLE = Automatic;", "CODE_SIGN_STYLE = Manual;")
           pbx = re.sub(r'DEVELOPMENT_TEAM\s*=\s*[^;]+;', 'DEVELOPMENT_TEAM = "";', pbx)
           pbx = re.sub(r'IPHONEOS_DEPLOYMENT_TARGET\s*=\s*[^;]+;', 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;', pbx)
+
+          if "SWIFT_ENABLE_EXPLICIT_MODULES" not in pbx:
+              pbx = re.sub(
+                  r"(buildSettings\s*=\s*\{\n)",
+                  r"\1\t\t\t\tSWIFT_ENABLE_EXPLICIT_MODULES = NO;\n\t\t\t\tCLANG_ENABLE_EXPLICIT_MODULES = NO;\n",
+                  pbx
+              )
 
           if "XCLocalSwiftPackageReference" not in pbx:
               pkg_ref_id = "A1B2C3D4E5F6000000000001"
@@ -1073,12 +1088,16 @@ jobs:
 
           with open(pbx_path, "w", encoding="utf-8") as f:
               f.write(pbx)
-          print("Successfully attached local KSPlayer Swift Package to Runner.xcodeproj")
+
+          print("=== Verified Runner target in project.pbxproj ===")
+          m = re.search(r'[0-9A-F]{24}\s*/\*\s*Runner\s*\*/\s*=\s*\{[\s\S]*?productType\s*=\s*"com\.apple\.product-type\.application";\s*\n[ \t]*\};', pbx)
+          print(m.group(0) if m else "Runner target NOT found")
           PY
 
-      - name: Resolve Swift Package Dependencies (KSPlayer)
+      - name: Resolve Swift Package Dependencies and Verify Workspace
         run: |
           xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner
+          xcodebuild -list -workspace ios/Runner.xcworkspace
 
       - name: Build iOS Release (No Codesign)
         run: flutter build ios --release --no-codesign

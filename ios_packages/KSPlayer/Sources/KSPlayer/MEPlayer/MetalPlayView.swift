@@ -372,7 +372,7 @@ private final class PipSubtitleCompositor {
 
         let baseImage = CIImage(cvPixelBuffer: sourceBuffer)
         let composited = subtitleImage.composited(over: baseImage)
-        let targetColorSpace = CVImageBufferGetColorSpace(sourceBuffer)?.takeUnretainedValue()
+        let targetColorSpace = CVImageBufferGetColorSpace(sourceBuffer)
             ?? CGColorSpace(name: CGColorSpace.itur_2020)
             ?? CGColorSpaceCreateDeviceRGB()
 
@@ -410,6 +410,7 @@ private final class PipSubtitleCompositor {
     }
 
     private func renderSubtitleCIImage(text: String, width: Int, height: Int) -> CIImage? {
+        #if canImport(UIKit)
         let key = "\(width)x\(height)|\(text)"
         if key == cachedKey, let cachedSubtitleImage {
             return cachedSubtitleImage
@@ -446,10 +447,8 @@ private final class PipSubtitleCompositor {
         let boxHeight = ceil(bounding.height + padY * 2)
         let bottomMargin = CGFloat(height) * 0.06
         let originX = (CGFloat(width) - boxWidth) * 0.5
-        // V CoreImage je počátek (0,0) vlevo dole, zatímco v UIKit je vlevo nahoře -> vykreslíme jen pruh titulků
         let boxSize = CGSize(width: boxWidth, height: boxHeight)
 
-        #if canImport(UIKit)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1.0
         format.opaque = false

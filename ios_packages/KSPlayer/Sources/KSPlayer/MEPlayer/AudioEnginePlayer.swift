@@ -7,6 +7,7 @@
 
 import AVFoundation
 import CoreAudio
+import Foundation
 
 public protocol AudioOutput: FrameOutput {
     var playbackRate: Float { get set }
