@@ -328,14 +328,10 @@ private final class PipSubtitleCompositor {
     private var cachedSubtitleImage: CIImage?
 
     init() {
-        if let device = MetalRender.device {
-            ciContext = CIContext(mtlDevice: device, options: [
-                .workingFormat: CIFormat.RGBAh,
-                .cacheIntermediates: false,
-            ])
-        } else {
-            ciContext = CIContext(options: [.cacheIntermediates: false])
-        }
+        ciContext = CIContext(mtlDevice: MetalRender.device, options: [
+            .workingFormat: CIFormat.RGBAh,
+            .cacheIntermediates: false,
+        ])
     }
 
     func composite(text: String, onto sourceBuffer: CVPixelBuffer) -> CVPixelBuffer? {
@@ -372,7 +368,7 @@ private final class PipSubtitleCompositor {
 
         let baseImage = CIImage(cvPixelBuffer: sourceBuffer)
         let composited = subtitleImage.composited(over: baseImage)
-        let targetColorSpace = CVImageBufferGetColorSpace(sourceBuffer)
+        let targetColorSpace = CVImageBufferGetColorSpace(sourceBuffer)?.takeUnretainedValue()
             ?? CGColorSpace(name: CGColorSpace.itur_2020)
             ?? CGColorSpaceCreateDeviceRGB()
 

@@ -166,15 +166,10 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
                 for i in 0 ..< codecpar.nb_coded_side_data {
                     let sideData = sideDatas[Int(i)]
                     if sideData.type == AV_PKT_DATA_DOVI_CONF, let rawData = sideData.data {
-                        var record = rawData.withMemoryRebound(to: DOVIDecoderConfigurationRecord.self, capacity: 1) { $0 }.pointee
-                        // On-the-fly konverze Dolby Vision Profilu 7 (BL+EL+RPU) na Profil 8.1 (BL+RPU)
+                        let record = rawData.withMemoryRebound(to: DOVIDecoderConfigurationRecord.self, capacity: 1) { $0 }.pointee
+                        // Profil 7 (BL+EL+RPU) konvertujeme on-the-fly na Profil 8.1 (BL+RPU)
                         if record.dv_profile == 7 {
                             isConvertDoviProfile7To8 = true
-                            record.dv_profile = 8
-                            record.el_present_flag = 0
-                            record.rpu_present_flag = 1
-                            record.bl_present_flag = 1
-                            record.dv_bl_signal_compatibility_id = 1
                         }
                         dovi = record
                     } else if sideData.type == AV_PKT_DATA_DISPLAYMATRIX, let rawData = sideData.data {
@@ -233,11 +228,12 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             let format = AVPixelFormat(rawValue: codecpar.format)
             let resolvedBitDepth = format.bitDepth > 0 ? format.bitDepth : (dovi != nil ? 10 : 8)
             bitDepth = resolvedBitDepth
-            let isDoviProfile5 = dovi?.dv_profile == 5
+            let effectiveDoviProfile: UInt8? = dovi.map { isConvertDoviProfile7To8 ? 8 : $0.dv_profile }
+            let isDoviProfile5 = effectiveDoviProfile == 5
             let fullRange = isDoviProfile5 ? true : (codecpar.color_range == AVCOL_RANGE_JPEG)
 
             let cmCodecType: CMVideoCodecType
-            if codecpar.codec_id == AV_CODEC_ID_HEVC, let dovi, dovi.dv_profile == 5 || dovi.dv_profile >= 8 {
+            if codecpar.codec_id == AV_CODEC_ID_HEVC, let profile = effectiveDoviProfile, profile == 5 || profile >= 8 {
                 cmCodecType = dolbyVisionHEVCCodecType
             } else {
                 cmCodecType = codecType.rawValue
@@ -256,9 +252,9 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             if let atomsData {
                 extensionAtoms[cmCodecType.avc] = atomsData
             }
-            if let dovi {
-                let doviAtomKey = dovi.dv_profile >= 8 ? "dvvC" : "dvcC"
-                extensionAtoms[doviAtomKey] = Self.makeDoviAtomData(from: dovi)
+            if let dovi, let profile = effectiveDoviProfile {
+                let doviAtomKey = profile >= 8 ? "dvvC" : "dvcC"
+                extensionAtoms[doviAtomKey] = Self.makeDoviAtomData(from: dovi, convertProfile7To8: isConvertDoviProfile7To8)
             }
             if extensionAtoms.count > 0 {
                 dic[kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms] = extensionAtoms
@@ -273,9 +269,9 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             }
             dic[kCVImageBufferPixelAspectRatioKey] = sar.aspectRatio
 
-            if let dovi {
-                let isHLG = dovi.dv_profile == 8 && codecpar.color_trc == AVCOL_TRC_ARIB_STD_B67
-                if dovi.dv_profile == 5 {
+            if let profile = effectiveDoviProfile {
+                let isHLG = profile == 8 && codecpar.color_trc == AVCOL_TRC_ARIB_STD_B67
+                if profile == 5 {
                     dic[kCVImageBufferColorPrimariesKey] = kCVImageBufferColorPrimaries_ITU_R_2020 as String
                     dic[kCVImageBufferTransferFunctionKey] = kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String
                     dic[kCVImageBufferYCbCrMatrixKey] = kCVImageBufferYCbCrMatrix_ITU_R_2020 as String
@@ -315,19 +311,25 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
         trackID = 0
     }
 
-    private static func makeDoviAtomData(from record: DOVIDecoderConfigurationRecord) -> Data {
+    private static func makeDoviAtomData(from record: DOVIDecoderConfigurationRecord, convertProfile7To8: Bool) -> Data {
+        let dvProfile: UInt8 = convertProfile7To8 ? 8 : record.dv_profile
+        let elPresent: UInt8 = convertProfile7To8 ? 0 : record.el_present_flag
+        let rpuPresent: UInt8 = convertProfile7To8 ? 1 : record.rpu_present_flag
+        let blPresent: UInt8 = convertProfile7To8 ? 1 : record.bl_present_flag
+        let blCompatId: UInt8 = convertProfile7To8 ? 1 : record.dv_bl_signal_compatibility_id
+
         var bytes = [UInt8](repeating: 0, count: 24)
         bytes[0] = record.dv_version_major
         bytes[1] = record.dv_version_minor
         let profileLevelFlags: UInt16 =
-            (UInt16(record.dv_profile & 0x7F) << 9) |
+            (UInt16(dvProfile & 0x7F) << 9) |
             (UInt16(record.dv_level & 0x3F) << 3) |
-            (UInt16(record.rpu_present_flag & 0x01) << 2) |
-            (UInt16(record.el_present_flag & 0x01) << 1) |
-            UInt16(record.bl_present_flag & 0x01)
+            (UInt16(rpuPresent & 0x01) << 2) |
+            (UInt16(elPresent & 0x01) << 1) |
+            UInt16(blPresent & 0x01)
         bytes[2] = UInt8((profileLevelFlags >> 8) & 0xFF)
         bytes[3] = UInt8(profileLevelFlags & 0xFF)
-        bytes[4] = (record.dv_bl_signal_compatibility_id & 0x0F) << 4
+        bytes[4] = (blCompatId & 0x0F) << 4
         return Data(bytes)
     }
 
