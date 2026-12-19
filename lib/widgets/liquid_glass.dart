@@ -84,8 +84,8 @@ class LiquidGlassContainer extends StatelessWidget {
   }
 }
 
-/// Skutečný Apple Liquid Glass shader povrch (`GlassSurface`) naladěný pro video přehrávač
-/// (čirý, pružný, s jemným tmavým nádechem pro perfektní čitelnost bez mléčného zákalu).
+/// Vysoce průhledný Liquid Glass shader povrch (`GlassSurface`) pro panely a menu v přehrávači.
+/// Film za ním je jasně viditelný, bez tmavého zákalu a s ostrým klipem obsahu.
 class PlayerGlassSurface extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -108,41 +108,45 @@ class PlayerGlassSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final tint = fillColor ??
         (active
-            ? Colors.white.withValues(alpha: 0.22)
-            : Colors.black.withValues(alpha: 0.18));
+            ? Colors.white.withValues(alpha: 0.14)
+            : Colors.white.withValues(alpha: 0.04));
 
-    return GlassSurface(
+    return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
-      padding: EdgeInsets.zero,
-      style: GlassStyle.clear,
-      shareBackdrop: false,
-      rim: false,
-      edge: false,
-      shadows: shadows ??
-          const [
-            BoxShadow(
-              color: Color(0x40000000),
-              blurRadius: 20,
-              offset: Offset(0, 8),
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(borderRadius),
+        padding: EdgeInsets.zero,
+        style: GlassStyle.clear,
+        shareBackdrop: false,
+        rim: false,
+        edge: false,
+        shadows: shadows ??
+            const [
+              BoxShadow(
+                color: Color(0x28000000),
+                blurRadius: 18,
+                offset: Offset(0, 6),
+              ),
+            ],
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: tint,
+            borderRadius: BorderRadius.circular(borderRadius),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: active ? 0.34 : 0.22),
+              width: 0.7,
             ),
-          ],
-      child: Container(
-        padding: padding,
-        decoration: BoxDecoration(
-          color: tint,
-          borderRadius: BorderRadius.circular(borderRadius),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: active ? 0.34 : 0.16),
-            width: 0.6,
           ),
+          child: child,
         ),
-        child: child,
       ),
     );
   }
 }
 
-/// Kulaté nebo textové Liquid Glass tlačítko pro přehrávač s pružnou Apple animací.
+/// Průhledné kulaté nebo textové Liquid Glass tlačítko pro přehrávač.
+/// Používá tlumenou spring animaci (0.92 ↔ 1.0 bez přestřelu), takže shader nikdy neklouže mimo rám.
 class PlayerGlassIconButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -163,130 +167,95 @@ class PlayerGlassIconButton extends StatefulWidget {
   State<PlayerGlassIconButton> createState() => _PlayerGlassIconButtonState();
 }
 
-class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _scaleCtrl = AnimationController.unbounded(
-    vsync: this,
-    value: 1.0,
-  );
+class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
   bool _pressed = false;
-
-  static const SpringDescription _spring = SpringDescription(
-    mass: 1.0,
-    stiffness: 480.0,
-    damping: 22.0,
-  );
-
-  @override
-  void dispose() {
-    _scaleCtrl.dispose();
-    super.dispose();
-  }
-
-  void _springTo(double target) {
-    _scaleCtrl.animateWith(SpringSimulation(_spring, _scaleCtrl.value, target, 0));
-  }
 
   @override
   Widget build(BuildContext context) {
     final hasLabel = widget.label != null && widget.label!.isNotEmpty;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) {
-        setState(() => _pressed = true);
-        _springTo(1.10);
-      },
-      onTapCancel: () {
-        setState(() => _pressed = false);
-        _springTo(1.0);
-      },
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        _springTo(1.0);
-      },
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
         AppHaptics.light();
         widget.onTap();
       },
-      child: AnimatedBuilder(
-        animation: _scaleCtrl,
-        builder: (_, child) => Transform.scale(
-          scale: _scaleCtrl.value.clamp(0.88, 1.16).toDouble(),
-          child: child,
-        ),
-        child: GlassSurface(
+      child: AnimatedScale(
+        scale: _pressed ? 0.92 : 1.0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOutCubic,
+        child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          style: GlassStyle.clear,
-          shareBackdrop: false,
-          rim: false,
-          edge: false,
-          shadows: const [
-            BoxShadow(
-              color: Color(0x30000000),
-              blurRadius: 14,
-              offset: Offset(0, 4),
-            ),
-          ],
-          padding: EdgeInsets.zero,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            width: hasLabel ? null : widget.size,
-            height: hasLabel ? null : widget.size,
-            padding: hasLabel
-                ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
-                : EdgeInsets.zero,
-            decoration: BoxDecoration(
-              color: _pressed
-                  ? Colors.white.withValues(alpha: 0.22)
-                  : Colors.black.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: _pressed ? 0.36 : 0.16),
-                width: 0.6,
+          child: GlassSurface(
+            borderRadius: BorderRadius.circular(999),
+            style: GlassStyle.clear,
+            shareBackdrop: false,
+            rim: false,
+            edge: false,
+            shadows: const [
+              BoxShadow(
+                color: Color(0x22000000),
+                blurRadius: 12,
+                offset: Offset(0, 3),
               ),
+            ],
+            padding: EdgeInsets.zero,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 130),
+              width: hasLabel ? null : widget.size,
+              height: hasLabel ? null : widget.size,
+              padding: hasLabel
+                  ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
+                  : EdgeInsets.zero,
+              decoration: BoxDecoration(
+                color: _pressed
+                    ? Colors.white.withValues(alpha: 0.20)
+                    : Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: _pressed ? 0.42 : 0.24),
+                  width: 0.7,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: hasLabel
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 160),
+                          child: Icon(
+                            widget.icon,
+                            key: ValueKey(widget.icon),
+                            color: Colors.white,
+                            size: widget.iconSize,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          widget.label!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ],
+                    )
+                  : AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 160),
+                      child: Icon(
+                        widget.icon,
+                        key: ValueKey(widget.icon),
+                        color: Colors.white,
+                        size: widget.iconSize,
+                      ),
+                    ),
             ),
-            alignment: Alignment.center,
-            child: hasLabel
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        transitionBuilder: (c, a) =>
-                            ScaleTransition(scale: a, child: c),
-                        child: Icon(
-                          widget.icon,
-                          key: ValueKey(widget.icon),
-                          color: Colors.white,
-                          size: widget.iconSize,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        widget.label!,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                    ],
-                  )
-                : AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    transitionBuilder: (c, a) => ScaleTransition(
-                      scale: a,
-                      child: FadeTransition(opacity: a, child: c),
-                    ),
-                    child: Icon(
-                      widget.icon,
-                      key: ValueKey(widget.icon),
-                      color: Colors.white,
-                      size: widget.iconSize,
-                    ),
-                  ),
           ),
         ),
       ),
@@ -294,7 +263,7 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton>
   }
 }
 
-/// Liquid Glass pilulka pro přehrávač a jeho panely s pružnou Apple animací.
+/// Vysoce průhledná Liquid Glass pilulka pro přehrávač a jeho panely.
 class PlayerGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -315,113 +284,84 @@ class PlayerGlassPill extends StatefulWidget {
   State<PlayerGlassPill> createState() => _PlayerGlassPillState();
 }
 
-class _PlayerGlassPillState extends State<PlayerGlassPill>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _scaleCtrl = AnimationController.unbounded(
-    vsync: this,
-    value: 1.0,
-  );
+class _PlayerGlassPillState extends State<PlayerGlassPill> {
   bool _pressed = false;
-
-  static const SpringDescription _spring = SpringDescription(
-    mass: 1.0,
-    stiffness: 460.0,
-    damping: 22.0,
-  );
-
-  @override
-  void dispose() {
-    _scaleCtrl.dispose();
-    super.dispose();
-  }
-
-  void _springTo(double target) {
-    _scaleCtrl.animateWith(SpringSimulation(_spring, _scaleCtrl.value, target, 0));
-  }
 
   @override
   Widget build(BuildContext context) {
     final active = widget.active;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) {
-        setState(() => _pressed = true);
-        _springTo(1.07);
-      },
-      onTapCancel: () {
-        setState(() => _pressed = false);
-        _springTo(1.0);
-      },
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        _springTo(1.0);
-      },
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
         AppHaptics.selection();
         widget.onTap();
       },
-      child: AnimatedBuilder(
-        animation: _scaleCtrl,
-        builder: (_, child) => Transform.scale(
-          scale: _scaleCtrl.value.clamp(0.90, 1.12).toDouble(),
-          child: child,
-        ),
-        child: GlassSurface(
+      child: AnimatedScale(
+        scale: _pressed ? 0.94 : 1.0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOutCubic,
+        child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          style: GlassStyle.clear,
-          shareBackdrop: false,
-          rim: false,
-          edge: false,
-          shadows: const [
-            BoxShadow(
-              color: Color(0x2E000000),
-              blurRadius: 12,
-              offset: Offset(0, 4),
-            ),
-          ],
-          padding: EdgeInsets.zero,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: active
-                  ? Colors.white.withValues(alpha: 0.90)
-                  : (_pressed
-                      ? Colors.white.withValues(alpha: 0.20)
-                      : Colors.black.withValues(alpha: 0.16)),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: active
-                    ? Colors.white
-                    : Colors.white.withValues(alpha: 0.18),
-                width: 0.6,
+          child: GlassSurface(
+            borderRadius: BorderRadius.circular(999),
+            style: GlassStyle.clear,
+            shareBackdrop: false,
+            rim: false,
+            edge: false,
+            shadows: const [
+              BoxShadow(
+                color: Color(0x22000000),
+                blurRadius: 10,
+                offset: Offset(0, 3),
               ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(
-                    widget.icon,
-                    size: 14,
-                    color: active ? Colors.black : Colors.white,
-                  ),
-                  const SizedBox(width: 5.5),
-                ],
-                Text(
-                  widget.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(
-                    color: active ? Colors.black : Colors.white,
-                    fontSize: 12.5,
-                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                    letterSpacing: -0.15,
-                    decoration: TextDecoration.none,
-                  ),
+            ],
+            padding: EdgeInsets.zero,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                color: active
+                    ? Colors.white.withValues(alpha: 0.88)
+                    : (_pressed
+                        ? Colors.white.withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: 0.04)),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: active
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.24),
+                  width: 0.7,
                 ),
-              ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(
+                      widget.icon,
+                      size: 14,
+                      color: active ? Colors.black : Colors.white,
+                    ),
+                    const SizedBox(width: 5.5),
+                  ],
+                  Text(
+                    widget.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: active ? Colors.black : Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      letterSpacing: -0.15,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -441,7 +381,7 @@ class LiquidGlassPressable extends StatefulWidget {
     super.key,
     required this.child,
     this.onTap,
-    this.pressedScale = 1.05,
+    this.pressedScale = 0.96,
     this.haptic = true,
   });
 
@@ -458,8 +398,8 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
 
   static const SpringDescription _spring = SpringDescription(
     mass: 1.0,
-    stiffness: 420.0,
-    damping: 22.0,
+    stiffness: 460.0,
+    damping: 30.0,
   );
 
   @override
@@ -490,7 +430,7 @@ class _LiquidGlassPressableState extends State<LiquidGlassPressable>
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, child) => Transform.scale(
-          scale: _ctrl.value.clamp(0.90, 1.10).toDouble(),
+          scale: _ctrl.value.clamp(0.90, 1.05).toDouble(),
           child: child,
         ),
         child: widget.child,
@@ -522,106 +462,87 @@ class LiquidGlassIconButton extends StatefulWidget {
   State<LiquidGlassIconButton> createState() => _LiquidGlassIconButtonState();
 }
 
-class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _scaleCtrl = AnimationController.unbounded(
-    vsync: this,
-    value: 1.0,
-  );
-
-  static const SpringDescription _spring = SpringDescription(
-    mass: 1.0,
-    stiffness: 460.0,
-    damping: 22.0,
-  );
-
-  @override
-  void dispose() {
-    _scaleCtrl.dispose();
-    super.dispose();
-  }
-
-  void _springTo(double target) {
-    _scaleCtrl.animateWith(SpringSimulation(_spring, _scaleCtrl.value, target, 0));
-  }
+class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final hasLabel = widget.label != null && widget.label!.isNotEmpty;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _springTo(1.08),
-      onTapCancel: () => _springTo(1.0),
-      onTapUp: (_) => _springTo(1.0),
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
         AppHaptics.light();
         widget.onTap();
       },
-      child: AnimatedBuilder(
-        animation: _scaleCtrl,
-        builder: (_, child) => Transform.scale(
-          scale: _scaleCtrl.value.clamp(0.90, 1.12).toDouble(),
-          child: child,
-        ),
-        child: GlassSurface(
+      child: AnimatedScale(
+        scale: _pressed ? 0.94 : 1.0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOutCubic,
+        child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          style: GlassStyle.clear,
-          shareBackdrop: widget.shareBackdrop,
-          rim: false,
-          edge: false,
-          shadows: const [
-            BoxShadow(
-              color: Color(0x36000000),
-              blurRadius: 16,
-              offset: Offset(0, 5),
-            ),
-          ],
-          padding: EdgeInsets.zero,
-          child: hasLabel
-              ? ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.16),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          widget.icon,
-                          color: Colors.white,
-                          size: widget.iconSize,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          widget.label!,
-                          style: const TextStyle(
+          child: GlassSurface(
+            borderRadius: BorderRadius.circular(999),
+            style: GlassStyle.clear,
+            shareBackdrop: widget.shareBackdrop,
+            rim: false,
+            edge: false,
+            shadows: const [
+              BoxShadow(
+                color: Color(0x30000000),
+                blurRadius: 16,
+                offset: Offset(0, 5),
+              ),
+            ],
+            padding: EdgeInsets.zero,
+            child: hasLabel
+                ? ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            widget.icon,
                             color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.2,
-                            decoration: TextDecoration.none,
+                            size: widget.iconSize,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Text(
+                            widget.label!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                              decoration: TextDecoration.none,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : Container(
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black.withValues(alpha: 0.14),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      widget.icon,
+                      color: Colors.white,
+                      size: widget.iconSize,
                     ),
                   ),
-                )
-              : Container(
-                  width: widget.size,
-                  height: widget.size,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.black.withValues(alpha: 0.16),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    widget.icon,
-                    color: Colors.white,
-                    size: widget.iconSize,
-                  ),
-                ),
+          ),
         ),
       ),
     );
@@ -681,89 +602,70 @@ class LiquidGlassPill extends StatefulWidget {
   State<LiquidGlassPill> createState() => _LiquidGlassPillState();
 }
 
-class _LiquidGlassPillState extends State<LiquidGlassPill>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _scaleCtrl = AnimationController.unbounded(
-    vsync: this,
-    value: 1.0,
-  );
-
-  static const SpringDescription _spring = SpringDescription(
-    mass: 1.0,
-    stiffness: 460.0,
-    damping: 22.0,
-  );
-
-  @override
-  void dispose() {
-    _scaleCtrl.dispose();
-    super.dispose();
-  }
-
-  void _springTo(double target) {
-    _scaleCtrl.animateWith(SpringSimulation(_spring, _scaleCtrl.value, target, 0));
-  }
+class _LiquidGlassPillState extends State<LiquidGlassPill> {
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final active = widget.active;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _springTo(1.06),
-      onTapCancel: () => _springTo(1.0),
-      onTapUp: (_) => _springTo(1.0),
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
       onTap: () {
         AppHaptics.light();
         widget.onTap();
       },
-      child: AnimatedBuilder(
-        animation: _scaleCtrl,
-        builder: (_, child) => Transform.scale(
-          scale: _scaleCtrl.value.clamp(0.90, 1.10).toDouble(),
-          child: child,
-        ),
-        child: GlassSurface(
+      child: AnimatedScale(
+        scale: _pressed ? 0.94 : 1.0,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOutCubic,
+        child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          style: GlassStyle.clear,
-          shareBackdrop: widget.shareBackdrop,
-          rim: false,
-          edge: false,
-          shadows: const [
-            BoxShadow(
-              color: Color(0x2E000000),
-              blurRadius: 14,
-              offset: Offset(0, 4),
-            ),
-          ],
-          padding: EdgeInsets.zero,
-          child: ColoredBox(
-            color: active
-                ? const Color(0xCC0A0A0E)
-                : Colors.black.withValues(alpha: 0.14),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.icon != null) ...[
-                    Icon(
-                      widget.icon,
-                      size: 13.5,
-                      color: active ? Colors.white : const Color(0xFFE5E5EA),
+          child: GlassSurface(
+            borderRadius: BorderRadius.circular(999),
+            style: GlassStyle.clear,
+            shareBackdrop: widget.shareBackdrop,
+            rim: false,
+            edge: false,
+            shadows: const [
+              BoxShadow(
+                color: Color(0x2E000000),
+                blurRadius: 14,
+                offset: Offset(0, 4),
+              ),
+            ],
+            padding: EdgeInsets.zero,
+            child: ColoredBox(
+              color: active
+                  ? const Color(0xCC0A0A0E)
+                  : Colors.black.withValues(alpha: 0.14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.icon != null) ...[
+                      Icon(
+                        widget.icon,
+                        size: 13.5,
+                        color: active ? Colors.white : const Color(0xFFE5E5EA),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Text(
+                      widget.label,
+                      style: TextStyle(
+                        color: active ? Colors.white : const Color(0xFFE5E5EA),
+                        fontSize: 12.5,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                        letterSpacing: -0.15,
+                        decoration: TextDecoration.none,
+                      ),
                     ),
-                    const SizedBox(width: 5),
                   ],
-                  Text(
-                    widget.label,
-                    style: TextStyle(
-                      color: active ? Colors.white : const Color(0xFFE5E5EA),
-                      fontSize: 12.5,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                      letterSpacing: -0.15,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

@@ -229,6 +229,7 @@ class AppSettings {
   final int subColorPreset; // 0 = Bílá, 1 = Žlutá (kino), 2 = Světle modrá
   final int subFontPreset; // 0 = Moderní Sans, 1 = Tučné (Bold), 2 = Filmové Serif
   final int subBgPreset; // 0 = Stín bez pozadí, 1 = Poloprůhledný box, 2 = Plný černý box
+  final double subBottomOffset; // Výška titulků od spodního okraje (10..140 px)
   final bool preferCzSubs;
   final bool autoBgSubtitles;
   final bool autoPlayNextEpisode;
@@ -266,6 +267,7 @@ class AppSettings {
     this.subColorPreset = 0,
     this.subFontPreset = 0,
     this.subBgPreset = 0,
+    this.subBottomOffset = 28.0,
     this.preferCzSubs = true,
     this.autoBgSubtitles = true,
     this.autoPlayNextEpisode = true,
@@ -326,6 +328,7 @@ class AppSettings {
     int? subColorPreset,
     int? subFontPreset,
     int? subBgPreset,
+    double? subBottomOffset,
     bool? preferCzSubs,
     bool? autoBgSubtitles,
     bool? autoPlayNextEpisode,
@@ -364,6 +367,7 @@ class AppSettings {
       subColorPreset: subColorPreset ?? this.subColorPreset,
       subFontPreset: subFontPreset ?? this.subFontPreset,
       subBgPreset: subBgPreset ?? this.subBgPreset,
+      subBottomOffset: subBottomOffset ?? this.subBottomOffset,
       preferCzSubs: preferCzSubs ?? this.preferCzSubs,
       autoBgSubtitles: autoBgSubtitles ?? this.autoBgSubtitles,
       autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
@@ -403,6 +407,7 @@ class AppSettings {
         'sub_color_preset': subColorPreset,
         'sub_font_preset': subFontPreset,
         'sub_bg_preset': subBgPreset,
+        'sub_bottom_offset': subBottomOffset,
         'prefer_cz_subs': preferCzSubs,
         'auto_bg_subtitles': autoBgSubtitles,
         'auto_play_next_episode': autoPlayNextEpisode,
@@ -419,6 +424,8 @@ class AppSettings {
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     int parseInt(dynamic v, int def) =>
         v is int ? v : int.tryParse(v?.toString() ?? '') ?? def;
+    double parseDouble(dynamic v, double def) =>
+        v is num ? v.toDouble() : double.tryParse(v?.toString() ?? '') ?? def;
     bool parseBool(dynamic v, bool def) {
       if (v is bool) return v;
       if (v == null) return def;
@@ -458,6 +465,8 @@ class AppSettings {
       subColorPreset: parseInt(json['sub_color_preset'], defColor),
       subFontPreset: parseInt(json['sub_font_preset'], 0),
       subBgPreset: parseInt(json['sub_bg_preset'], defBg),
+      subBottomOffset:
+          parseDouble(json['sub_bottom_offset'], 28.0).clamp(10.0, 140.0),
       preferCzSubs: parseBool(json['prefer_cz_subs'], true),
       autoBgSubtitles: parseBool(json['auto_bg_subtitles'], true),
       autoPlayNextEpisode: parseBool(json['auto_play_next_episode'], true),

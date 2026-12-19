@@ -114,8 +114,6 @@ public final class MetalPlayView: UIView, VideoOutput {
     }
 
     private func updateDisplayLinkRate() {
-        // U 24fps filmů držíme CADisplayLink na 48–60 Hz (min 2× FPS), aby nedocházelo k
-        // beat-frequency zásekům s videoClockSync. Prázdné ticky v draw() nic nevykreslují.
         let targetRate = min(max(ceil(fps * 2.0), 48.0), 60.0)
         if KSOptions.preferredFrame {
             if #available(iOS 15.0, tvOS 15.0, macOS 14.0, *) {
@@ -276,12 +274,11 @@ extension MetalPlayView {
                 if let dar = options.customizeDar(sar: sar, par: par) {
                     cvBuffer.aspectRatio = CGSize(width: dar.width, height: dar.height * par.width / par.height)
                 }
-                if isPipSubtitleEnabled,
-                   let subtitleText = pipSubtitleProvider?(cmtime),
-                   !subtitleText.isEmpty,
-                   let composited = subtitleCompositor.composite(text: subtitleText, onto: cvBuffer)
-                {
-                    cvBuffer = composited
+                if isPipSubtitleEnabled {
+                    let subtitleText = pipSubtitleProvider?(cmtime) ?? ""
+                    if let composited = subtitleCompositor.composite(text: subtitleText, onto: cvBuffer) {
+                        cvBuffer = composited
+                    }
                 }
                 checkFormatDescription(pixelBuffer: cvBuffer)
                 set(pixelBuffer: cvBuffer, time: cmtime)
@@ -318,11 +315,6 @@ extension MetalPlayView {
             if pixelBuffer.matche(formatDescription: current) {
                 return
             }
-            let currentDims = CMVideoFormatDescriptionGetDimensions(current)
-            let sizeChanged = Int(currentDims.width) != pixelBuffer.width || Int(currentDims.height) != pixelBuffer.height
-            if sizeChanged {
-                displayView.displayLayer.flush()
-            }
             formatDescription = pixelBuffer.formatDescription
         } else {
             formatDescription = pixelBuffer.formatDescription
@@ -357,9 +349,22 @@ private final class PipSubtitleCompositor {
     }
 
     func composite(text: String, onto sourceBuffer: CVPixelBuffer) -> CVPixelBuffer? {
-        let width = CVPixelBufferGetWidth(sourceBuffer)
-        let height = CVPixelBufferGetHeight(sourceBuffer)
-        guard width > 0, height > 0 else { return nil }
+        let srcWidth = CVPixelBufferGetWidth(sourceBuffer)
+        let srcHeight = CVPixelBufferGetHeight(sourceBuffer)
+        guard srcWidth > 0, srcHeight > 0 else { return nil }
+
+        // V PiP omezíme rozlišení kompozice na max 1920px šířky (plynulé FPS bez zbytečného zatížení GPU),
+        // a zároveň projdou stejným pool/formatDescription všechny snímky (s titulkem i bez něj) → nulové černé probliky.
+        let targetWidth: Int
+        let targetHeight: Int
+        if srcWidth > 1920 {
+            let scale = 1920.0 / CGFloat(srcWidth)
+            targetWidth = 1920
+            targetHeight = max(2, Int((CGFloat(srcHeight) * scale).rounded()) & ~1)
+        } else {
+            targetWidth = srcWidth
+            targetHeight = srcHeight
+        }
 
         let srcFormat = CVPixelBufferGetPixelFormatType(sourceBuffer)
         let is10Bit: Bool
@@ -378,7 +383,7 @@ private final class PipSubtitleCompositor {
             is10Bit = false
         }
 
-        ensurePool(width: width, height: height, pixelFormat: targetFormat)
+        ensurePool(width: targetWidth, height: targetHeight, pixelFormat: targetFormat)
         guard let pool else { return nil }
 
         var outputBuffer: CVPixelBuffer?
@@ -389,11 +394,24 @@ private final class PipSubtitleCompositor {
 
         CVBufferPropagateAttachments(sourceBuffer, dstBuffer)
 
-        let subtitleImage = renderSubtitleCIImage(text: text, width: width, height: height)
-        guard let subtitleImage else { return nil }
+        var baseImage = CIImage(cvPixelBuffer: sourceBuffer)
+        if targetWidth != srcWidth || targetHeight != srcHeight {
+            baseImage = baseImage.transformed(
+                by: CGAffineTransform(
+                    scaleX: CGFloat(targetWidth) / CGFloat(srcWidth),
+                    y: CGFloat(targetHeight) / CGFloat(srcHeight)
+                )
+            )
+            CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCleanApertureKey)
+        }
 
-        let baseImage = CIImage(cvPixelBuffer: sourceBuffer)
-        let composited = subtitleImage.composited(over: baseImage)
+        let outputImage: CIImage
+        if !text.isEmpty, let subtitleImage = renderSubtitleCIImage(text: text, width: targetWidth, height: targetHeight) {
+            outputImage = subtitleImage.composited(over: baseImage)
+        } else {
+            outputImage = baseImage
+        }
+
         let targetColorSpace = sourceBuffer.colorspace
             ?? KSOptions.colorSpace(ycbcrMatrix: sourceBuffer.yCbCrMatrix, transferFunction: sourceBuffer.transferFunction)
             ?? CGColorSpace(name: is10Bit ? CGColorSpace.itur_2020 : CGColorSpace.itur_709)
@@ -401,9 +419,9 @@ private final class PipSubtitleCompositor {
 
         let activeContext = is10Bit ? ciContext10Bit : ciContext8Bit
         activeContext.render(
-            composited,
+            outputImage,
             to: dstBuffer,
-            bounds: CGRect(x: 0, y: 0, width: width, height: height),
+            bounds: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
             colorSpace: targetColorSpace
         )
 
@@ -411,6 +429,9 @@ private final class PipSubtitleCompositor {
             CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCGColorSpaceKey)
         }
         CVBufferPropagateAttachments(sourceBuffer, dstBuffer)
+        if targetWidth != srcWidth || targetHeight != srcHeight {
+            CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCleanApertureKey)
+        }
 
         return dstBuffer
     }
@@ -446,23 +467,22 @@ private final class PipSubtitleCompositor {
             return cachedSubtitleImage
         }
 
-        let fontSize = max(24.0, CGFloat(height) * 0.044)
+        let fontSize = max(22.0, CGFloat(height) * 0.045)
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .center
         paragraphStyle.lineBreakMode = .byWordWrapping
 
         let shadow = NSShadow()
-        shadow.shadowColor = UIColor.black.withAlphaComponent(0.95)
-        shadow.shadowOffset = CGSize(width: 0, height: 2)
-        shadow.shadowBlurRadius = max(4.0, fontSize * 0.14)
+        shadow.shadowColor = UIColor.black.withAlphaComponent(0.90)
+        shadow.shadowOffset = CGSize(width: 0, height: 1.5)
+        shadow.shadowBlurRadius = max(3.0, fontSize * 0.10)
 
+        // Bez .strokeWidth/.strokeColor – tenké části bílých písmen zůstávají čistě bílé bez začernění
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
             .foregroundColor: UIColor.white,
             .paragraphStyle: paragraphStyle,
             .shadow: shadow,
-            .strokeColor: UIColor.black.withAlphaComponent(0.85),
-            .strokeWidth: -2.0,
         ]
         let attrStr = NSAttributedString(string: text, attributes: attributes)
         let maxTextWidth = CGFloat(width) * 0.88
@@ -472,24 +492,31 @@ private final class PipSubtitleCompositor {
             context: nil
         )
         let padX = fontSize * 0.55
-        let padY = fontSize * 0.25
+        let padY = fontSize * 0.30
         let boxWidth = ceil(bounding.width + padX * 2)
-        let boxHeight = ceil(bounding.height + padY * 2)
+        let boxHeight = ceil(bounding.height + padY * 2 + 4)
         let bottomMargin = CGFloat(height) * 0.06
         let originX = (CGFloat(width) - boxWidth) * 0.5
         let boxSize = CGSize(width: boxWidth, height: boxHeight)
 
-        let format = UIGraphicsImageRendererFormat.default()
+        let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = false
+        if #available(iOS 12.0, *) {
+            format.preferredRange = .standard
+        }
         let renderer = UIGraphicsImageRenderer(size: boxSize, format: format)
-        let uiImage = renderer.image { ctx in
+        let uiImage = renderer.image { _ in
             let bgRect = CGRect(origin: .zero, size: boxSize)
-            UIColor.black.withAlphaComponent(0.55).setFill()
+            UIColor.black.withAlphaComponent(0.62).setFill()
             UIBezierPath(roundedRect: bgRect, cornerRadius: fontSize * 0.28).fill()
-            let textRect = CGRect(x: padX, y: padY, width: bounding.width, height: bounding.height)
+            let textRect = CGRect(
+                x: padX,
+                y: padY,
+                width: ceil(bounding.width),
+                height: ceil(bounding.height) + 4
+            )
             attrStr.draw(in: textRect)
-            _ = ctx
         }
         guard let cgImage = uiImage.cgImage else { return nil }
         let ciImage = CIImage(cgImage: cgImage).transformed(
