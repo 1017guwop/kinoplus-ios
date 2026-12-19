@@ -266,120 +266,158 @@ class _SearchScreenState extends State<SearchScreen> {
     final appState = AppStateScope.of(context);
     final mq = MediaQuery.of(context);
     final isLandscape = mq.size.width > mq.size.height;
+    final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
+    final headerHeight = topPad + 114.0;
     final posterCols = isLandscape ? 5 : 3;
     final hasResults =
         _mediaResults.isNotEmpty || _peopleResults.isNotEmpty;
 
     return CupertinoPageScaffold(
       backgroundColor: const Color(0xFF000000),
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: CupertinoSearchTextField(
-                      controller: _ctrl,
-                      placeholder: 'Hledat filmy, seriály, herce...',
-                      placeholderStyle: const TextStyle(
-                        color: Color(0xFF8E8E93),
-                        fontSize: 15,
-                      ),
-                      style: const TextStyle(
-                        color: Color(0xFFFFFFFF),
-                        fontSize: 15,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                      backgroundColor: const Color(0xFF141418),
-                      itemColor: const Color(0xFF8E8E93),
-                      onChanged: _onQueryChanged,
-                      onSubmitted: (_) {
-                        _debounce?.cancel();
-                        _runSearch(append: false, recordHistory: true);
-                      },
-                    ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: _buildBody(
+              appState,
+              hasResults,
+              posterCols,
+              headerHeight,
+              bottomPad,
+            ),
+          ),
+          // Plynulý horní přechod pod vyhledávacím polem a stavovým řádkem
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: Container(
+                height: headerHeight + 16.0,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0xFF000000),
+                      Color(0xE8000000),
+                      Color(0x99000000),
+                      Color(0x00000000),
+                    ],
+                    stops: [0.0, 0.54, 0.82, 1.0],
                   ),
-                  const SizedBox(width: 10),
-                  const ProfileHeaderActions(),
-                ],
+                ),
               ),
             ),
-            if (_activeGenre != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: GestureDetector(
-                  onTap: () {
-                    AppHaptics.light();
-                    setState(() {
-                      _activeGenre = null;
-                      _mediaResults = [];
-                    });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE50914),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          CupertinoIcons.chevron_back,
-                          color: Color(0xFFFFFFFF),
-                          size: 15,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _activeGenre!.name,
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16, topPad + 12.0, 16, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoSearchTextField(
+                          controller: _ctrl,
+                          placeholder: 'Hledat filmy, seriály, herce...',
+                          placeholderStyle: const TextStyle(
+                            color: Color(0xFF8E8E93),
+                            fontSize: 15,
+                          ),
                           style: const TextStyle(
                             color: Color(0xFFFFFFFF),
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                            decoration: TextDecoration.none,
+                            fontSize: 15,
                           ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          backgroundColor: const Color(0xE614141A),
+                          itemColor: const Color(0xFF8E8E93),
+                          onChanged: _onQueryChanged,
+                          onSubmitted: (_) {
+                            _debounce?.cancel();
+                            _runSearch(append: false, recordHistory: true);
+                          },
                         ),
+                      ),
+                      const SizedBox(width: 10),
+                      const ProfileHeaderActions(),
+                    ],
+                  ),
+                ),
+                if (_activeGenre != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: GestureDetector(
+                      onTap: () {
+                        AppHaptics.light();
+                        setState(() {
+                          _activeGenre = null;
+                          _mediaResults = [];
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE50914),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              CupertinoIcons.chevron_back,
+                              color: Color(0xFFFFFFFF),
+                              size: 15,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _activeGenre!.name,
+                              style: const TextStyle(
+                                color: Color(0xFFFFFFFF),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SizedBox(
+                    height: 35,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        _modePill('multi', 'Vše'),
+                        const SizedBox(width: 8),
+                        _modePill('movie', 'Filmy'),
+                        const SizedBox(width: 8),
+                        _modePill('tv', 'Seriály'),
+                        const SizedBox(width: 8),
+                        _modePill('person', 'Herci a tvůrci'),
                       ],
                     ),
                   ),
-                ),
-              )
-            else
-              SizedBox(
-                height: 35,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    _modePill('multi', 'Vše'),
-                    const SizedBox(width: 8),
-                    _modePill('movie', 'Filmy'),
-                    const SizedBox(width: 8),
-                    _modePill('tv', 'Seriály'),
-                    const SizedBox(width: 8),
-                    _modePill('person', 'Herci a tvůrci'),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 10),
-            Expanded(
-              child: _buildBody(appState, hasResults, posterCols, bottomPad),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -401,15 +439,16 @@ class _SearchScreenState extends State<SearchScreen> {
     AppState appState,
     bool hasResults,
     int posterCols,
+    double headerHeight,
     double bottomPad,
   ) {
     final gridBottomPad =
-        ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
+        ((bottomPad > 0.0 ? bottomPad : 12.0) + 92.0).toDouble();
 
     if (_loading && !hasResults) {
       return GridView.builder(
         physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
+        padding: EdgeInsets.fromLTRB(16, headerHeight + 8, 16, gridBottomPad),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: posterCols,
           childAspectRatio: 2.0 / 3.0,
@@ -424,7 +463,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (_error != null && !hasResults) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.fromLTRB(24, headerHeight, 24, gridBottomPad),
           child: Text(
             _error!,
             textAlign: TextAlign.center,
@@ -439,13 +478,17 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     if (!hasResults && _ctrl.text.trim().isEmpty && _activeGenre == null) {
-      return _buildModernDiscoverySections(appState, gridBottomPad);
+      return _buildModernDiscoverySections(
+        appState,
+        headerHeight,
+        gridBottomPad,
+      );
     }
 
     if (_mode == 'person') {
       return GridView.builder(
         physics: const BouncingScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
+        padding: EdgeInsets.fromLTRB(16, headerHeight + 8, 16, gridBottomPad),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: posterCols,
           childAspectRatio: 0.72,
@@ -514,7 +557,7 @@ class _SearchScreenState extends State<SearchScreen> {
     return GridView.builder(
       controller: _scroll,
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
+      padding: EdgeInsets.fromLTRB(16, headerHeight + 8, 16, gridBottomPad),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: posterCols,
         childAspectRatio: 2.0 / 3.0,
@@ -552,13 +595,14 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _buildModernDiscoverySections(
     AppState appState,
+    double headerHeight,
     double gridBottomPad,
   ) {
     final trending = appState.trending;
 
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(16, 4, 16, gridBottomPad),
+      padding: EdgeInsets.fromLTRB(16, headerHeight + 8, 16, gridBottomPad),
       children: [
         if (appState.searchHistory.isNotEmpty) ...[
           Row(

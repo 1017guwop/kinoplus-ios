@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../screens/settings_screen.dart';
@@ -7,19 +8,18 @@ import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
 import 'liquid_glass.dart';
 
-/// Znovupoužitelný widget pro pravý horní roh na všech 4 hlavních záložkách.
-/// Zobrazuje kulaté Liquid Glass tlačítko s nativní iOS ikonou panáčka (38 × 38 px)
-/// a kulaté Liquid Glass ozubené kolečko (38 × 38 px).
+/// Znovupoužitelný widget pro pravý horní roh na všech 4 hlavních záložkách
+/// + Oneplay přepínač profilů.
 class ProfileHeaderActions extends StatelessWidget {
   const ProfileHeaderActions({super.key});
 
   static const List<List<Color>> _avatarGradients = [
-    [Color(0xFFE50914), Color(0xFF8B0000)],
-    [Color(0xFF0A84FF), Color(0xFF0040A8)],
-    [Color(0xFF30D158), Color(0xFF106B26)],
-    [Color(0xFFFF9F0A), Color(0xFF9C4B00)],
-    [Color(0xFFBF5AF2), Color(0xFF5A1880)],
-    [Color(0xFFFF375F), Color(0xFF8F0D2D)],
+    [Color(0xFF1A2A6C), Color(0xFF0A0F2C)],
+    [Color(0xFFE50914), Color(0xFF6B0000)],
+    [Color(0xFF0A84FF), Color(0xFF003B99)],
+    [Color(0xFF1D976C), Color(0xFF0D4D37)],
+    [Color(0xFFFF9F0A), Color(0xFF8C4300)],
+    [Color(0xFF8E2DE2), Color(0xFF3E0F6B)],
   ];
 
   static List<Color> gradientForIndex(int idx) =>
@@ -43,7 +43,7 @@ class ProfileHeaderActions extends StatelessWidget {
     required UserProfile profile,
     double size = 38,
     double fontSize = 14,
-    double borderRadius = 999,
+    double borderRadius = 16,
     bool showActiveBorder = false,
   }) {
     final hasPhoto = profile.avatarPath != null &&
@@ -53,39 +53,36 @@ class ProfileHeaderActions extends StatelessWidget {
     final colors = gradientForIndex(profile.colorIndex);
     final initials = extractInitials(profile.name);
 
-    Widget inner;
-    if (hasPhoto) {
-      inner = Image.file(
-        File(profile.avatarPath!),
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-      );
-    } else {
-      inner = Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(borderRadius),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: colors,
-          ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          initials,
-          style: TextStyle(
-            color: const Color(0xFFFFFFFF),
-            fontSize: fontSize,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.3,
-            decoration: TextDecoration.none,
-          ),
-        ),
-      );
-    }
+    final Widget inner = hasPhoto
+        ? Image.file(
+            File(profile.avatarPath!),
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+          )
+        : Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(borderRadius),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: colors,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              initials,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: fontSize,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          );
 
     return Container(
       width: size,
@@ -94,17 +91,26 @@ class ProfileHeaderActions extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
           color: showActiveBorder
-              ? const Color(0xFFFFFFFF)
-              : const Color(0x24FFFFFF),
-          width: showActiveBorder ? 2.0 : 0.8,
+              ? Colors.white
+              : const Color(0x26FFFFFF),
+          width: showActiveBorder ? 2.2 : 0.8,
         ),
+        boxShadow: showActiveBorder
+            ? [
+                BoxShadow(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                ),
+              ]
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: inner,
     );
   }
 
-  static Future<void> _promptPinAndSwitch(
+  static Future<void> promptPinAndSwitch(
     BuildContext context,
     AppState appState,
     UserProfile profile,
@@ -128,15 +134,12 @@ class ProfileHeaderActions extends StatelessWidget {
             maxLength: 6,
             keyboardType: TextInputType.number,
             placeholder: 'Zadejte PIN',
-            placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
-            style: const TextStyle(
-              color: Color(0xFFFFFFFF),
-              letterSpacing: 4,
-            ),
+            placeholderStyle: const TextStyle(color: Color(0xFF8E8E9E)),
+            style: const TextStyle(color: Colors.white, letterSpacing: 4),
             textAlign: TextAlign.center,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             decoration: BoxDecoration(
-              color: const Color(0xFF1C1C22),
+              color: const Color(0xFF1A1A2D),
               borderRadius: BorderRadius.circular(8),
             ),
           ),
@@ -175,81 +178,206 @@ class ProfileHeaderActions extends StatelessWidget {
     AppHaptics.light();
     final appState = AppStateScope.of(context);
 
-    showCupertinoModalPopup<void>(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        title: const Text('Přepnout profil'),
-        message: const Text(
-          'Každý profil má vlastní Trakt.tv účet, Rozkoukané i seznamy.',
-        ),
-        actions: [
-          ...appState.profiles.map((p) {
-            final isActive = p.id == appState.activeProfile.id;
-            return CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                if (!isActive) {
-                  _promptPinAndSwitch(context, appState, p);
-                }
-              },
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+      backgroundColor: const Color(0xFF0A0A1B),
+      barrierColor: Colors.black.withValues(alpha: 0.68),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              const Text(
+                'Kdo se dívá?',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Každý profil má vlastní Rozkoukané, seznam i Trakt.tv.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFF8E8E9E),
+                  fontSize: 12.5,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+              const SizedBox(height: 22),
+              Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                alignment: WrapAlignment.center,
                 children: [
-                  buildAvatarWidget(
-                    profile: p,
-                    size: 28,
-                    fontSize: 11,
-                    borderRadius: 999,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    p.name,
-                    style: TextStyle(
-                      color: isActive
-                          ? const Color(0xFF0A84FF)
-                          : const Color(0xFFFFFFFF),
-                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                  for (final p in appState.profiles)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        if (p.id != appState.activeProfile.id) {
+                          promptPinAndSwitch(context, appState, p);
+                        }
+                      },
+                      child: SizedBox(
+                        width: 78,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                buildAvatarWidget(
+                                  profile: p,
+                                  size: 72,
+                                  fontSize: 24,
+                                  borderRadius: 16,
+                                  showActiveBorder:
+                                      p.id == appState.activeProfile.id,
+                                ),
+                                if (p.hasPin)
+                                  Positioned(
+                                    right: -3,
+                                    bottom: -3,
+                                    child: Container(
+                                      width: 22,
+                                      height: 22,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF17172A),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: const Color(0x33FFFFFF),
+                                          width: 0.8,
+                                        ),
+                                      ),
+                                      child: const Icon(
+                                        CupertinoIcons.lock,
+                                        color: Colors.white,
+                                        size: 11,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: p.id == appState.activeProfile.id
+                                    ? Colors.white
+                                    : const Color(0xFF9A9AAE),
+                                fontSize: 13,
+                                fontWeight: p.id == appState.activeProfile.id
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      Navigator.of(context).push(
+                        CupertinoPageRoute<void>(
+                          builder: (_) => const NewProfileScreen(),
+                        ),
+                      );
+                    },
+                    child: SizedBox(
+                      width: 78,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 72,
+                            height: 72,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF17172A),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0x1FFFFFFF),
+                                width: 0.8,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              CupertinoIcons.plus,
+                              color: Color(0xFFB5B5C7),
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Přidat profil',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF9A9AAE),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              decoration: TextDecoration.none,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  if (p.hasPin) ...[
-                    const SizedBox(width: 6),
-                    const Icon(
-                      CupertinoIcons.lock,
-                      color: Color(0xFF8E8E93),
-                      size: 13,
-                    ),
-                  ],
-                  if (isActive) ...[
-                    const SizedBox(width: 8),
-                    const Icon(
-                      CupertinoIcons.checkmark_alt,
-                      color: Color(0xFF0A84FF),
-                      size: 18,
-                    ),
-                  ],
                 ],
               ),
-            );
-          }),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              showManageProfilesModal(context);
-            },
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(CupertinoIcons.slider_horizontal_3, size: 18),
-                SizedBox(width: 8),
-                Text('Spravovat profily & fotky'),
-              ],
-            ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  borderRadius: BorderRadius.circular(14),
+                  color: const Color(0xFF1A1A2F),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      CupertinoPageRoute<void>(
+                        builder: (_) =>
+                            const SettingsScreen(initialManageMode: true),
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    'Spravovat profily',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          isDefaultAction: true,
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Zavřít'),
         ),
       ),
     );
@@ -260,7 +388,7 @@ class ProfileHeaderActions extends StatelessWidget {
     await Navigator.of(context).push(
       CupertinoPageRoute<void>(
         fullscreenDialog: true,
-        builder: (_) => const ManageProfilesScreen(),
+        builder: (_) => const SettingsScreen(initialManageMode: true),
       ),
     );
   }
@@ -270,21 +398,17 @@ class ProfileHeaderActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 1. Kulaté Liquid Glass tlačítko s nativní iOS ikonou panáčka (38 × 38 px)
         LiquidGlassIconButton(
           icon: CupertinoIcons.person_fill,
           size: 38,
           iconSize: 18,
-          shareBackdrop: true,
           onTap: () => showSwitchProfilesSheet(context),
         ),
         const SizedBox(width: 10),
-        // 2. Kulaté Liquid Glass ozubené kolečko (38 × 38 px)
         LiquidGlassIconButton(
           icon: CupertinoIcons.gear_alt_fill,
           size: 38,
           iconSize: 18,
-          shareBackdrop: true,
           onTap: () {
             Navigator.of(context).push(
               CupertinoPageRoute<void>(

@@ -249,7 +249,7 @@ class _HomeScreenState extends State<HomeScreen> {
           else
             _buildFilteredBody(appState, topPad, bottomPad),
 
-          // Trvalé jemné ztmavení pod stavovým řádkem (hodiny / Dynamic Island) při odscrollování
+          // Čistší horní clona pod stavovým řádkem, aby text sekcí neprolínal hodiny při skryté horní liště
           Positioned(
             top: 0,
             left: 0,
@@ -259,17 +259,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 opacity: _headerVisible ? 0.0 : 1.0,
                 duration: const Duration(milliseconds: 200),
                 child: Container(
-                  height: topPad + 18.0,
+                  height: topPad + 28.0,
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Color(0xE6000000),
-                        Color(0x88000000),
+                        Color(0xFF000000),
+                        Color(0xEE000000),
+                        Color(0x99000000),
                         Color(0x00000000),
                       ],
-                      stops: [0.0, 0.58, 1.0],
+                      stops: [0.0, 0.45, 0.72, 1.0],
                     ),
                   ),
                 ),
@@ -285,17 +286,17 @@ class _HomeScreenState extends State<HomeScreen> {
             right: 0,
             child: IgnorePointer(
               child: Container(
-                height: headerHeight + 14.0,
+                height: headerHeight + 18.0,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0x9E000000),
-                      Color(0x40000000),
+                      Color(0xCC000000),
+                      Color(0x66000000),
                       Color(0x00000000),
                     ],
-                    stops: [0.0, 0.55, 1.0],
+                    stops: [0.0, 0.58, 1.0],
                   ),
                 ),
               ),
@@ -327,7 +328,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           icon: CupertinoIcons.chevron_back,
                           label: _filterTitle(_activeFilter),
                           iconSize: 16,
-                          shareBackdrop: true,
                           onTap: () => _selectFilter(null),
                         ),
                       const ProfileHeaderActions(),
@@ -344,35 +344,30 @@ class _HomeScreenState extends State<HomeScreen> {
                         LiquidGlassPill(
                           label: 'Filmy',
                           active: _activeFilter == 'movies',
-                          shareBackdrop: true,
                           onTap: () => _selectFilter('movies'),
                         ),
                         const SizedBox(width: 8),
                         LiquidGlassPill(
                           label: 'Seriály',
                           active: _activeFilter == 'tv',
-                          shareBackdrop: true,
                           onTap: () => _selectFilter('tv'),
                         ),
                         const SizedBox(width: 8),
                         LiquidGlassPill(
                           label: 'Novinky dabované',
                           active: _activeFilter == 'dubbed',
-                          shareBackdrop: true,
                           onTap: () => _selectFilter('dubbed'),
                         ),
                         const SizedBox(width: 8),
                         LiquidGlassPill(
                           label: 'ČSFD tipy',
                           active: _activeFilter == 'csfd',
-                          shareBackdrop: true,
                           onTap: () => _selectFilter('csfd'),
                         ),
                         const SizedBox(width: 8),
                         LiquidGlassPill(
                           label: 'Žánry',
                           active: _activeFilter == 'genres',
-                          shareBackdrop: true,
                           onTap: () => _selectFilter('genres'),
                         ),
                       ],
@@ -623,7 +618,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             )
           else
-            // Pokud chybí Hero banner, bezpečně odsadíme první sekci pod stavový řádek a horní lištu.
             SliverToBoxAdapter(
               child: SizedBox(height: topPad + 112.0),
             ),

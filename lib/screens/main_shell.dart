@@ -274,7 +274,7 @@ class _MainShellState extends State<MainShell> {
               ),
             ),
 
-          // Plovoucí LiquidTabBar bez ostrých bílých rámečků a s tmavou zapuštěnou kapkou
+          // Sdílený průhledný LiquidTabBar – `shareBackdrop: false` zaručí stejný blur a refrakci na všech 4 záložkách
           Positioned(
             left: 16,
             right: 16,
@@ -284,7 +284,7 @@ class _MainShellState extends State<MainShell> {
               selectedIndex: _tabIndex,
               onSelected: _switchTab,
               style: GlassStyle.clear,
-              shareBackdrop: true,
+              shareBackdrop: false,
               rim: false,
               edge: false,
               shadows: const [
@@ -299,7 +299,7 @@ class _MainShellState extends State<MainShell> {
                 tabExtent: double.infinity,
               ),
               lens: const LiquidTabBarLens(
-                tint: Color(0xCC0A0A0E),
+                tint: Color(0x990A0A0E),
                 specular: 0.0,
                 magnification: 1.15,
                 liftedExtent: 1.15,
@@ -307,8 +307,7 @@ class _MainShellState extends State<MainShell> {
               motion: LiquidTabBarMotion.standard,
               onTick: (_) => AppHaptics.light(),
               tabBuilder: (context, index, active) {
-                final color =
-                    active ? Colors.white : const Color(0xFF8E8E93);
+                final color = active ? Colors.white : const Color(0xFF9A9AA2);
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,

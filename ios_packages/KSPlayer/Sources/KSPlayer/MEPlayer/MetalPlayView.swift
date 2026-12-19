@@ -221,9 +221,10 @@ public final class MetalPlayView: UIView, VideoOutput {
     private func restartBackgroundTimer() {
         stopBackgroundTimer()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        let clampedFps = Double(max(min(fps, 60), 24))
-        let intervalNs = Int(1_000_000_000.0 / clampedFps)
-        timer.schedule(deadline: .now(), repeating: .nanoseconds(intervalNs), leeway: .milliseconds(2))
+        // Dotazujeme v 2x FPS (48–60 Hz) kvůli přesnému trefení časového okna bez mikro-záseků; prázdný tick nic nekreslí.
+        let pollRate = Double(min(max(fps * 2.0, 48.0), 60.0))
+        let intervalNs = Int(1_000_000_000.0 / pollRate)
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(intervalNs), leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
             guard let self, self.isPlayingState, self.isInBackground else { return }
             self.draw(force: false)
@@ -240,6 +241,7 @@ public final class MetalPlayView: UIView, VideoOutput {
 
 extension MetalPlayView {
     @objc private func renderFrame() {
+        guard !isInBackground else { return }
         draw(force: false)
     }
 
@@ -304,11 +306,18 @@ extension MetalPlayView {
     }
 
     private func checkFormatDescription(pixelBuffer: PixelBufferProtocol) {
-        if formatDescription == nil || !pixelBuffer.matche(formatDescription: formatDescription!) {
-            if formatDescription != nil {
-                // Pouze flushneme stávající layer bez jeho odstranění, aby zůstal zachován aktivní AVPictureInPictureController
+        if let current = formatDescription {
+            if pixelBuffer.matche(formatDescription: current) {
+                return
+            }
+            let currentDims = CMVideoFormatDescriptionGetDimensions(current)
+            let sizeChanged = Int(currentDims.width) != pixelBuffer.width || Int(currentDims.height) != pixelBuffer.height
+            if sizeChanged {
+                // Flush jen při skutečné změně rozlišení, jinak by při objevení/zmizení titulků v PiP problikla černá obrazovka.
                 displayView.displayLayer.flush()
             }
+            formatDescription = pixelBuffer.formatDescription
+        } else {
             formatDescription = pixelBuffer.formatDescription
         }
     }
@@ -320,7 +329,8 @@ extension MetalPlayView {
 }
 
 private final class PipSubtitleCompositor {
-    private let ciContext: CIContext
+    private let ciContext8Bit: CIContext
+    private let ciContext10Bit: CIContext
     private var pool: CVPixelBufferPool?
     private var poolWidth = 0
     private var poolHeight = 0
@@ -329,7 +339,11 @@ private final class PipSubtitleCompositor {
     private var cachedSubtitleImage: CIImage?
 
     init() {
-        ciContext = CIContext(mtlDevice: MetalRender.device, options: [
+        ciContext8Bit = CIContext(mtlDevice: MetalRender.device, options: [
+            .workingFormat: CIFormat.RGBA8,
+            .cacheIntermediates: false,
+        ])
+        ciContext10Bit = CIContext(mtlDevice: MetalRender.device, options: [
             .workingFormat: CIFormat.RGBAh,
             .cacheIntermediates: false,
         ])
@@ -341,16 +355,20 @@ private final class PipSubtitleCompositor {
         guard width > 0, height > 0 else { return nil }
 
         let srcFormat = CVPixelBufferGetPixelFormatType(sourceBuffer)
+        let is10Bit: Bool
         let targetFormat: OSType
         switch srcFormat {
         case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
              kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
             targetFormat = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            is10Bit = true
         case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
              kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
             targetFormat = srcFormat
+            is10Bit = false
         default:
             targetFormat = kCVPixelFormatType_32BGRA
+            is10Bit = false
         }
 
         ensurePool(width: width, height: height, pixelFormat: targetFormat)
@@ -370,15 +388,23 @@ private final class PipSubtitleCompositor {
         let baseImage = CIImage(cvPixelBuffer: sourceBuffer)
         let composited = subtitleImage.composited(over: baseImage)
         let targetColorSpace = sourceBuffer.colorspace
-            ?? CGColorSpace(name: CGColorSpace.itur_2020)
+            ?? KSOptions.colorSpace(ycbcrMatrix: sourceBuffer.yCbCrMatrix, transferFunction: sourceBuffer.transferFunction)
+            ?? CGColorSpace(name: is10Bit ? CGColorSpace.itur_2020 : CGColorSpace.itur_709)
             ?? CGColorSpaceCreateDeviceRGB()
 
-        ciContext.render(
+        let activeContext = is10Bit ? ciContext10Bit : ciContext8Bit
+        activeContext.render(
             composited,
             to: dstBuffer,
             bounds: CGRect(x: 0, y: 0, width: width, height: height),
             colorSpace: targetColorSpace
         )
+
+        if CVBufferGetAttachment(sourceBuffer, kCVImageBufferCGColorSpaceKey, nil) == nil {
+            CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCGColorSpaceKey)
+        }
+        CVBufferPropagateAttachments(sourceBuffer, dstBuffer)
+
         return dstBuffer
     }
 
@@ -399,7 +425,7 @@ private final class PipSubtitleCompositor {
         var newPool: CVPixelBufferPool?
         CVPixelBufferPoolCreate(
             kCFAllocatorDefault,
-            [kCVPixelBufferPoolMinimumBufferCountKey: 4] as CFDictionary,
+            [kCVPixelBufferPoolMinimumBufferCountKey: 6] as CFDictionary,
             attrs as CFDictionary,
             &newPool
         )
@@ -582,7 +608,6 @@ class AVSampleBufferDisplayView: UIView {
                 displayLayer.enqueue(sampleBuffer)
             } else {
                 KSLog("[video] AVSampleBufferDisplayLayer not readyForMoreMediaData. video time \(time), controlTime \(displayLayer.timebase.time) ")
-                displayLayer.enqueue(sampleBuffer)
             }
             if #available(macOS 11.0, iOS 14, tvOS 14, *) {
                 if displayLayer.requiresFlushToResumeDecoding {

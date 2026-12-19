@@ -116,21 +116,29 @@ class AppState extends ChangeNotifier {
     unawaited(_hydrateMissingUserImages());
   }
 
-  Future<void> addProfile(String name, {int? colorIndex}) async {
+  Future<UserProfile> addProfile(
+    String name, {
+    int? colorIndex,
+    String pin = '',
+    bool switchTo = true,
+  }) async {
     final clean = name.trim();
-    if (clean.isEmpty) return;
     final id = 'prof_${DateTime.now().millisecondsSinceEpoch}';
     final nextColor = colorIndex ?? (profiles.length % 6);
     final newProfile = UserProfile(
       id: id,
-      name: clean,
+      name: clean.isNotEmpty ? clean : 'Profil ${profiles.length + 1}',
       colorIndex: nextColor,
+      pin: pin.trim(),
     );
     profiles = [...profiles, newProfile];
-    activeProfileId = id;
+    if (switchTo) {
+      activeProfileId = id;
+      await storage.saveActiveProfileId(id);
+    }
     await storage.saveProfiles(profiles);
-    await storage.saveActiveProfileId(id);
     notifyListeners();
+    return newProfile;
   }
 
   Future<void> renameProfile(String profileId, String newName) async {
@@ -530,6 +538,42 @@ class AppState extends ChangeNotifier {
     return added;
   }
 
+  Future<void> removeWatchlistKeys(Set<String> uniqueKeys) async {
+    if (uniqueKeys.isEmpty) return;
+    final targetId = activeProfile.id;
+    final toRemove = activeProfile.watchlist
+        .where((it) => uniqueKeys.contains(it.uniqueKey))
+        .toList();
+    if (toRemove.isEmpty) return;
+
+    final nextList = activeProfile.watchlist
+        .where((it) => !uniqueKeys.contains(it.uniqueKey))
+        .toList();
+    await _updateProfileById(targetId, (p) => p.copyWith(watchlist: nextList));
+
+    final sess = traktSession;
+    if (sess != null) {
+      unawaited(() async {
+        TraktSession? latest = sess;
+        for (final item in toRemove) {
+          final updated = await trakt.toggleWatchlist(
+            settings,
+            latest,
+            item,
+            add: false,
+          );
+          if (updated != null) latest = updated;
+        }
+        if (latest != null && latest != sess) {
+          await _updateProfileById(
+            targetId,
+            (p) => p.copyWith(traktSession: latest),
+          );
+        }
+      }());
+    }
+  }
+
   Future<bool> toggleFavorite(MediaItem item) async {
     final list = List<MediaItem>.from(favorites);
     final idx =
@@ -609,6 +653,16 @@ class AppState extends ChangeNotifier {
         history: next.take(60).toList(),
         watchedKeys: nextWatchedKeys,
         watchedEpisodes: nextWatchedEps,
+      ),
+    );
+  }
+
+  Future<void> removeHistoryKeys(Set<String> historyKeys) async {
+    if (historyKeys.isEmpty) return;
+    await _updateActiveProfile(
+      (p) => p.copyWith(
+        history:
+            p.history.where((h) => !historyKeys.contains(h.historyKey)).toList(),
       ),
     );
   }

@@ -1,91 +1,174 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
 import '../theme/netflix_theme.dart';
-import '../widgets/liquid_glass.dart';
 import '../widgets/profile_header_actions.dart';
 
 // ---------------------------------------------------------------------------
-// Sdílené Oneplay OLED Dark UI prvky pro všechny úrovně Nastavení
+// Sdílené Oneplay Midnight UI prvky (podle dodaných screenshotů)
 // ---------------------------------------------------------------------------
 
-class _SettingsUI {
-  static const Color cardBg = Color(0xFF17171F);
-  static const Color cardBgPressed = Color(0xFF20202A);
-  static const Color cardBorder = Color(0x1FFFFFFF);
+class _OneplayUI {
+  static const Color bgTop = Color(0xFF0A0A22);
+  static const Color bgBottom = Color(0xFF05050F);
+  static const Color cardBg = Color(0xFF131326);
+  static const Color cardBgPressed = Color(0xFF1D1D38);
+  static const Color cardBorder = Color(0x18FFFFFF);
+  static const Color secondaryBtnBg = Color(0xFF17172B);
+  static const Color yellow = Color(0xFFF6D418);
+  static const Color textMuted = Color(0xFF9393A8);
 
-  static Widget groupHeader(String title) {
+  static Widget scaffold({
+    required BuildContext context,
+    required String title,
+    required Widget child,
+    Widget? bottomBar,
+  }) {
+    final topPad = MediaQuery.of(context).padding.top;
+    return CupertinoPageScaffold(
+      backgroundColor: bgBottom,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [bgTop, bgBottom, bgBottom],
+            stops: [0.0, 0.35, 1.0],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(child: child),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: topPad + 64,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xF508081B),
+                        Color(0xC808081B),
+                        Color(0x0008081B),
+                      ],
+                      stops: [0.0, 0.65, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, 8),
+                child: SizedBox(
+                  height: 40,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: _roundBackButton(context),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 52),
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (bottomBar != null)
+              Positioned(left: 0, right: 0, bottom: 0, child: bottomBar),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _roundBackButton(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        AppHaptics.light();
+        Navigator.of(context).pop();
+      },
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: const Color(0xCC242438),
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0x22FFFFFF), width: 0.7),
+        ),
+        alignment: Alignment.center,
+        child: const Icon(
+          CupertinoIcons.chevron_back,
+          color: Colors.white,
+          size: 19,
+        ),
+      ),
+    );
+  }
+
+  static Widget sectionHeading(String title, {double top = 16}) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 10, top: 6),
+      padding: EdgeInsets.fromLTRB(2, top, 2, 12),
       child: Text(
         title,
         style: const TextStyle(
-          color: Color(0xFF8E8E93),
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.5,
+          color: Colors.white,
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.2,
           decoration: TextDecoration.none,
         ),
       ),
     );
   }
 
-  static CupertinoNavigationBar navBar(
-    BuildContext context,
-    String title, {
-    Widget? trailing,
-  }) {
-    return CupertinoNavigationBar(
-      backgroundColor: const Color(0xD9000000),
-      border: null,
-      middle: Text(
-        title,
-        style: const TextStyle(
-          color: Color(0xFFFFFFFF),
-          fontWeight: FontWeight.w700,
-          fontSize: 17,
-        ),
-      ),
-      leading: Padding(
-        padding: const EdgeInsets.only(left: 4),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          widthFactor: 1.0,
-          child: LiquidGlassIconButton(
-            icon: CupertinoIcons.chevron_back,
-            size: 34,
-            iconSize: 18,
-            onTap: () => Navigator.of(context).pop(),
-          ),
-        ),
-      ),
-      trailing: trailing,
-    );
-  }
-
-  static Widget primaryWhiteButton({
+  static Widget primaryYellowButton({
     required String label,
     required VoidCallback onTap,
   }) {
-    return _OneplayPressable(
+    return _Pressable(
       onTap: onTap,
       child: Container(
-        height: 50,
+        height: 52,
         width: double.infinity,
         decoration: BoxDecoration(
-          color: const Color(0xFFFFFFFF),
+          color: yellow,
           borderRadius: BorderRadius.circular(14),
         ),
         alignment: Alignment.center,
         child: Text(
           label,
           style: const TextStyle(
-            color: Color(0xFF000000),
-            fontSize: 15.5,
+            color: Color(0xFF0A0A12),
+            fontSize: 16,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.2,
             decoration: TextDecoration.none,
@@ -95,17 +178,46 @@ class _SettingsUI {
     );
   }
 
-  static Widget cardContainer({
+  static Widget secondaryDarkButton({
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return _Pressable(
+      onTap: onTap,
+      child: Container(
+        height: 52,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: secondaryBtnBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: cardBorder, width: 0.8),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            decoration: TextDecoration.none,
+          ),
+        ),
+      ),
+    );
+  }
+
+  static Widget card({
     required Widget child,
     EdgeInsetsGeometry padding =
-        const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
   }) {
     return Container(
       constraints: const BoxConstraints(minHeight: 62),
       decoration: BoxDecoration(
         color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.8),
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: cardBorder, width: 0.7),
       ),
       padding: padding,
       child: child,
@@ -117,17 +229,20 @@ class _SettingsUI {
     required String title,
     String? subtitle,
     required VoidCallback onTap,
-    Color iconColor = const Color(0xFFFFFFFF),
-    Color titleColor = const Color(0xFFFFFFFF),
+    Color iconColor = Colors.white,
+    Color titleColor = Colors.white,
     String? trailingText,
     bool showChevron = true,
   }) {
-    return _OneplayCardButton(
+    return _CardTap(
       onTap: onTap,
       child: Row(
         children: [
-          Icon(icon, color: iconColor, size: 23),
-          const SizedBox(width: 15),
+          SizedBox(
+            width: 28,
+            child: Center(child: Icon(icon, color: iconColor, size: 22)),
+          ),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -149,9 +264,8 @@ class _SettingsUI {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Color(0xFF8E8E93),
+                      color: textMuted,
                       fontSize: 12.5,
-                      fontWeight: FontWeight.w400,
                       decoration: TextDecoration.none,
                     ),
                   ),
@@ -164,8 +278,8 @@ class _SettingsUI {
             Text(
               trailingText,
               style: const TextStyle(
-                color: Color(0xFF8E8E93),
-                fontSize: 14,
+                color: textMuted,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w600,
                 decoration: TextDecoration.none,
               ),
@@ -175,7 +289,7 @@ class _SettingsUI {
             const SizedBox(width: 8),
             const Icon(
               CupertinoIcons.chevron_right,
-              color: Color(0xFF8E8E93),
+              color: Colors.white70,
               size: 16,
             ),
           ],
@@ -189,32 +303,53 @@ class _SettingsUI {
     required String valueText,
     required VoidCallback onTap,
     IconData? icon,
+    String? subtitle,
   }) {
-    return _OneplayCardButton(
+    return _CardTap(
       onTap: onTap,
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, color: const Color(0xFFFFFFFF), size: 23),
-            const SizedBox(width: 15),
+            SizedBox(
+              width: 28,
+              child: Center(child: Icon(icon, color: Colors.white, size: 22)),
+            ),
+            const SizedBox(width: 14),
           ],
           Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(
-                color: Color(0xFFFFFFFF),
-                fontSize: 15.5,
-                fontWeight: FontWeight.w600,
-                decoration: TextDecoration.none,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+                if (subtitle != null && subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: textMuted,
+                      fontSize: 12.5,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           const SizedBox(width: 8),
           Text(
             valueText,
             style: const TextStyle(
-              color: Color(0xFF8E8E93),
-              fontSize: 14,
+              color: textMuted,
+              fontSize: 13.5,
               fontWeight: FontWeight.w600,
               decoration: TextDecoration.none,
             ),
@@ -222,7 +357,7 @@ class _SettingsUI {
           const SizedBox(width: 6),
           const Icon(
             CupertinoIcons.chevron_right,
-            color: Color(0xFF8E8E93),
+            color: Colors.white70,
             size: 15,
           ),
         ],
@@ -237,13 +372,16 @@ class _SettingsUI {
     String? subtitle,
     IconData? icon,
   }) {
-    return cardContainer(
+    return card(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, color: const Color(0xFFFFFFFF), size: 23),
-            const SizedBox(width: 15),
+            SizedBox(
+              width: 28,
+              child: Center(child: Icon(icon, color: Colors.white, size: 22)),
+            ),
+            const SizedBox(width: 14),
           ],
           Expanded(
             child: Column(
@@ -253,7 +391,7 @@ class _SettingsUI {
                 Text(
                   title,
                   style: const TextStyle(
-                    color: Color(0xFFFFFFFF),
+                    color: Colors.white,
                     fontSize: 15.5,
                     fontWeight: FontWeight.w600,
                     decoration: TextDecoration.none,
@@ -264,8 +402,8 @@ class _SettingsUI {
                   Text(
                     subtitle,
                     style: const TextStyle(
-                      color: Color(0xFF8E8E93),
-                      fontSize: 12,
+                      color: textMuted,
+                      fontSize: 12.2,
                       decoration: TextDecoration.none,
                     ),
                   ),
@@ -277,6 +415,7 @@ class _SettingsUI {
           CupertinoSwitch(
             value: value,
             activeTrackColor: const Color(0xFF30D158),
+            inactiveTrackColor: const Color(0xFF34344A),
             onChanged: (v) {
               AppHaptics.selection();
               onChanged(v);
@@ -293,15 +432,16 @@ class _SettingsUI {
     required String placeholder,
     bool obscure = false,
     bool readOnly = false,
+    TextInputType? keyboardType,
     Widget? suffix,
   }) {
     return Container(
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: cardBorder, width: 0.8),
+        border: Border.all(color: cardBorder, width: 0.7),
       ),
-      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+      padding: const EdgeInsets.fromLTRB(16, 11, 12, 11),
       child: Row(
         children: [
           Expanded(
@@ -311,32 +451,31 @@ class _SettingsUI {
                 Text(
                   label,
                   style: const TextStyle(
-                    color: Color(0xFF8E8E93),
-                    fontSize: 11,
+                    color: textMuted,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                     decoration: TextDecoration.none,
                   ),
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 CupertinoTextField(
                   controller: controller,
                   obscureText: obscure,
                   readOnly: readOnly,
+                  keyboardType: keyboardType,
                   autocorrect: false,
                   enableSuggestions: false,
                   placeholder: placeholder,
                   placeholderStyle: const TextStyle(
-                    color: Color(0xFF636366),
+                    color: Color(0xFF66667D),
                     fontSize: 15,
                   ),
                   style: TextStyle(
-                    color: readOnly
-                        ? const Color(0x99FFFFFF)
-                        : const Color(0xFFFFFFFF),
+                    color: readOnly ? const Color(0x99FFFFFF) : Colors.white,
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                   ),
-                  cursorColor: const Color(0xFFFFFFFF),
+                  cursorColor: yellow,
                   padding: EdgeInsets.zero,
                   decoration: const BoxDecoration(),
                 ),
@@ -360,7 +499,7 @@ class _SettingsUI {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Icon(
           visible ? CupertinoIcons.eye_slash : CupertinoIcons.eye,
-          color: const Color(0xFF8E8E93),
+          color: textMuted,
           size: 20,
         ),
       ),
@@ -393,9 +532,7 @@ class _SettingsUI {
                 Text(
                   entry.value,
                   style: TextStyle(
-                    color: selected
-                        ? const Color(0xFF0A84FF)
-                        : const Color(0xFFFFFFFF),
+                    color: selected ? yellow : Colors.white,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     fontSize: 17,
                   ),
@@ -404,7 +541,7 @@ class _SettingsUI {
                   const SizedBox(width: 8),
                   const Icon(
                     CupertinoIcons.checkmark_alt,
-                    color: Color(0xFF0A84FF),
+                    color: yellow,
                     size: 18,
                   ),
                 ],
@@ -422,20 +559,16 @@ class _SettingsUI {
   }
 }
 
-class _OneplayPressable extends StatefulWidget {
+class _Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback onTap;
-
-  const _OneplayPressable({
-    required this.child,
-    required this.onTap,
-  });
+  const _Pressable({required this.child, required this.onTap});
 
   @override
-  State<_OneplayPressable> createState() => _OneplayPressableState();
+  State<_Pressable> createState() => _PressableState();
 }
 
-class _OneplayPressableState extends State<_OneplayPressable> {
+class _PressableState extends State<_Pressable> {
   bool _pressed = false;
 
   @override
@@ -451,7 +584,7 @@ class _OneplayPressableState extends State<_OneplayPressable> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.985 : 1.0,
-        duration: const Duration(milliseconds: 120),
+        duration: const Duration(milliseconds: 110),
         curve: Curves.easeOutCubic,
         child: widget.child,
       ),
@@ -459,20 +592,16 @@ class _OneplayPressableState extends State<_OneplayPressable> {
   }
 }
 
-class _OneplayCardButton extends StatefulWidget {
+class _CardTap extends StatefulWidget {
   final Widget child;
   final VoidCallback onTap;
-
-  const _OneplayCardButton({
-    required this.child,
-    required this.onTap,
-  });
+  const _CardTap({required this.child, required this.onTap});
 
   @override
-  State<_OneplayCardButton> createState() => _OneplayCardButtonState();
+  State<_CardTap> createState() => _CardTapState();
 }
 
-class _OneplayCardButtonState extends State<_OneplayCardButton> {
+class _CardTapState extends State<_CardTap> {
   bool _pressed = false;
 
   @override
@@ -488,17 +617,17 @@ class _OneplayCardButtonState extends State<_OneplayCardButton> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.985 : 1.0,
-        duration: const Duration(milliseconds: 120),
+        duration: const Duration(milliseconds: 110),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+          duration: const Duration(milliseconds: 110),
           constraints: const BoxConstraints(minHeight: 62),
           decoration: BoxDecoration(
-            color: _pressed ? _SettingsUI.cardBgPressed : _SettingsUI.cardBg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _SettingsUI.cardBorder, width: 0.8),
+            color: _pressed ? _OneplayUI.cardBgPressed : _OneplayUI.cardBg,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: _OneplayUI.cardBorder, width: 0.7),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
           child: widget.child,
         ),
       ),
@@ -507,126 +636,19 @@ class _OneplayCardButtonState extends State<_OneplayCardButton> {
 }
 
 // ---------------------------------------------------------------------------
-// ÚROVEŇ 1: Hlavní obrazovka Nastavení (Oneplay styl na čisté OLED černé)
+// ÚROVEŇ 1: Hlavní obrazovka Nastavení (Oneplay styl s inline režimem úprav)
 // ---------------------------------------------------------------------------
 
-class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+class SettingsScreen extends StatefulWidget {
+  final bool initialManageMode;
+  const SettingsScreen({super.key, this.initialManageMode = false});
 
-  Future<void> _showAddProfileDialog(
-    BuildContext context,
-    AppState appState,
-  ) async {
-    AppHaptics.light();
-    final ctrl = TextEditingController();
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('Nový profil'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: ctrl,
-            autofocus: true,
-            placeholder: 'Jméno nového profilu',
-            placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
-            style: const TextStyle(color: Color(0xFFFFFFFF)),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1C1C22),
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Zrušit'),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () async {
-              final name = ctrl.text.trim();
-              Navigator.of(ctx).pop();
-              if (name.isNotEmpty) {
-                await appState.addProfile(name);
-              }
-            },
-            child: const Text('Vytvořit'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-  }
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
 
-  Future<void> _handleSwitchProfile(
-    BuildContext context,
-    AppState appState,
-    UserProfile profile,
-  ) async {
-    if (profile.id == appState.activeProfile.id) return;
-    if (!profile.hasPin) {
-      AppHaptics.selection();
-      await appState.switchProfile(profile.id);
-      return;
-    }
-    final pinCtrl = TextEditingController();
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: Text('PIN pro ${profile.name}'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: pinCtrl,
-            autofocus: true,
-            obscureText: true,
-            maxLength: 6,
-            keyboardType: TextInputType.number,
-            placeholder: 'Zadejte PIN',
-            placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
-            style: const TextStyle(
-              color: Color(0xFFFFFFFF),
-              letterSpacing: 4,
-            ),
-            textAlign: TextAlign.center,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1C1C22),
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Zrušit'),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () async {
-              final entered = pinCtrl.text.trim();
-              Navigator.of(ctx).pop();
-              if (entered == profile.pin) {
-                AppHaptics.selection();
-                await appState.switchProfile(profile.id);
-              } else if (context.mounted) {
-                AppHaptics.medium();
-                NetflixTheme.showIosToast(
-                  context,
-                  'Nesprávný PIN profilu',
-                  isError: true,
-                );
-              }
-            },
-            child: const Text('Potvrdit'),
-          ),
-        ],
-      ),
-    );
-    pinCtrl.dispose();
-  }
+class _SettingsScreenState extends State<SettingsScreen> {
+  late bool _manageMode = widget.initialManageMode;
 
   Widget _buildProfileTile(
     BuildContext context,
@@ -636,22 +658,48 @@ class SettingsScreen extends StatelessWidget {
   ) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _handleSwitchProfile(context, appState, profile),
+      onTap: () {
+        if (_manageMode) {
+          AppHaptics.light();
+          Navigator.of(context).push(
+            CupertinoPageRoute<void>(
+              builder: (_) => EditProfileScreen(profileId: profile.id),
+            ),
+          );
+        } else if (!isActive) {
+          ProfileHeaderActions.promptPinAndSwitch(context, appState, profile);
+        }
+      },
       child: SizedBox(
-        width: 82,
+        width: 84,
         child: Column(
           children: [
             Stack(
               clipBehavior: Clip.none,
+              alignment: Alignment.center,
               children: [
                 ProfileHeaderActions.buildAvatarWidget(
                   profile: profile,
                   size: 76,
                   fontSize: 25,
-                  borderRadius: 18,
-                  showActiveBorder: isActive,
+                  borderRadius: 17,
+                  showActiveBorder: !_manageMode && isActive,
                 ),
-                if (profile.hasPin)
+                if (_manageMode)
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      CupertinoIcons.pencil,
+                      color: Color(0xFF0A0A12),
+                      size: 21,
+                    ),
+                  )
+                else if (profile.hasPin)
                   Positioned(
                     right: -2,
                     bottom: -2,
@@ -659,17 +707,17 @@ class SettingsScreen extends StatelessWidget {
                       width: 22,
                       height: 22,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF17171F),
+                        color: const Color(0xFF17172A),
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: _SettingsUI.cardBorder,
+                          color: _OneplayUI.cardBorder,
                           width: 0.8,
                         ),
                       ),
                       child: const Icon(
                         CupertinoIcons.lock,
-                        color: Color(0xFFFFFFFF),
-                        size: 12,
+                        color: Colors.white,
+                        size: 11,
                       ),
                     ),
                   ),
@@ -682,9 +730,9 @@ class SettingsScreen extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: isActive
-                    ? const Color(0xFFFFFFFF)
-                    : const Color(0xFF8E8E93),
+                color: isActive || _manageMode
+                    ? Colors.white
+                    : _OneplayUI.textMuted,
                 fontSize: 13,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                 decoration: TextDecoration.none,
@@ -696,29 +744,31 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildAddProfileTile(BuildContext context, AppState appState) {
+  Widget _buildAddProfileTile(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _showAddProfileDialog(context, appState),
+      onTap: () {
+        AppHaptics.light();
+        Navigator.of(context).push(
+          CupertinoPageRoute<void>(builder: (_) => const NewProfileScreen()),
+        );
+      },
       child: SizedBox(
-        width: 82,
+        width: 84,
         child: Column(
           children: [
             Container(
               width: 76,
               height: 76,
               decoration: BoxDecoration(
-                color: _SettingsUI.cardBg,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: _SettingsUI.cardBorder,
-                  width: 0.8,
-                ),
+                color: const Color(0xFF1A1A2E),
+                borderRadius: BorderRadius.circular(17),
+                border: Border.all(color: _OneplayUI.cardBorder, width: 0.8),
               ),
               alignment: Alignment.center,
               child: const Icon(
                 CupertinoIcons.plus,
-                color: Color(0xFFFFFFFF),
+                color: Color(0xFF9E9EB5),
                 size: 28,
               ),
             ),
@@ -729,7 +779,7 @@ class SettingsScreen extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Color(0xFF8E8E93),
+                color: _OneplayUI.textMuted,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w500,
                 decoration: TextDecoration.none,
@@ -745,297 +795,302 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final activeProf = appState.activeProfile;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final mq = MediaQuery.of(context);
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Nastavení'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            18,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            SizedBox(
-              height: 110,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                itemCount: appState.profiles.length + 1,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
-                itemBuilder: (ctx, idx) {
-                  if (idx == appState.profiles.length) {
-                    return _buildAddProfileTile(context, appState);
-                  }
-                  final p = appState.profiles[idx];
-                  return _buildProfileTile(
-                    context,
-                    appState,
-                    p,
-                    p.id == activeProf.id,
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 14),
-            _OneplayPressable(
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const ManageProfilesScreen(),
-                ),
-              ),
-              child: Container(
-                height: 48,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF22222C),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: _SettingsUI.cardBorder,
-                    width: 0.8,
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  'Spravovat profily',
-                  style: TextStyle(
-                    color: Color(0xFFFFFFFF),
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    decoration: TextDecoration.none,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 28),
-            _SettingsUI.groupHeader('PŘEDVOLBY A ÚČTY'),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.person,
-              title: 'Nastavení účtu',
-              subtitle: 'Trakt.tv, TMDB API, Webshare, Přehraj.to, Titulky.com',
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const AccountSettingsScreen(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.gear,
-              title: 'Nastavení aplikace',
-              subtitle: 'Jazyk, titulky, kvalita videa, přehrávač, haptika',
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const AppSettingsScreen(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.trash,
-              iconColor: const Color(0xFFFF453A),
-              title: 'Vymazat mezipaměť (Cache)',
-              subtitle: 'Uvolnit dočasné soubory a obnovit katalog',
-              showChevron: false,
-              onTap: () async {
-                await appState.clearAllCaches();
-                if (context.mounted) {
-                  NetflixTheme.showIosToast(
-                    context,
-                    'Mezipaměť (Cache) byla vymazána',
-                  );
-                }
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// SPRÁVA PROFILŮ & UPRAVIT PROFIL (Oneplay design)
-// ---------------------------------------------------------------------------
-
-class ManageProfilesScreen extends StatelessWidget {
-  const ManageProfilesScreen({super.key});
-
-  Future<void> _showAddProfileDialog(
-    BuildContext context,
-    AppState appState,
-  ) async {
-    AppHaptics.light();
-    final ctrl = TextEditingController();
-    await showCupertinoDialog<void>(
+    return _OneplayUI.scaffold(
       context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('Přidat profil'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: CupertinoTextField(
-            controller: ctrl,
-            autofocus: true,
-            placeholder: 'Jméno nového profilu',
-            placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
-            style: const TextStyle(color: Color(0xFFFFFFFF)),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1C1C22),
-              borderRadius: BorderRadius.circular(8),
+      title: activeProf.name,
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 76,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
+        ),
+        children: [
+          Center(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (final p in appState.profiles) ...[
+                    _buildProfileTile(
+                      context,
+                      appState,
+                      p,
+                      p.id == activeProf.id,
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  _buildAddProfileTile(context),
+                ],
+              ),
             ),
           ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Zrušit'),
+          const SizedBox(height: 22),
+          if (_manageMode)
+            _OneplayUI.primaryYellowButton(
+              label: 'Hotovo',
+              onTap: () => setState(() => _manageMode = false),
+            )
+          else
+            _OneplayUI.secondaryDarkButton(
+              label: 'Spravovat profily',
+              onTap: () => setState(() => _manageMode = true),
+            ),
+          const SizedBox(height: 12),
+          _OneplayUI.sectionHeading('Nastavení', top: 18),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.person,
+            title: 'Nastavení účtu',
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const AccountSettingsScreen(),
+              ),
+            ),
           ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () async {
-              final name = ctrl.text.trim();
-              Navigator.of(ctx).pop();
-              if (name.isNotEmpty) {
-                await appState.addProfile(name);
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.gear,
+            title: 'Nastavení aplikace',
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const AppSettingsScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.trash,
+            iconColor: const Color(0xFFFF6961),
+            title: 'Vymazat mezipaměť (Cache)',
+            subtitle: 'Uvolnit dočasné soubory a obnovit katalog',
+            showChevron: false,
+            onTap: () async {
+              await appState.clearAllCaches();
+              if (context.mounted) {
+                NetflixTheme.showIosToast(
+                  context,
+                  'Mezipaměť (Cache) byla vymazána',
+                );
               }
             },
-            child: const Text('Vytvořit'),
           ),
         ],
       ),
     );
-    ctrl.dispose();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// NOVÝ PROFIL (Oneplay styl se žlutým spodním tlačítkem „Vytvořit profil“)
+// ---------------------------------------------------------------------------
+
+class NewProfileScreen extends StatefulWidget {
+  const NewProfileScreen({super.key});
+
+  @override
+  State<NewProfileScreen> createState() => _NewProfileScreenState();
+}
+
+class _NewProfileScreenState extends State<NewProfileScreen> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _pinCtrl = TextEditingController();
+  int _colorIdx = 0;
+  bool _usePin = false;
+  bool _init = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_init) return;
+    _init = true;
+    _colorIdx = AppStateScope.of(context).profiles.length % 6;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _pinCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
+    AppHaptics.medium();
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      NetflixTheme.showIosToast(
+        context,
+        'Zadejte název profilu',
+        isError: true,
+      );
+      return;
+    }
+    final pin = _usePin ? _pinCtrl.text.trim() : '';
+    if (_usePin && pin.length < 4) {
+      NetflixTheme.showIosToast(
+        context,
+        'PIN musí mít alespoň 4 číslice',
+        isError: true,
+      );
+      return;
+    }
+    final appState = AppStateScope.of(context);
+    await appState.addProfile(name, colorIndex: _colorIdx, pin: pin);
+    if (!mounted) return;
+    NetflixTheme.showIosToast(context, 'Profil „$name“ vytvořen');
+    Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = AppStateScope.of(context);
-    final profiles = appState.profiles;
-    final activeId = appState.activeProfile.id;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final mq = MediaQuery.of(context);
+    final preview = UserProfile(
+      id: 'preview',
+      name: _nameCtrl.text.trim().isNotEmpty ? _nameCtrl.text.trim() : 'N',
+      colorIndex: _colorIdx,
+    );
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(
-        context,
-        'Spravovat profily',
-        trailing: LiquidGlassIconButton(
-          icon: CupertinoIcons.plus,
-          size: 34,
-          iconSize: 18,
-          onTap: () => _showAddProfileDialog(context, appState),
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Nový profil',
+      bottomBar: Container(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 14) + 6,
+        ),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0x0005050F), Color(0xF505050F)],
+          ),
+        ),
+        child: _OneplayUI.primaryYellowButton(
+          label: 'Vytvořit profil',
+          onTap: _create,
         ),
       ),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            const Padding(
-              padding: EdgeInsets.only(left: 4, bottom: 14),
-              child: Text(
-                'Vyberte profil, který chcete upravit. Každý profil uchovává vlastní Trakt.tv účet, Rozkoukané i seznamy.',
-                style: TextStyle(
-                  color: Color(0xFF8E8E93),
-                  fontSize: 13,
-                  height: 1.4,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-            ),
-            for (int i = 0; i < profiles.length; i++) ...[
-              if (i > 0) const SizedBox(height: 10),
-              _OneplayCardButton(
-                onTap: () => Navigator.of(context).push(
-                  CupertinoPageRoute<void>(
-                    builder: (_) => EditProfileScreen(profileId: profiles[i].id),
-                  ),
-                ),
-                child: Row(
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, mq.padding.top + 82, 16, 120),
+        children: [
+          Center(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                AppHaptics.selection();
+                setState(() => _colorIdx = (_colorIdx + 1) % 6);
+              },
+              child: SizedBox(
+                width: 112,
+                height: 112,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
                   children: [
                     ProfileHeaderActions.buildAvatarWidget(
-                      profile: profiles[i],
-                      size: 52,
-                      fontSize: 18,
-                      borderRadius: 14,
-                      showActiveBorder: profiles[i].id == activeId,
+                      profile: preview,
+                      size: 98,
+                      fontSize: 34,
+                      borderRadius: 22,
+                      showActiveBorder: true,
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            profiles[i].name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFFFFFFFF),
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            [
-                              if (profiles[i].id == activeId) 'Aktivní profil',
-                              if (profiles[i].hasPin) 'Chráněno PINem',
-                              if (profiles[i].id != activeId &&
-                                  !profiles[i].hasPin)
-                                'Klepnutím upravíte',
-                            ].join(' • '),
-                            style: const TextStyle(
-                              color: Color(0xFF8E8E93),
-                              fontSize: 12.5,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                        ],
+                    Positioned(
+                      top: 2,
+                      right: 2,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          CupertinoIcons.pencil,
+                          color: Color(0xFF0A0A12),
+                          size: 16,
+                        ),
                       ),
-                    ),
-                    if (profiles[i].hasPin) ...[
-                      const Icon(
-                        CupertinoIcons.lock,
-                        color: Color(0xFF8E8E93),
-                        size: 18,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    const Icon(
-                      CupertinoIcons.chevron_right,
-                      color: Color(0xFF8E8E93),
-                      size: 16,
                     ),
                   ],
                 ),
               ),
-            ],
-            const SizedBox(height: 20),
-            _SettingsUI.primaryWhiteButton(
-              label: 'Přidat další profil',
-              onTap: () => _showAddProfileDialog(context, appState),
+            ),
+          ),
+          const SizedBox(height: 28),
+          Container(
+            decoration: BoxDecoration(
+              color: _OneplayUI.cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _OneplayUI.cardBorder, width: 0.7),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            child: CupertinoTextField(
+              controller: _nameCtrl,
+              placeholder: 'Název profilu',
+              placeholderStyle: const TextStyle(
+                color: Color(0xFF6B6B82),
+                fontSize: 16,
+              ),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+              cursorColor: _OneplayUI.yellow,
+              padding: EdgeInsets.zero,
+              decoration: const BoxDecoration(),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.lock,
+            title: 'Profilový PIN',
+            subtitle: 'Ochrání profil při přepínání',
+            value: _usePin,
+            onChanged: (v) => setState(() => _usePin = v),
+          ),
+          if (_usePin) ...[
+            const SizedBox(height: 10),
+            _OneplayUI.floatingLabelInput(
+              label: 'Číselný PIN (4–6 číslic)',
+              controller: _pinCtrl,
+              placeholder: 'Např. 1234',
+              obscure: true,
+              keyboardType: TextInputType.number,
             ),
           ],
-        ),
+          const SizedBox(height: 14),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              'Další nastavení můžete upravit po vytvoření profilu',
+              style: TextStyle(
+                color: _OneplayUI.textMuted,
+                fontSize: 13,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
+// ---------------------------------------------------------------------------
+// UPRAVIT PROFIL (Oneplay styl)
+// ---------------------------------------------------------------------------
+
 class EditProfileScreen extends StatefulWidget {
   final String profileId;
-
   const EditProfileScreen({super.key, required this.profileId});
 
   @override
@@ -1066,13 +1121,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     super.dispose();
   }
 
-  Future<void> _openAvatarActionSheet(
+  Future<void> _openAvatarSheet(
     BuildContext context,
     AppState appState,
     UserProfile profile,
   ) async {
     AppHaptics.light();
-    final hasCustomPhoto =
+    final hasPhoto =
         profile.avatarPath != null && profile.avatarPath!.isNotEmpty;
     await showCupertinoModalPopup<void>(
       context: context,
@@ -1097,7 +1152,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             },
             child: const Text('Vybrat fotku z galerie'),
           ),
-          if (hasCustomPhoto)
+          if (hasPhoto)
             CupertinoActionSheetAction(
               isDestructiveAction: true,
               onPressed: () async {
@@ -1132,34 +1187,21 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ),
         content: Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: Column(
-            children: [
-              const Text(
-                'Zadejte alespoň 4místný číselný PIN pro ochranu profilu.',
-                style: TextStyle(color: Color(0xFF8E8E93), fontSize: 12.5),
-              ),
-              const SizedBox(height: 10),
-              CupertinoTextField(
-                controller: ctrl,
-                autofocus: true,
-                obscureText: true,
-                maxLength: 6,
-                keyboardType: TextInputType.number,
-                placeholder: 'Např. 1234',
-                placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
-                style: const TextStyle(
-                  color: Color(0xFFFFFFFF),
-                  letterSpacing: 4,
-                ),
-                textAlign: TextAlign.center,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1C1C22),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-            ],
+          child: CupertinoTextField(
+            controller: ctrl,
+            autofocus: true,
+            obscureText: true,
+            maxLength: 6,
+            keyboardType: TextInputType.number,
+            placeholder: '4–6 číslic (např. 1234)',
+            placeholderStyle: const TextStyle(color: Color(0xFF8E8E9E)),
+            style: const TextStyle(color: Colors.white, letterSpacing: 4),
+            textAlign: TextAlign.center,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1A2D),
+              borderRadius: BorderRadius.circular(8),
+            ),
           ),
         ),
         actions: [
@@ -1207,7 +1249,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     ctrl.dispose();
   }
 
-  Future<void> _confirmDeleteProfile(
+  Future<void> _confirmDelete(
     BuildContext context,
     AppState appState,
     UserProfile profile,
@@ -1230,9 +1272,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             onPressed: () async {
               Navigator.of(ctx).pop();
               await appState.deleteProfile(profile.id);
-              if (context.mounted) {
-                Navigator.of(context).pop();
-              }
+              if (context.mounted) Navigator.of(context).pop();
             },
             child: const Text('Smazat'),
           ),
@@ -1241,7 +1281,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     );
   }
 
-  Future<void> _saveProfileName(
+  Future<void> _save(
     BuildContext context,
     AppState appState,
     UserProfile profile,
@@ -1270,107 +1310,132 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       orElse: () => appState.activeProfile,
     );
     final canDelete = appState.profiles.length > 1;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final mq = MediaQuery.of(context);
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Upravit profil'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            24,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Upravit profil',
+      bottomBar: Container(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 14) + 6,
+        ),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0x0005050F), Color(0xF505050F)],
           ),
-          children: [
-            Center(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _openAvatarActionSheet(context, appState, profile),
-                child: SizedBox(
-                  width: 106,
-                  height: 106,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.center,
-                    children: [
-                      ProfileHeaderActions.buildAvatarWidget(
-                        profile: profile,
-                        size: 96,
-                        fontSize: 32,
-                        borderRadius: 22,
-                        showActiveBorder: false,
-                      ),
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFFFFF),
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: const Color(0xFF000000)
-                                    .withValues(alpha: 0.45),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            CupertinoIcons.pencil,
-                            color: Color(0xFF000000),
-                            size: 16,
-                          ),
+        ),
+        child: _OneplayUI.primaryYellowButton(
+          label: 'Uložit změny',
+          onTap: () => _save(context, appState, profile),
+        ),
+      ),
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, mq.padding.top + 76, 16, 120),
+        children: [
+          Center(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _openAvatarSheet(context, appState, profile),
+              child: SizedBox(
+                width: 112,
+                height: 112,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    ProfileHeaderActions.buildAvatarWidget(
+                      profile: profile,
+                      size: 98,
+                      fontSize: 34,
+                      borderRadius: 22,
+                      showActiveBorder: true,
+                    ),
+                    Positioned(
+                      top: 2,
+                      right: 2,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          CupertinoIcons.pencil,
+                          color: Color(0xFF0A0A12),
+                          size: 16,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            const SizedBox(height: 24),
-            _SettingsUI.floatingLabelInput(
-              label: 'Název profilu',
-              controller: _nameCtrl,
-              placeholder: 'Zadejte název profilu',
-            ),
-            const SizedBox(height: 14),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.lock,
-              title: 'Profilový PIN',
-              trailingText: profile.hasPin ? 'Zapnuto' : 'Vypnuto',
-              onTap: () => _showPinDialog(context, appState, profile),
-            ),
-            if (canDelete) ...[
-              const SizedBox(height: 10),
-              _SettingsUI.navCard(
-                icon: CupertinoIcons.trash,
-                iconColor: const Color(0xFFFF453A),
-                title: 'Smazat profil',
-                titleColor: const Color(0xFFFF453A),
-                showChevron: false,
-                onTap: () => _confirmDeleteProfile(context, appState, profile),
+          ),
+          const SizedBox(height: 10),
+          Center(
+            child: Text(
+              profile.name,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.none,
               ),
-            ],
-            const SizedBox(height: 26),
-            _SettingsUI.primaryWhiteButton(
-              label: 'Uložit změny',
-              onTap: () => _saveProfileName(context, appState, profile),
+            ),
+          ),
+          const SizedBox(height: 22),
+          _OneplayUI.floatingLabelInput(
+            label: 'Název profilu',
+            controller: _nameCtrl,
+            placeholder: 'Zadejte název profilu',
+          ),
+          const SizedBox(height: 16),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.lock,
+            title: 'Profilový PIN',
+            subtitle: profile.hasPin
+                ? 'Profil je chráněn PINem'
+                : 'Nastavte si PIN pro svůj profil',
+            trailingText: profile.hasPin ? 'Zapnuto' : null,
+            onTap: () => _showPinDialog(context, appState, profile),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.speaker_2,
+            title: 'Jazykové preference',
+            subtitle: 'Nastavte si jazyk, zvuk a titulky',
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const AudioLanguageSettingsPage(),
+              ),
+            ),
+          ),
+          if (canDelete) ...[
+            const SizedBox(height: 10),
+            _OneplayUI.navCard(
+              icon: CupertinoIcons.trash,
+              iconColor: const Color(0xFFFF6961),
+              title: 'Smazat profil',
+              titleColor: const Color(0xFFFF6961),
+              showChevron: false,
+              onTap: () => _confirmDelete(context, appState, profile),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// ÚROVEŇ 2A: Nastavení účtu (samostatné oddělené karty s outline ikonami)
+// ÚROVEŇ 2A: Nastavení účtu (Oneplay styl)
 // ---------------------------------------------------------------------------
 
 class AccountSettingsScreen extends StatelessWidget {
@@ -1381,109 +1446,100 @@ class AccountSettingsScreen extends StatelessWidget {
     final appState = AppStateScope.of(context);
     final prof = appState.activeProfile;
     final s = appState.settings;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final mq = MediaQuery.of(context);
 
-    final traktSubtitle = prof.traktSession != null
+    final traktSub = prof.traktSession != null
         ? 'Připojeno: ${prof.traktSession!.username}'
         : 'Nepřipojeno • Klikněte pro propojení';
-
-    final tmdbSubtitle = s.tmdbApiKey.trim().isNotEmpty
-        ? 'Aktivní (předvyplněný API klíč)'
+    final tmdbSub = s.tmdbApiKey.trim().isNotEmpty
+        ? 'Aktivní API klíč'
         : 'API klíč není nastaven';
-
-    final wsSubtitle = !s.webshareEnabled
+    final wsSub = !s.webshareEnabled
         ? 'Vypnuto'
         : (s.hasWebshareCreds
             ? 'Aktivní (${s.webshareUsername.trim()})'
             : 'Nepřihlášeno');
-
-    final ptSubtitle = !s.prehrajtoEnabled
+    final ptSub = !s.prehrajtoEnabled
         ? 'Vypnuto'
         : (s.hasPrehrajtoCreds
             ? 'Aktivní (${s.prehrajtoEmail.trim()})'
             : 'Nepřihlášeno');
-
-    final titSubtitle = s.hasTitulkyCreds
+    final titSub = s.hasTitulkyCreds
         ? 'Aktivní (${s.titulkyUsername.trim()})'
         : 'Nepřihlášeno (volitelné)';
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Nastavení účtu'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('SYNCHRONIZACE PROFILU'),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.arrow_2_circlepath,
-              title: 'Trakt.tv (Profil: ${prof.name})',
-              subtitle: traktSubtitle,
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const TraktAccountSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 22),
-            _SettingsUI.groupHeader('SDÍLENÉ SLUŽBY A ZDROJE'),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.film,
-              title: 'TMDB API',
-              subtitle: tmdbSubtitle,
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const TmdbAccountSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.cloud,
-              title: 'Webshare.cz',
-              subtitle: wsSubtitle,
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const WebshareAccountSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.play_rectangle,
-              title: 'Přehraj.to',
-              subtitle: ptSubtitle,
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const PrehrajtoAccountSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.captions_bubble,
-              title: 'Titulky.com',
-              subtitle: titSubtitle,
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const TitulkyAccountSettingsPage(),
-                ),
-              ),
-            ),
-          ],
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Nastavení účtu',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Účet', top: 8),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.arrow_2_circlepath,
+            title: 'Trakt.tv (${prof.name})',
+            subtitle: traktSub,
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const TraktAccountSettingsPage(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.film,
+            title: 'TMDB API',
+            subtitle: tmdbSub,
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const TmdbAccountSettingsPage(),
+              ),
+            ),
+          ),
+          _OneplayUI.sectionHeading('Zdroje streamů a titulků', top: 24),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.cloud,
+            title: 'Webshare.cz',
+            subtitle: wsSub,
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const WebshareAccountSettingsPage(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.play_rectangle,
+            title: 'Přehraj.to',
+            subtitle: ptSub,
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const PrehrajtoAccountSettingsPage(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.captions_bubble,
+            title: 'Titulky.com',
+            subtitle: titSub,
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const TitulkyAccountSettingsPage(),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Účet 1: Trakt.tv ---
 
 class TraktAccountSettingsPage extends StatefulWidget {
   const TraktAccountSettingsPage({super.key});
@@ -1494,17 +1550,17 @@ class TraktAccountSettingsPage extends StatefulWidget {
 }
 
 class _TraktAccountSettingsPageState extends State<TraktAccountSettingsPage> {
-  String? _traktUserCode;
-  String? _traktVerifyUrl;
-  Timer? _traktPollTimer;
+  String? _userCode;
+  String? _verifyUrl;
+  Timer? _pollTimer;
 
   @override
   void dispose() {
-    _traktPollTimer?.cancel();
+    _pollTimer?.cancel();
     super.dispose();
   }
 
-  Future<void> _startTraktAuth() async {
+  Future<void> _startAuth() async {
     AppHaptics.light();
     final appState = AppStateScope.of(context);
     try {
@@ -1515,29 +1571,24 @@ class _TraktAccountSettingsPageState extends State<TraktAccountSettingsPage> {
           (res['verification_url'] ?? 'https://trakt.tv/activate').toString();
       final intervalSec =
           (int.tryParse(res['interval'].toString()) ?? 5).clamp(3, 15);
-
       if (!mounted) return;
       setState(() {
-        _traktUserCode = userCode;
-        _traktVerifyUrl = verifyUrl;
+        _userCode = userCode;
+        _verifyUrl = verifyUrl;
       });
-
-      _traktPollTimer?.cancel();
-      _traktPollTimer =
-          Timer.periodic(Duration(seconds: intervalSec), (t) async {
+      _pollTimer?.cancel();
+      _pollTimer = Timer.periodic(Duration(seconds: intervalSec), (t) async {
         try {
-          final sess = await appState.trakt.pollDeviceToken(
-            appState.settings,
-            deviceCode,
-          );
+          final sess = await appState.trakt
+              .pollDeviceToken(appState.settings, deviceCode);
           if (sess != null) {
             t.cancel();
             await appState.setTraktSession(sess);
             await appState.syncTrakt(silent: true);
             if (!mounted) return;
             setState(() {
-              _traktUserCode = null;
-              _traktVerifyUrl = null;
+              _userCode = null;
+              _verifyUrl = null;
             });
             NetflixTheme.showIosToast(
               context,
@@ -1561,187 +1612,182 @@ class _TraktAccountSettingsPageState extends State<TraktAccountSettingsPage> {
     final appState = AppStateScope.of(context);
     final prof = appState.activeProfile;
     final s = appState.settings;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final mq = MediaQuery.of(context);
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Trakt.tv'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('ÚČET PRO PROFIL: ${prof.name.toUpperCase()}'),
-            _SettingsUI.cardContainer(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (prof.traktSession != null) ...[
-                    Row(
-                      children: [
-                        const Icon(
-                          CupertinoIcons.checkmark_alt_circle,
-                          color: Color(0xFF30D158),
-                          size: 22,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Připojeno k účtu: ${prof.traktSession!.username}',
-                            style: const TextStyle(
-                              color: Color(0xFFFFFFFF),
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                              decoration: TextDecoration.none,
-                            ),
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Trakt.tv',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
+        ),
+        children: [
+          _OneplayUI.sectionHeading('Profil: ${prof.name}', top: 8),
+          _OneplayUI.card(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (prof.traktSession != null) ...[
+                  Row(
+                    children: [
+                      const Icon(
+                        CupertinoIcons.checkmark_alt_circle,
+                        color: Color(0xFF30D158),
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Připojeno: ${prof.traktSession!.username}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            decoration: TextDecoration.none,
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: CupertinoButton(
-                            padding: const EdgeInsets.symmetric(vertical: 11),
-                            color: const Color(0xFFFFFFFF),
-                            borderRadius: BorderRadius.circular(12),
-                            onPressed: () async {
-                              AppHaptics.light();
-                              await appState.syncTrakt();
-                              if (context.mounted) {
-                                NetflixTheme.showIosToast(
-                                  context,
-                                  'Synchronizace dokončena',
-                                );
-                              }
-                            },
-                            child: const Text(
-                              'Synchronizovat nyní',
-                              style: TextStyle(
-                                color: Color(0xFF000000),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        CupertinoButton(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 11,
-                          ),
-                          color: const Color(0xFF22222C),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          color: _OneplayUI.yellow,
                           borderRadius: BorderRadius.circular(12),
-                          onPressed: () {
+                          onPressed: () async {
                             AppHaptics.light();
-                            appState.setTraktSession(null);
+                            await appState.syncTrakt();
+                            if (context.mounted) {
+                              NetflixTheme.showIosToast(
+                                context,
+                                'Synchronizace dokončena',
+                              );
+                            }
                           },
                           child: const Text(
-                            'Odpojit',
+                            'Synchronizovat',
                             style: TextStyle(
-                              color: Color(0xFFFF453A),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13.5,
+                              color: Color(0xFF0A0A12),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
                             ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        color: const Color(0xFF20203A),
+                        borderRadius: BorderRadius.circular(12),
+                        onPressed: () {
+                          AppHaptics.light();
+                          appState.setTraktSession(null);
+                        },
+                        child: const Text(
+                          'Odpojit',
+                          style: TextStyle(
+                            color: Color(0xFFFF6961),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  const Text(
+                    'Propojte Trakt.tv pro automatickou synchronizaci seznamu, rozkoukaných filmů i zhlédnutých epizod.',
+                    style: TextStyle(
+                      color: _OneplayUI.textMuted,
+                      fontSize: 13.5,
+                      height: 1.4,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _OneplayUI.primaryYellowButton(
+                    label: 'Propojit Trakt.tv',
+                    onTap: _startAuth,
+                  ),
+                ],
+                if (_userCode != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B0B1A),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: _OneplayUI.cardBorder,
+                        width: 0.7,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            if (_verifyUrl != null) {
+                              launchUrl(
+                                Uri.parse(_verifyUrl!),
+                                mode: LaunchMode.externalApplication,
+                              );
+                            }
+                          },
+                          child: Text(
+                            'Otevřít $_verifyUrl a zadat kód:',
+                            style: const TextStyle(
+                              color: Color(0xFF4DA3FF),
+                              decoration: TextDecoration.underline,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _userCode!,
+                          style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 3.5,
+                            color: Color(0xFF30D158),
+                            decoration: TextDecoration.none,
                           ),
                         ),
                       ],
                     ),
-                  ] else ...[
-                    const Text(
-                      'Tento profil zatím nemá připojený Trakt.tv účet. Po propojení se automaticky synchronizuje watchlist, rozkoukané tituly i zhlédnuté epizody.',
-                      style: TextStyle(
-                        color: Color(0xFF8E8E93),
-                        fontSize: 13.5,
-                        height: 1.4,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    _SettingsUI.primaryWhiteButton(
-                      label: 'Propojit Trakt.tv',
-                      onTap: _startTraktAuth,
-                    ),
-                  ],
-                  if (_traktUserCode != null) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0D0D12),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: _SettingsUI.cardBorder,
-                          width: 0.7,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          GestureDetector(
-                            onTap: () {
-                              if (_traktVerifyUrl != null) {
-                                launchUrl(
-                                  Uri.parse(_traktVerifyUrl!),
-                                  mode: LaunchMode.externalApplication,
-                                );
-                              }
-                            },
-                            child: Text(
-                              'Otevřít $_traktVerifyUrl a zadat kód:',
-                              style: const TextStyle(
-                                color: Color(0xFF0A84FF),
-                                decoration: TextDecoration.underline,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _traktUserCode!,
-                            style: const TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 3.5,
-                              color: Color(0xFF30D158),
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
-            const SizedBox(height: 22),
-            _SettingsUI.groupHeader('CHOVÁNÍ'),
-            _SettingsUI.switchCard(
-              icon: CupertinoIcons.arrow_2_circlepath,
-              title: 'Odesílat průběh přehrávání (Scrobble)',
-              value: s.traktScrobble,
-              onChanged: (v) => appState.updateSettings(
-                s.copyWith(traktScrobble: v),
-                reloadHome: false,
-              ),
+          ),
+          _OneplayUI.sectionHeading('Chování', top: 22),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.arrow_2_circlepath,
+            title: 'Odesílat průběh přehrávání (Scrobble)',
+            value: s.traktScrobble,
+            onChanged: (v) => appState.updateSettings(
+              s.copyWith(traktScrobble: v),
+              reloadHome: false,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Účet 2: TMDB API ---
 
 class TmdbAccountSettingsPage extends StatefulWidget {
   const TmdbAccountSettingsPage({super.key});
@@ -1777,9 +1823,10 @@ class _TmdbAccountSettingsPageState extends State<TmdbAccountSettingsPage> {
     AppHaptics.medium();
     final appState = AppStateScope.of(context);
     final raw = _ctrl.text.trim();
-    final key = raw.isNotEmpty ? raw : kDefaultTmdbApiKey;
     await appState.updateSettings(
-      appState.settings.copyWith(tmdbApiKey: key),
+      appState.settings.copyWith(
+        tmdbApiKey: raw.isNotEmpty ? raw : kDefaultTmdbApiKey,
+      ),
       reloadHome: true,
     );
     if (!mounted) return;
@@ -1789,74 +1836,63 @@ class _TmdbAccountSettingsPageState extends State<TmdbAccountSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'TMDB API'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('TMDB METADATA'),
-            _SettingsUI.floatingLabelInput(
-              label: 'TMDB API klíč (předvyplněno)',
-              controller: _ctrl,
-              placeholder: kDefaultTmdbApiKey,
-              readOnly: _locked,
-              suffix: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  AppHaptics.selection();
-                  setState(() => _locked = !_locked);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    _locked ? CupertinoIcons.lock : CupertinoIcons.lock_open,
-                    color: _locked
-                        ? const Color(0xFFFFD60A)
-                        : const Color(0xFF30D158),
-                    size: 20,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                'Klíč je výchozím nastavením předvyplněn a uzamčen proti nechtěnému smazání. Klepnutím na zámeček jej můžete případně upravit.',
-                style: TextStyle(
-                  color: Color(0xFF8E8E93),
-                  fontSize: 12.5,
-                  height: 1.4,
-                  decoration: TextDecoration.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            _SettingsUI.primaryWhiteButton(
-              label: 'Uložit změny',
-              onTap: _save,
-            ),
-          ],
+    final mq = MediaQuery.of(context);
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'TMDB API',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('TMDB metadata', top: 8),
+          _OneplayUI.floatingLabelInput(
+            label: 'TMDB API klíč',
+            controller: _ctrl,
+            placeholder: kDefaultTmdbApiKey,
+            readOnly: _locked,
+            suffix: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                AppHaptics.selection();
+                setState(() => _locked = !_locked);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Icon(
+                  _locked ? CupertinoIcons.lock : CupertinoIcons.lock_open,
+                  color: _locked
+                      ? _OneplayUI.yellow
+                      : const Color(0xFF30D158),
+                  size: 20,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              'Klíč je uzamčen proti nechtěnému smazání. Klepnutím na zámeček jej můžete upravit.',
+              style: TextStyle(
+                color: _OneplayUI.textMuted,
+                fontSize: 12.5,
+                height: 1.4,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          _OneplayUI.primaryYellowButton(label: 'Uložit změny', onTap: _save),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Účet 3: Webshare.cz ---
 
 class WebshareAccountSettingsPage extends StatefulWidget {
   const WebshareAccountSettingsPage({super.key});
@@ -1873,7 +1909,7 @@ class _WebshareAccountSettingsPageState
   bool _enabled = true;
   bool _showPass = false;
   String _status = '';
-  Color _statusColor = const Color(0xFF8E8E93);
+  Color _statusColor = _OneplayUI.textMuted;
   bool _init = false;
 
   @override
@@ -1905,7 +1941,7 @@ class _WebshareAccountSettingsPageState
     final appState = AppStateScope.of(context);
     setState(() {
       _status = 'Ověřuji VIP...';
-      _statusColor = const Color(0xFF8E8E93);
+      _statusColor = _OneplayUI.textMuted;
     });
     try {
       final res = await appState.webshare.verifyAccount(_draft(appState.settings));
@@ -1914,13 +1950,13 @@ class _WebshareAccountSettingsPageState
         _status = '${res['username']}: ${res['info']}';
         _statusColor = res['vip'] == true
             ? const Color(0xFF30D158)
-            : const Color(0xFFFFD60A);
+            : _OneplayUI.yellow;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _status = e.toString().replaceFirst('Exception: ', '');
-        _statusColor = const Color(0xFFFF453A);
+        _statusColor = const Color(0xFFFF6961);
       });
     }
   }
@@ -1928,10 +1964,7 @@ class _WebshareAccountSettingsPageState
   Future<void> _save() async {
     AppHaptics.medium();
     final appState = AppStateScope.of(context);
-    await appState.updateSettings(
-      _draft(appState.settings),
-      reloadHome: false,
-    );
+    await appState.updateSettings(_draft(appState.settings), reloadHome: false);
     if (!mounted) return;
     NetflixTheme.showIosToast(context, 'Účet Webshare.cz uložen');
     Navigator.of(context).pop();
@@ -1939,97 +1972,87 @@ class _WebshareAccountSettingsPageState
 
   @override
   Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Webshare.cz'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('PŘIHLÁŠENÍ WEBSHARE.CZ'),
-            _SettingsUI.switchCard(
-              icon: CupertinoIcons.cloud,
-              title: 'Povolit streamy z Webshare.cz',
-              value: _enabled,
-              onChanged: (v) => setState(() => _enabled = v),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.floatingLabelInput(
-              label: 'Uživatelské jméno nebo e-mail',
-              controller: _userCtrl,
-              placeholder: 'Webshare jméno',
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.floatingLabelInput(
-              label: 'Heslo k účtu',
-              controller: _passCtrl,
-              placeholder: 'Heslo Webshare',
-              obscure: !_showPass,
-              suffix: _SettingsUI.eyeSuffix(
-                _showPass,
-                () => setState(() => _showPass = !_showPass),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _SettingsUI.cardContainer(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
-                    ),
-                    color: const Color(0xFF22222C),
-                    borderRadius: BorderRadius.circular(10),
-                    onPressed: _verify,
-                    child: const Text(
-                      'Ověřit VIP účet',
-                      style: TextStyle(
-                        color: Color(0xFFFFFFFF),
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      _status.isEmpty ? 'VIP stav neověřen' : _status,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: _statusColor,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            _SettingsUI.primaryWhiteButton(
-              label: 'Uložit změny',
-              onTap: _save,
-            ),
-          ],
+    final mq = MediaQuery.of(context);
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Webshare.cz',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Přihlášení Webshare.cz', top: 8),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.cloud,
+            title: 'Povolit streamy z Webshare.cz',
+            value: _enabled,
+            onChanged: (v) => setState(() => _enabled = v),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.floatingLabelInput(
+            label: 'Uživatelské jméno nebo e-mail',
+            controller: _userCtrl,
+            placeholder: 'Webshare jméno',
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.floatingLabelInput(
+            label: 'Heslo k účtu',
+            controller: _passCtrl,
+            placeholder: 'Heslo Webshare',
+            obscure: !_showPass,
+            suffix: _OneplayUI.eyeSuffix(
+              _showPass,
+              () => setState(() => _showPass = !_showPass),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _OneplayUI.card(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                CupertinoButton(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  color: const Color(0xFF20203A),
+                  borderRadius: BorderRadius.circular(10),
+                  onPressed: _verify,
+                  child: const Text(
+                    'Ověřit VIP účet',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _status.isEmpty ? 'VIP stav neověřen' : _status,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _statusColor,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          _OneplayUI.primaryYellowButton(label: 'Uložit změny', onTap: _save),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Účet 4: Přehraj.to ---
 
 class PrehrajtoAccountSettingsPage extends StatefulWidget {
   const PrehrajtoAccountSettingsPage({super.key});
@@ -2046,7 +2069,7 @@ class _PrehrajtoAccountSettingsPageState
   bool _enabled = true;
   bool _showPass = false;
   String _status = '';
-  Color _statusColor = const Color(0xFF8E8E93);
+  Color _statusColor = _OneplayUI.textMuted;
   bool _init = false;
 
   @override
@@ -2078,7 +2101,7 @@ class _PrehrajtoAccountSettingsPageState
     final appState = AppStateScope.of(context);
     setState(() {
       _status = 'Ověřuji...';
-      _statusColor = const Color(0xFF8E8E93);
+      _statusColor = _OneplayUI.textMuted;
     });
     try {
       final res =
@@ -2089,14 +2112,14 @@ class _PrehrajtoAccountSettingsPageState
         _statusColor = res['premium'] == true
             ? const Color(0xFF30D158)
             : (res['logged_in'] == true
-                ? const Color(0xFFFFD60A)
-                : const Color(0xFFFF453A));
+                ? _OneplayUI.yellow
+                : const Color(0xFFFF6961));
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _status = e.toString().replaceFirst('Exception: ', '');
-        _statusColor = const Color(0xFFFF453A);
+        _statusColor = const Color(0xFFFF6961);
       });
     }
   }
@@ -2104,10 +2127,7 @@ class _PrehrajtoAccountSettingsPageState
   Future<void> _save() async {
     AppHaptics.medium();
     final appState = AppStateScope.of(context);
-    await appState.updateSettings(
-      _draft(appState.settings),
-      reloadHome: false,
-    );
+    await appState.updateSettings(_draft(appState.settings), reloadHome: false);
     if (!mounted) return;
     NetflixTheme.showIosToast(context, 'Účet Přehraj.to uložen');
     Navigator.of(context).pop();
@@ -2115,97 +2135,87 @@ class _PrehrajtoAccountSettingsPageState
 
   @override
   Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Přehraj.to'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('PŘIHLÁŠENÍ PŘEHRAJ.TO'),
-            _SettingsUI.switchCard(
-              icon: CupertinoIcons.play_rectangle,
-              title: 'Povolit streamy z Přehraj.to',
-              value: _enabled,
-              onChanged: (v) => setState(() => _enabled = v),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.floatingLabelInput(
-              label: 'Přehraj.to e-mail',
-              controller: _emailCtrl,
-              placeholder: 'Přihlašovací e-mail',
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.floatingLabelInput(
-              label: 'Heslo k účtu',
-              controller: _passCtrl,
-              placeholder: 'Heslo Přehraj.to',
-              obscure: !_showPass,
-              suffix: _SettingsUI.eyeSuffix(
-                _showPass,
-                () => setState(() => _showPass = !_showPass),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _SettingsUI.cardContainer(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
-                    ),
-                    color: const Color(0xFF22222C),
-                    borderRadius: BorderRadius.circular(10),
-                    onPressed: _verify,
-                    child: const Text(
-                      'Ověřit účet',
-                      style: TextStyle(
-                        color: Color(0xFFFFFFFF),
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      _status.isEmpty ? 'Stav účtu neověřen' : _status,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: _statusColor,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            _SettingsUI.primaryWhiteButton(
-              label: 'Uložit změny',
-              onTap: _save,
-            ),
-          ],
+    final mq = MediaQuery.of(context);
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Přehraj.to',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Přihlášení Přehraj.to', top: 8),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.play_rectangle,
+            title: 'Povolit streamy z Přehraj.to',
+            value: _enabled,
+            onChanged: (v) => setState(() => _enabled = v),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.floatingLabelInput(
+            label: 'Přehraj.to e-mail',
+            controller: _emailCtrl,
+            placeholder: 'Přihlašovací e-mail',
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.floatingLabelInput(
+            label: 'Heslo k účtu',
+            controller: _passCtrl,
+            placeholder: 'Heslo Přehraj.to',
+            obscure: !_showPass,
+            suffix: _OneplayUI.eyeSuffix(
+              _showPass,
+              () => setState(() => _showPass = !_showPass),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _OneplayUI.card(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                CupertinoButton(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  color: const Color(0xFF20203A),
+                  borderRadius: BorderRadius.circular(10),
+                  onPressed: _verify,
+                  child: const Text(
+                    'Ověřit účet',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _status.isEmpty ? 'Stav účtu neověřen' : _status,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _statusColor,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          _OneplayUI.primaryYellowButton(label: 'Uložit změny', onTap: _save),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Účet 5: Titulky.com ---
 
 class TitulkyAccountSettingsPage extends StatefulWidget {
   const TitulkyAccountSettingsPage({super.key});
@@ -2221,7 +2231,7 @@ class _TitulkyAccountSettingsPageState
   late final TextEditingController _passCtrl;
   bool _showPass = false;
   String _status = '';
-  Color _statusColor = const Color(0xFF8E8E93);
+  Color _statusColor = _OneplayUI.textMuted;
   bool _init = false;
 
   @override
@@ -2251,7 +2261,7 @@ class _TitulkyAccountSettingsPageState
     final appState = AppStateScope.of(context);
     setState(() {
       _status = 'Ověřuji...';
-      _statusColor = const Color(0xFF8E8E93);
+      _statusColor = _OneplayUI.textMuted;
     });
     try {
       final res =
@@ -2261,13 +2271,13 @@ class _TitulkyAccountSettingsPageState
         _status = res['info'].toString();
         _statusColor = res['ok'] == true
             ? const Color(0xFF30D158)
-            : const Color(0xFFFF453A);
+            : const Color(0xFFFF6961);
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _status = e.toString().replaceFirst('Exception: ', '');
-        _statusColor = const Color(0xFFFF453A);
+        _statusColor = const Color(0xFFFF6961);
       });
     }
   }
@@ -2275,10 +2285,7 @@ class _TitulkyAccountSettingsPageState
   Future<void> _save() async {
     AppHaptics.medium();
     final appState = AppStateScope.of(context);
-    await appState.updateSettings(
-      _draft(appState.settings),
-      reloadHome: false,
-    );
+    await appState.updateSettings(_draft(appState.settings), reloadHome: false);
     if (!mounted) return;
     NetflixTheme.showIosToast(context, 'Účet Titulky.com uložen');
     Navigator.of(context).pop();
@@ -2286,171 +2293,202 @@ class _TitulkyAccountSettingsPageState
 
   @override
   Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Titulky.com'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('PŘIHLÁŠENÍ TITULKY.COM'),
-            _SettingsUI.floatingLabelInput(
-              label: 'Uživatelské jméno na Titulky.com',
-              controller: _userCtrl,
-              placeholder: 'Uživatelské jméno',
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.floatingLabelInput(
-              label: 'Heslo k účtu',
-              controller: _passCtrl,
-              placeholder: 'Heslo Titulky.com',
-              obscure: !_showPass,
-              suffix: _SettingsUI.eyeSuffix(
-                _showPass,
-                () => setState(() => _showPass = !_showPass),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _SettingsUI.cardContainer(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 9,
-                    ),
-                    color: const Color(0xFF22222C),
-                    borderRadius: BorderRadius.circular(10),
-                    onPressed: _verify,
-                    child: const Text(
-                      'Ověřit přihlášení',
-                      style: TextStyle(
-                        color: Color(0xFFFFFFFF),
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      _status.isEmpty ? 'Přihlášení neověřeno' : _status,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: _statusColor,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            _SettingsUI.primaryWhiteButton(
-              label: 'Uložit změny',
-              onTap: _save,
-            ),
-          ],
+    final mq = MediaQuery.of(context);
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Titulky.com',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Přihlášení Titulky.com', top: 8),
+          _OneplayUI.floatingLabelInput(
+            label: 'Uživatelské jméno na Titulky.com',
+            controller: _userCtrl,
+            placeholder: 'Uživatelské jméno',
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.floatingLabelInput(
+            label: 'Heslo k účtu',
+            controller: _passCtrl,
+            placeholder: 'Heslo Titulky.com',
+            obscure: !_showPass,
+            suffix: _OneplayUI.eyeSuffix(
+              _showPass,
+              () => setState(() => _showPass = !_showPass),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _OneplayUI.card(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                CupertinoButton(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  color: const Color(0xFF20203A),
+                  borderRadius: BorderRadius.circular(10),
+                  onPressed: _verify,
+                  child: const Text(
+                    'Ověřit přihlášení',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _status.isEmpty ? 'Přihlášení neověřeno' : _status,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _statusColor,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          _OneplayUI.primaryYellowButton(label: 'Uložit změny', onTap: _save),
+        ],
       ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// ÚROVEŇ 2B: Nastavení aplikace (samostatné oddělené karty s outline ikonami)
+// ÚROVEŇ 2B: Nastavení aplikace (přesně podle Oneplay screenshotu #7)
 // ---------------------------------------------------------------------------
 
-class AppSettingsScreen extends StatelessWidget {
+class AppSettingsScreen extends StatefulWidget {
   const AppSettingsScreen({super.key});
 
   @override
+  State<AppSettingsScreen> createState() => _AppSettingsScreenState();
+}
+
+class _AppSettingsScreenState extends State<AppSettingsScreen> {
+  @override
   Widget build(BuildContext context) {
-    final s = AppStateScope.of(context).settings;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final appState = AppStateScope.of(context);
+    final s = appState.settings;
+    final allowLandscape = appState.storage.loadAllowLandscape();
+    final mq = MediaQuery.of(context);
 
     const langNames = {0: 'CZ dabing', 1: 'SK dabing', 2: 'Originál EN'};
     const qualNames = {0: 'Automaticky', 1: '4K UHD', 2: '1080p', 3: '720p'};
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Nastavení aplikace'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('OBECNÉ A PŘEHRÁVÁNÍ'),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.speaker_2,
-              title: 'Jazyk a zvuk',
-              subtitle:
-                  'Audio: ${langNames[s.preferredLanguage] ?? 'CZ dabing'}',
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const AudioLanguageSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.captions_bubble,
-              title: 'Titulky',
-              subtitle: 'Živý náhled, velikost, barva, styl a pozadí',
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const SubtitlesSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.slider_horizontal_3,
-              title: 'Kvalita a zdroje',
-              subtitle:
-                  'Kvalita: ${qualNames[s.preferredQuality] ?? 'Automaticky'} • Filtry DoVi/HDR',
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const QualitySourcesSettingsPage(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.navCard(
-              icon: CupertinoIcons.play_circle,
-              title: 'Chování přehrávače a ovládání',
-              subtitle: 'PiP, další díl, Pinch-to-Zoom, haptická odezva',
-              onTap: () => Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => const PlayerBehaviorSettingsPage(),
-                ),
-              ),
-            ),
-          ],
+    Future<void> save(AppSettings next) =>
+        appState.updateSettings(next, reloadHome: false);
+
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Nastavení aplikace',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Přehrávání videa', top: 8),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.play_rectangle,
+            title: 'Automaticky přehrát další díl',
+            value: s.autoPlayNextEpisode,
+            onChanged: (v) => save(s.copyWith(autoPlayNextEpisode: v)),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.rectangle_on_rectangle,
+            title: 'Automatický PiP na pozadí',
+            value: s.autoPipOnBackground,
+            onChanged: (v) => save(s.copyWith(autoPipOnBackground: v)),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.arrow_up_left_arrow_down_right,
+            title: 'Gesto Pinch-to-Zoom',
+            value: s.enablePinchToZoom,
+            onChanged: (v) => save(s.copyWith(enablePinchToZoom: v)),
+          ),
+          _OneplayUI.sectionHeading('Nastavení KinoPlus', top: 24),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.speaker_2,
+            title: 'Jazyk a zvuk',
+            subtitle: 'Audio: ${langNames[s.preferredLanguage] ?? 'CZ dabing'}',
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const AudioLanguageSettingsPage(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.captions_bubble,
+            title: 'Titulky',
+            subtitle: 'Živý náhled, velikost, barva a pozadí',
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const SubtitlesSettingsPage(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.device_phone_portrait,
+            title: 'Haptická odezva',
+            value: s.hapticsEnabled,
+            onChanged: (v) => save(s.copyWith(hapticsEnabled: v)),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.rotate_right,
+            title: 'Otáčení aplikace na šířku',
+            value: allowLandscape,
+            onChanged: (v) async {
+              await appState.storage.saveAllowLandscape(v);
+              if (mounted) setState(() {});
+            },
+          ),
+          _OneplayUI.sectionHeading('Síť a kvalita', top: 24),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.wifi,
+            title: 'Upozornit na mobilní data',
+            value: s.wifiOnlyOrWarnCellular,
+            onChanged: (v) => save(s.copyWith(wifiOnlyOrWarnCellular: v)),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.navCard(
+            icon: CupertinoIcons.slider_horizontal_3,
+            title: 'Kvalita videa',
+            subtitle:
+                '${qualNames[s.preferredQuality] ?? 'Automaticky'} • Filtry DoVi / HDR',
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => const QualitySourcesSettingsPage(),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Aplikace 1: Jazyk a zvuk ---
 
 class AudioLanguageSettingsPage extends StatelessWidget {
   const AudioLanguageSettingsPage({super.key});
@@ -2471,58 +2509,53 @@ class AudioLanguageSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final s = appState.settings;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
+    final mq = MediaQuery.of(context);
     Future<void> save(AppSettings next) =>
         appState.updateSettings(next, reloadHome: false);
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Jazyk a zvuk'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('ZVUKOVÉ PREFERENCE'),
-            _SettingsUI.pickerCard(
-              icon: CupertinoIcons.speaker_2,
-              title: 'Primární jazyk audia',
-              valueText: _audioLangOptions[s.preferredLanguage] ?? 'CZ dabing',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Primární jazyk audia',
-                currentValue: s.preferredLanguage,
-                options: _audioLangOptions,
-                onSelected: (v) => save(s.copyWith(preferredLanguage: v)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.pickerCard(
-              icon: CupertinoIcons.slider_horizontal_3,
-              title: 'Zesílení hlasitosti dialogů',
-              valueText: _boostOptions[s.dialogueBoost] ?? 'Vypnuto (100 %)',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Zesílení hlasitosti dialogů',
-                currentValue: s.dialogueBoost,
-                options: _boostOptions,
-                onSelected: (v) => save(s.copyWith(dialogueBoost: v)),
-              ),
-            ),
-          ],
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Jazyk a zvuk',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Zvukové preference', top: 8),
+          _OneplayUI.pickerCard(
+            icon: CupertinoIcons.speaker_2,
+            title: 'Primární jazyk audia',
+            valueText: _audioLangOptions[s.preferredLanguage] ?? 'CZ dabing',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
+              title: 'Primární jazyk audia',
+              currentValue: s.preferredLanguage,
+              options: _audioLangOptions,
+              onSelected: (v) => save(s.copyWith(preferredLanguage: v)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.pickerCard(
+            icon: CupertinoIcons.slider_horizontal_3,
+            title: 'Zesílení dialogů',
+            valueText: _boostOptions[s.dialogueBoost] ?? 'Vypnuto (100 %)',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
+              title: 'Zesílení dialogů',
+              currentValue: s.dialogueBoost,
+              options: _boostOptions,
+              onSelected: (v) => save(s.copyWith(dialogueBoost: v)),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Aplikace 2: Titulky (s živým interaktivním náhledem) ---
 
 class SubtitlesSettingsPage extends StatelessWidget {
   const SubtitlesSettingsPage({super.key});
@@ -2533,248 +2566,197 @@ class SubtitlesSettingsPage extends StatelessWidget {
     2: 'Velké',
     3: 'Obří',
   };
-
   static const Map<int, String> _subColorOptions = {
     0: 'Bílá',
     1: 'Žlutá (kino)',
     2: 'Světle modrá',
   };
-
   static const Map<int, String> _subFontOptions = {
     0: 'Moderní Sans',
     1: 'Tučné (Bold)',
     2: 'Filmové Serif',
   };
-
   static const Map<int, String> _subBgOptions = {
     0: 'Stín bez pozadí',
     1: 'Poloprůhledný box',
     2: 'Plný černý box',
   };
 
-  static double _fontSizeFromPreset(int preset) {
-    switch (preset) {
-      case 0:
-        return 16.0;
-      case 2:
-        return 24.0;
-      case 3:
-        return 29.0;
-      default:
-        return 20.0;
-    }
-  }
-
-  static Color _colorFromPreset(int preset) {
-    switch (preset) {
-      case 1:
-        return const Color(0xFFFFE066);
-      case 2:
-        return const Color(0xFF7DD3FC);
-      default:
-        return const Color(0xFFFFFFFF);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final s = appState.settings;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
+    final mq = MediaQuery.of(context);
     Future<void> save(AppSettings next) =>
         appState.updateSettings(next, reloadHome: false);
 
-    final previewSize = _fontSizeFromPreset(s.subFontSizePreset);
-    final previewColor = _colorFromPreset(s.subColorPreset);
-    final previewWeight =
-        s.subFontPreset == 1 ? FontWeight.w800 : FontWeight.w600;
-    final previewFamily = s.subFontPreset == 2 ? 'Georgia' : null;
+    final previewSize = switch (s.subFontSizePreset) {
+      0 => 16.0,
+      2 => 24.0,
+      3 => 29.0,
+      _ => 20.0,
+    };
+    final previewColor = switch (s.subColorPreset) {
+      1 => const Color(0xFFFFE066),
+      2 => const Color(0xFF7DD3FC),
+      _ => Colors.white,
+    };
     final Color? previewBg = s.subBgPreset == 0
         ? null
         : (s.subBgPreset == 1
             ? const Color(0xA6000000)
-            : const Color(0xFF000000));
-    final List<Shadow>? previewShadows = s.subBgPreset == 0
-        ? const [
-            Shadow(
-              color: Color(0xFF000000),
-              blurRadius: 8,
-              offset: Offset(0, 1.5),
-            ),
-            Shadow(
-              color: Color(0xFF000000),
-              blurRadius: 3,
-              offset: Offset(1, 1),
-            ),
-          ]
-        : null;
+            : Colors.black);
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Titulky'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('ŽIVÝ NÁHLED TITULKŮ'),
-            Container(
-              height: 172,
-              width: double.infinity,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: _SettingsUI.cardBorder,
-                  width: 0.8,
-                ),
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFF1A2234),
-                    Color(0xFF12141E),
-                    Color(0xFF28161C),
-                  ],
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.asset(
-                    'assets/fanart.jpg',
-                    fit: BoxFit.cover,
-                    opacity: const AlwaysStoppedAnimation(0.45),
-                  ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0x22000000),
-                          Color(0x99000000),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-                      child: Container(
-                        padding: s.subBgPreset == 0
-                            ? EdgeInsets.zero
-                            : const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                        decoration: BoxDecoration(
-                          color: previewBg,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'Takhle budou vypadat vaše titulky ve filmu.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: previewSize,
-                            height: 1.32,
-                            color: previewColor,
-                            fontWeight: previewWeight,
-                            fontFamily: previewFamily,
-                            shadows: previewShadows,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-            _SettingsUI.groupHeader('AUTOMATICKÉ ZAPÍNÁNÍ'),
-            _SettingsUI.switchCard(
-              icon: CupertinoIcons.captions_bubble,
-              title: 'Automaticky zapnout CZ/SK titulky u cizojazyčného audia',
-              value: s.autoSubtitlesForeign,
-              onChanged: (v) => save(
-                s.copyWith(
-                  autoSubtitlesForeign: v,
-                  subtitleMode: v ? 0 : 2,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              icon: CupertinoIcons.star,
-              title: 'Preferovat české titulky před slovenskými',
-              value: s.preferCzSubs,
-              onChanged: (v) => save(s.copyWith(preferCzSubs: v)),
-            ),
-            const SizedBox(height: 22),
-            _SettingsUI.groupHeader('VZHLED TITULKŮ'),
-            _SettingsUI.pickerCard(
-              title: 'Velikost písma',
-              valueText: _subSizeOptions[s.subFontSizePreset] ?? 'Střední',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Velikost písma',
-                currentValue: s.subFontSizePreset,
-                options: _subSizeOptions,
-                onSelected: (v) => save(s.copyWith(subFontSizePreset: v)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.pickerCard(
-              title: 'Barva písma',
-              valueText: _subColorOptions[s.subColorPreset] ?? 'Bílá',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Barva písma',
-                currentValue: s.subColorPreset,
-                options: _subColorOptions,
-                onSelected: (v) => save(s.copyWith(subColorPreset: v)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.pickerCard(
-              title: 'Styl písma',
-              valueText: _subFontOptions[s.subFontPreset] ?? 'Moderní Sans',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Styl písma',
-                currentValue: s.subFontPreset,
-                options: _subFontOptions,
-                onSelected: (v) => save(s.copyWith(subFontPreset: v)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.pickerCard(
-              title: 'Pozadí titulků',
-              valueText: _subBgOptions[s.subBgPreset] ?? 'Stín bez pozadí',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Pozadí titulků',
-                currentValue: s.subBgPreset,
-                options: _subBgOptions,
-                onSelected: (v) => save(s.copyWith(subBgPreset: v)),
-              ),
-            ),
-          ],
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Titulky',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
+        children: [
+          _OneplayUI.sectionHeading('Živý náhled', top: 8),
+          Container(
+            height: 168,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: _OneplayUI.cardBorder, width: 0.8),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.asset(
+                  'assets/fanart.jpg',
+                  fit: BoxFit.cover,
+                  opacity: const AlwaysStoppedAnimation(0.5),
+                ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x22000000), Color(0xAA000000)],
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+                    child: Container(
+                      padding: s.subBgPreset == 0
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                      decoration: BoxDecoration(
+                        color: previewBg,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        'Takhle budou vypadat vaše titulky ve filmu.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: previewSize,
+                          height: 1.3,
+                          color: previewColor,
+                          fontWeight: s.subFontPreset == 1
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          fontFamily: s.subFontPreset == 2 ? 'Georgia' : null,
+                          shadows: s.subBgPreset == 0
+                              ? const [
+                                  Shadow(
+                                    color: Colors.black,
+                                    blurRadius: 8,
+                                    offset: Offset(0, 1.5),
+                                  ),
+                                ]
+                              : null,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _OneplayUI.sectionHeading('Automatické zapínání', top: 22),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.captions_bubble,
+            title: 'Auto CZ/SK u cizojazyčného audia',
+            value: s.autoSubtitlesForeign,
+            onChanged: (v) => save(
+              s.copyWith(autoSubtitlesForeign: v, subtitleMode: v ? 0 : 2),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            icon: CupertinoIcons.star,
+            title: 'Preferovat české titulky před SK',
+            value: s.preferCzSubs,
+            onChanged: (v) => save(s.copyWith(preferCzSubs: v)),
+          ),
+          _OneplayUI.sectionHeading('Vzhled titulků', top: 22),
+          _OneplayUI.pickerCard(
+            title: 'Velikost písma',
+            valueText: _subSizeOptions[s.subFontSizePreset] ?? 'Střední',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
+              title: 'Velikost písma',
+              currentValue: s.subFontSizePreset,
+              options: _subSizeOptions,
+              onSelected: (v) => save(s.copyWith(subFontSizePreset: v)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.pickerCard(
+            title: 'Barva písma',
+            valueText: _subColorOptions[s.subColorPreset] ?? 'Bílá',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
+              title: 'Barva písma',
+              currentValue: s.subColorPreset,
+              options: _subColorOptions,
+              onSelected: (v) => save(s.copyWith(subColorPreset: v)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.pickerCard(
+            title: 'Styl písma',
+            valueText: _subFontOptions[s.subFontPreset] ?? 'Moderní Sans',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
+              title: 'Styl písma',
+              currentValue: s.subFontPreset,
+              options: _subFontOptions,
+              onSelected: (v) => save(s.copyWith(subFontPreset: v)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.pickerCard(
+            title: 'Pozadí titulků',
+            valueText: _subBgOptions[s.subBgPreset] ?? 'Stín bez pozadí',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
+              title: 'Pozadí titulků',
+              currentValue: s.subBgPreset,
+              options: _subBgOptions,
+              onSelected: (v) => save(s.copyWith(subBgPreset: v)),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
-
-// --- Podstránka Aplikace 3: Kvalita a zdroje ---
 
 class QualitySourcesSettingsPage extends StatelessWidget {
   const QualitySourcesSettingsPage({super.key});
@@ -2790,142 +2772,54 @@ class QualitySourcesSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final s = appState.settings;
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
+    final mq = MediaQuery.of(context);
     Future<void> save(AppSettings next) =>
         appState.updateSettings(next, reloadHome: false);
 
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar: _SettingsUI.navBar(context, 'Kvalita a zdroje'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
-          ),
-          children: [
-            _SettingsUI.groupHeader('STREAMY A FILTRY'),
-            _SettingsUI.pickerCard(
-              icon: CupertinoIcons.film,
+    return _OneplayUI.scaffold(
+      context: context,
+      title: 'Kvalita videa',
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 64,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
+        ),
+        children: [
+          _OneplayUI.sectionHeading('Streamy a filtry', top: 8),
+          _OneplayUI.pickerCard(
+            icon: CupertinoIcons.film,
+            title: 'Preferovaná kvalita videa',
+            valueText: _qualityOptions[s.preferredQuality] ?? 'Automaticky',
+            onTap: () => _OneplayUI.showPickerSheet<int>(
+              context,
               title: 'Preferovaná kvalita videa',
-              valueText: _qualityOptions[s.preferredQuality] ?? 'Automaticky',
-              onTap: () => _SettingsUI.showPickerSheet<int>(
-                context,
-                title: 'Preferovaná kvalita videa',
-                currentValue: s.preferredQuality,
-                options: _qualityOptions,
-                onSelected: (v) => save(s.copyWith(preferredQuality: v)),
-              ),
+              currentValue: s.preferredQuality,
+              options: _qualityOptions,
+              onSelected: (v) => save(s.copyWith(preferredQuality: v)),
             ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Upřednostnit soubory po datu vydání na VOD',
-              value: s.prioritizePostVod,
-              onChanged: (v) => save(s.copyWith(prioritizePostVod: v)),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Skrýt Dolby Vision (DoVi)',
-              value: s.filterDovi,
-              onChanged: (v) => save(s.copyWith(filterDovi: v)),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Skrýt HDR streamy',
-              value: s.filterHdr,
-              onChanged: (v) => save(s.copyWith(filterHdr: v)),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Upozornit na mobilní data',
-              value: s.wifiOnlyOrWarnCellular,
-              onChanged: (v) => save(s.copyWith(wifiOnlyOrWarnCellular: v)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// --- Podstránka Aplikace 4: Chování přehrávače a ovládání ---
-
-class PlayerBehaviorSettingsPage extends StatefulWidget {
-  const PlayerBehaviorSettingsPage({super.key});
-
-  @override
-  State<PlayerBehaviorSettingsPage> createState() =>
-      _PlayerBehaviorSettingsPageState();
-}
-
-class _PlayerBehaviorSettingsPageState
-    extends State<PlayerBehaviorSettingsPage> {
-  @override
-  Widget build(BuildContext context) {
-    final appState = AppStateScope.of(context);
-    final s = appState.settings;
-    final allowLandscape = appState.storage.loadAllowLandscape();
-    final bottomPad = MediaQuery.of(context).padding.bottom;
-
-    Future<void> save(AppSettings next) =>
-        appState.updateSettings(next, reloadHome: false);
-
-    return CupertinoPageScaffold(
-      backgroundColor: const Color(0xFF000000),
-      navigationBar:
-          _SettingsUI.navBar(context, 'Chování přehrávače a ovládání'),
-      child: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            (bottomPad > 0.0 ? bottomPad : 20.0) + 28.0,
           ),
-          children: [
-            _SettingsUI.groupHeader('PŘEHRÁVAČ'),
-            _SettingsUI.switchCard(
-              title: 'Automaticky přehrát další díl seriálu',
-              value: s.autoPlayNextEpisode,
-              onChanged: (v) => save(s.copyWith(autoPlayNextEpisode: v)),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Automatický Obraz v obraze (PiP) při odchodu z aplikace',
-              value: s.autoPipOnBackground,
-              onChanged: (v) => save(s.copyWith(autoPipOnBackground: v)),
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Povolit gesto Pinch-to-Zoom (roztahování prsty)',
-              value: s.enablePinchToZoom,
-              onChanged: (v) => save(s.copyWith(enablePinchToZoom: v)),
-            ),
-            const SizedBox(height: 22),
-            _SettingsUI.groupHeader('OVLÁDÁNÍ A ORIENTACE'),
-            _SettingsUI.switchCard(
-              title: 'Povolit otáčení celé aplikace na šířku (Landscape)',
-              value: allowLandscape,
-              onChanged: (v) async {
-                await appState.storage.saveAllowLandscape(v);
-                if (mounted) setState(() {});
-              },
-            ),
-            const SizedBox(height: 10),
-            _SettingsUI.switchCard(
-              title: 'Haptická odezva (Vibrace při ovládání)',
-              subtitle:
-                  'Jemné zavibrování při klepnutí na tlačítka, filtry a gesta',
-              value: s.hapticsEnabled,
-              onChanged: (v) => save(s.copyWith(hapticsEnabled: v)),
-            ),
-          ],
-        ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            title: 'Upřednostnit soubory po datu VOD',
+            value: s.prioritizePostVod,
+            onChanged: (v) => save(s.copyWith(prioritizePostVod: v)),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            title: 'Skrýt Dolby Vision (DoVi)',
+            value: s.filterDovi,
+            onChanged: (v) => save(s.copyWith(filterDovi: v)),
+          ),
+          const SizedBox(height: 10),
+          _OneplayUI.switchCard(
+            title: 'Skrýt HDR streamy',
+            value: s.filterHdr,
+            onChanged: (v) => save(s.copyWith(filterHdr: v)),
+          ),
+        ],
       ),
     );
   }
