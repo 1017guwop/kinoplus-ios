@@ -499,6 +499,7 @@ jobs:
                          let mePlayer = playerLayer?.player as? KSMEPlayer,
                          let pip = mePlayer.pipController
                       {
+                          pip.delegate = self
                           pip.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
                           (mePlayer.videoOutput as? MetalPlayView)?.isPipSubtitleEnabled = true
                           if !pip.isPictureInPictureActive {
@@ -530,6 +531,7 @@ jobs:
                           if #available(iOS 15.0, *),
                              let mePlayer = playerLayer?.player as? KSMEPlayer
                           {
+                              mePlayer.pipController?.delegate = self
                               mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = nextAuto
                               mePlayer.pipController?.invalidatePlaybackState()
                           }
@@ -561,6 +563,7 @@ jobs:
 
                   if #available(iOS 15.0, *) {
                       if let mePlayer = layer.player as? KSMEPlayer {
+                          mePlayer.pipController?.delegate = self
                           mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
                       }
                       pipCancellable = layer.$isPipActive
@@ -593,11 +596,14 @@ jobs:
               }
 
               private func cleanupPlayer() {
-                  if let mePlayer = playerLayer?.player as? KSMEPlayer,
-                     let metalView = mePlayer.videoOutput as? MetalPlayView
-                  {
-                      metalView.isPipSubtitleEnabled = false
-                      metalView.pipSubtitleProvider = nil
+                  if let mePlayer = playerLayer?.player as? KSMEPlayer {
+                      if #available(iOS 15.0, *) {
+                          mePlayer.pipController?.delegate = nil
+                      }
+                      if let metalView = mePlayer.videoOutput as? MetalPlayView {
+                          metalView.isPipSubtitleEnabled = false
+                          metalView.pipSubtitleProvider = nil
+                      }
                   }
                   cleanupBox.cleanup()
                   for subview in containerView.subviews {
@@ -775,6 +781,7 @@ jobs:
                       layer.player.playbackVolume = desiredVolume
                       layer.player.playbackRate = desiredRate
                       if #available(iOS 15.0, *), let mePlayer = layer.player as? KSMEPlayer {
+                          mePlayer.pipController?.delegate = self
                           mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
                           mePlayer.pipController?.invalidatePlaybackState()
                       }
@@ -839,6 +846,37 @@ jobs:
               func player(layer _: KSPlayerLayer, bufferedCount _: Int, consumeTime _: TimeInterval) {}
           }
 
+          @available(iOS 15.0, *)
+          extension KSPlayerPlatformView: AVPictureInPictureControllerDelegate {
+              func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) {
+                  handlePipActiveChanged(true)
+              }
+
+              func pictureInPictureControllerDidStartPictureInPicture(_: AVPictureInPictureController) {
+                  handlePipActiveChanged(true)
+              }
+
+              func pictureInPictureControllerDidStopPictureInPicture(_: AVPictureInPictureController) {
+                  handlePipActiveChanged(false)
+              }
+
+              func pictureInPictureController(
+                  _: AVPictureInPictureController,
+                  failedToStartPictureInPictureWithError _: Error
+              ) {
+                  handlePipActiveChanged(false)
+              }
+
+              func pictureInPictureController(
+                  _: AVPictureInPictureController,
+                  restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+              ) {
+                  didExplicitStopPip = true
+                  handlePipActiveChanged(false)
+                  completionHandler(true)
+              }
+          }
+
           final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
               private let messenger: FlutterBinaryMessenger
 
@@ -866,6 +904,25 @@ jobs:
           @objc class AppDelegate: FlutterAppDelegate {
               private var airPlayPicker: AVRoutePickerView?
 
+              private func activeRootView() -> UIView? {
+                  if let v = self.window?.rootViewController?.view {
+                      return v
+                  }
+                  if #available(iOS 13.0, *) {
+                      for scene in UIApplication.shared.connectedScenes {
+                          if let windowScene = scene as? UIWindowScene {
+                              for w in windowScene.windows where w.isKeyWindow {
+                                  return w.rootViewController?.view
+                              }
+                              if let w = windowScene.windows.first {
+                                  return w.rootViewController?.view
+                              }
+                          }
+                      }
+                  }
+                  return UIApplication.shared.windows.first?.rootViewController?.view
+              }
+
               override func application(
                   _ application: UIApplication,
                   didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -885,20 +942,19 @@ jobs:
                   GeneratedPluginRegistrant.register(with: self)
 
                   if let registrar = registrar(forPlugin: "KinoPlusKSPlayerPlugin") {
-                      let factory = KSPlayerPlatformViewFactory(messenger: registrar.messenger())
+                      let messenger = registrar.messenger()
+                      let factory = KSPlayerPlatformViewFactory(messenger: messenger)
                       registrar.register(factory, withId: "cz.kinoplus/ksplayer_view")
-                  }
 
-                  if let controller = window?.rootViewController as? FlutterViewController {
                       let mediaChannel = FlutterMethodChannel(
                           name: "cz.kinoplus/ios_media",
-                          binaryMessenger: controller.binaryMessenger
+                          binaryMessenger: messenger
                       )
                       mediaChannel.setMethodCallHandler { [weak self] call, result in
                           if call.method == "showAirPlayPicker" {
                               DispatchQueue.main.async {
                                   guard let self,
-                                        let rootView = self.window?.rootViewController?.view else {
+                                        let rootView = self.activeRootView() else {
                                       result(false)
                                       return
                                   }
@@ -930,7 +986,7 @@ jobs:
 
                       let pipChannel = FlutterMethodChannel(
                           name: "cz.kinoplus/native_pip",
-                          binaryMessenger: controller.binaryMessenger
+                          binaryMessenger: messenger
                       )
                       pipChannel.setMethodCallHandler { call, result in
                           DispatchQueue.main.async {
