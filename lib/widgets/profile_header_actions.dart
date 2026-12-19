@@ -9,17 +9,17 @@ import '../theme/netflix_theme.dart';
 import 'liquid_glass.dart';
 
 /// Znovupoužitelný widget pro pravý horní roh na všech 4 hlavních záložkách
-/// + Oneplay přepínač profilů.
+/// + moderní černý přepínač profilů sladěný s logem KINO+.
 class ProfileHeaderActions extends StatelessWidget {
   const ProfileHeaderActions({super.key});
 
   static const List<List<Color>> _avatarGradients = [
-    [Color(0xFF1A2A6C), Color(0xFF0A0F2C)],
-    [Color(0xFFE50914), Color(0xFF6B0000)],
+    [Color(0xFFFF7A00), Color(0xFFFF2D78)],
     [Color(0xFF0A84FF), Color(0xFF003B99)],
     [Color(0xFF1D976C), Color(0xFF0D4D37)],
-    [Color(0xFFFF9F0A), Color(0xFF8C4300)],
-    [Color(0xFF8E2DE2), Color(0xFF3E0F6B)],
+    [Color(0xFFFF9F0A), Color(0xFFE50914)],
+    [Color(0xFF8E2DE2), Color(0xFFFF2D78)],
+    [Color(0xFF1A2A6C), Color(0xFF0A0F2C)],
   ];
 
   static List<Color> gradientForIndex(int idx) =>
@@ -84,26 +84,40 @@ class ProfileHeaderActions extends StatelessWidget {
             ),
           );
 
+    if (showActiveBorder) {
+      return Container(
+        width: size,
+        height: size,
+        padding: const EdgeInsets.all(2.2),
+        decoration: BoxDecoration(
+          gradient: KinoLogoStyle.diagonalGradient,
+          borderRadius: BorderRadius.circular(borderRadius),
+          boxShadow: [
+            BoxShadow(
+              color: KinoLogoStyle.coral.withValues(alpha: 0.32),
+              blurRadius: 14,
+              spreadRadius: 0.5,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(
+            (borderRadius - 2.2).clamp(4.0, 999.0),
+          ),
+          child: inner,
+        ),
+      );
+    }
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
-          color: showActiveBorder
-              ? Colors.white
-              : const Color(0x26FFFFFF),
-          width: showActiveBorder ? 2.2 : 0.8,
+          color: const Color(0x22FFFFFF),
+          width: 0.8,
         ),
-        boxShadow: showActiveBorder
-            ? [
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.14),
-                  blurRadius: 14,
-                  spreadRadius: 1,
-                ),
-              ]
-            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: inner,
@@ -134,12 +148,12 @@ class ProfileHeaderActions extends StatelessWidget {
             maxLength: 6,
             keyboardType: TextInputType.number,
             placeholder: 'Zadejte PIN',
-            placeholderStyle: const TextStyle(color: Color(0xFF8E8E9E)),
+            placeholderStyle: const TextStyle(color: Color(0xFF8E8E93)),
             style: const TextStyle(color: Colors.white, letterSpacing: 4),
             textAlign: TextAlign.center,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1A2D),
+              color: const Color(0xFF1A1A20),
               borderRadius: BorderRadius.circular(8),
             ),
           ),
@@ -180,8 +194,8 @@ class ProfileHeaderActions extends StatelessWidget {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0A0A1B),
-      barrierColor: Colors.black.withValues(alpha: 0.68),
+      backgroundColor: const Color(0xFF0A0A0D),
+      barrierColor: Colors.black.withValues(alpha: 0.70),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -216,7 +230,7 @@ class ProfileHeaderActions extends StatelessWidget {
                 'Každý profil má vlastní Rozkoukané, seznam i Trakt.tv.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: Color(0xFF8E8E9E),
+                  color: Color(0xFF8E8E93),
                   fontSize: 12.5,
                   decoration: TextDecoration.none,
                 ),
@@ -228,14 +242,15 @@ class ProfileHeaderActions extends StatelessWidget {
                 alignment: WrapAlignment.center,
                 children: [
                   for (final p in appState.profiles)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+                    LiquidGlassPressable(
+                      pressedScale: 0.94,
                       onTap: () {
                         Navigator.of(ctx).pop();
                         if (p.id != appState.activeProfile.id) {
                           promptPinAndSwitch(context, appState, p);
                         }
                       },
+                      haptic: false,
                       child: SizedBox(
                         width: 78,
                         child: Column(
@@ -260,7 +275,7 @@ class ProfileHeaderActions extends StatelessWidget {
                                       width: 22,
                                       height: 22,
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF17172A),
+                                        color: const Color(0xFF1A1A20),
                                         shape: BoxShape.circle,
                                         border: Border.all(
                                           color: const Color(0x33FFFFFF),
@@ -285,7 +300,7 @@ class ProfileHeaderActions extends StatelessWidget {
                               style: TextStyle(
                                 color: p.id == appState.activeProfile.id
                                     ? Colors.white
-                                    : const Color(0xFF9A9AAE),
+                                    : const Color(0xFF8E8E93),
                                 fontSize: 13,
                                 fontWeight: p.id == appState.activeProfile.id
                                     ? FontWeight.w700
@@ -297,8 +312,8 @@ class ProfileHeaderActions extends StatelessWidget {
                         ),
                       ),
                     ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  LiquidGlassPressable(
+                    pressedScale: 0.94,
                     onTap: () {
                       Navigator.of(ctx).pop();
                       Navigator.of(context).push(
@@ -307,6 +322,7 @@ class ProfileHeaderActions extends StatelessWidget {
                         ),
                       );
                     },
+                    haptic: false,
                     child: SizedBox(
                       width: 78,
                       child: Column(
@@ -316,7 +332,7 @@ class ProfileHeaderActions extends StatelessWidget {
                             width: 72,
                             height: 72,
                             decoration: BoxDecoration(
-                              color: const Color(0xFF17172A),
+                              color: const Color(0xFF15151A),
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
                                 color: const Color(0x1FFFFFFF),
@@ -326,7 +342,7 @@ class ProfileHeaderActions extends StatelessWidget {
                             alignment: Alignment.center,
                             child: const Icon(
                               CupertinoIcons.plus,
-                              color: Color(0xFFB5B5C7),
+                              color: Color(0xFFB5B5BD),
                               size: 26,
                             ),
                           ),
@@ -337,7 +353,7 @@ class ProfileHeaderActions extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: Color(0xFF9A9AAE),
+                              color: Color(0xFF8E8E93),
                               fontSize: 12.5,
                               fontWeight: FontWeight.w500,
                               decoration: TextDecoration.none,
@@ -350,28 +366,33 @@ class ProfileHeaderActions extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  borderRadius: BorderRadius.circular(14),
-                  color: const Color(0xFF1A1A2F),
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    Navigator.of(context).push(
-                      CupertinoPageRoute<void>(
-                        builder: (_) =>
-                            const SettingsScreen(initialManageMode: true),
-                      ),
-                    );
-                  },
+              LiquidGlassPressable(
+                pressedScale: 0.97,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  Navigator.of(context).push(
+                    CupertinoPageRoute<void>(
+                      builder: (_) =>
+                          const SettingsScreen(initialManageMode: true),
+                    ),
+                  );
+                },
+                haptic: false,
+                child: Container(
+                  height: 50,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    gradient: KinoLogoStyle.gradient,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
                   child: const Text(
                     'Spravovat profily',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      decoration: TextDecoration.none,
                     ),
                   ),
                 ),

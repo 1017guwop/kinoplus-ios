@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -260,6 +259,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   double _brightness = 1.0;
   double _volume = 100.0;
+  double _volumeBeforeMute = 100.0;
+  bool _isAudioMuted = false;
 
   int _sleepMinutes = 0;
   bool _sleepAtEpisodeEnd = false;
@@ -280,6 +281,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Offset? _lastDoubleTapPos;
   int? _doubleTapFeedbackSec;
+  int _doubleTapPulseSeq = 0;
 
   int? _pendingResumeSec;
   String _lastScrobbleState = '';
@@ -308,6 +310,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _videoScale = pip.videoScale;
       _playbackSpeed = pip.playbackSpeed;
       _volume = pip.volume;
+      _volumeBeforeMute = pip.volume > 0 ? pip.volume : 100.0;
       _subDelaySec = pip.subDelaySec;
       _lastScrobbleState = pip.lastScrobbleState;
       _positionNotifier.value = pip.position;
@@ -493,6 +496,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         2 => 200.0,
         _ => 100.0,
       };
+      _volumeBeforeMute = _volume;
     }
     _subFontSize = switch (s.subFontSizePreset) {
       0 => 18.0,
@@ -586,8 +590,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_disposed || !mounted) return null;
     switch (call.method) {
       case 'onPipTogglePlay':
-        final args = call.arguments as Map?;
-        final wantPlay = args?['playing'] as bool?;
+        final wantPlay = (call.arguments as Map?)?['playing'] as bool?;
         if (wantPlay == true) {
           await _play();
         } else if (wantPlay == false) {
@@ -598,7 +601,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _syncNativePipState();
         break;
       case 'onPipSkip':
-        final sec = ((call.arguments as Map?)?['seconds'] as num?)?.toInt() ?? 10;
+        final sec =
+            ((call.arguments as Map?)?['seconds'] as num?)?.toInt() ?? 10;
         _seekRelative(sec);
         break;
       case 'onPipStarted':
@@ -719,10 +723,24 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _setNativeAudioTrack(KsAudioTrack track) async {
-    setState(() => _activeAudio = track);
+    setState(() {
+      _isAudioMuted = false;
+      _activeAudio = track;
+      _volume = _volumeBeforeMute > 0 ? _volumeBeforeMute : 100.0;
+    });
+    await _setNativeVolume(_volume);
     try {
       await _ksChannel.invokeMethod<bool>('setAudioTrack', {'id': track.id});
     } catch (_) {}
+  }
+
+  Future<void> _setNativeAudioOff() async {
+    setState(() {
+      if (_volume > 0) _volumeBeforeMute = _volume;
+      _isAudioMuted = true;
+      _volume = 0.0;
+    });
+    await _setNativeVolume(0.0);
   }
 
   Future<void> _setNativeSubtitleTrack(KsSubtitleTrack track) async {
@@ -1051,22 +1069,15 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _showZoomBadge(double scale, {bool autoHide = true}) {
     _zoomBadgeTimer?.cancel();
     final pct = (scale * 100).round();
-    setState(() => _zoomBadgeText =
-        scale <= 1.02 ? 'Přizpůsobit (100 %)' : 'Vyplnit ($pct %)');
+    final label = (scale - 1.0).abs() <= 0.02
+        ? 'Originál (100 %)'
+        : (scale < 1.0 ? 'Zmenšeno ($pct %)' : 'Zvětšeno ($pct %)');
+    setState(() => _zoomBadgeText = label);
     if (autoHide) {
       _zoomBadgeTimer = Timer(const Duration(seconds: 1), () {
         if (mounted) setState(() => _zoomBadgeText = null);
       });
     }
-  }
-
-  void _toggleZoomPreset() {
-    if (!_appState.settings.enablePinchToZoom) return;
-    AppHaptics.selection();
-    final next = _videoScale > 1.08 ? 1.0 : 1.28;
-    setState(() => _videoScale = next);
-    _showZoomBadge(next, autoHide: true);
-    if (_showControls) _resetHudTimer();
   }
 
   void _seekRelative(int seconds, {bool showRipple = false}) {
@@ -1081,8 +1092,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     _syncNativePipState();
     if (showRipple) {
       _doubleTapFeedbackTimer?.cancel();
-      setState(() => _doubleTapFeedbackSec = seconds);
-      _doubleTapFeedbackTimer = Timer(const Duration(milliseconds: 650), () {
+      setState(() {
+        _doubleTapFeedbackSec = seconds;
+        _doubleTapPulseSeq++;
+      });
+      _doubleTapFeedbackTimer = Timer(const Duration(milliseconds: 680), () {
         if (mounted) setState(() => _doubleTapFeedbackSec = null);
       });
     }
@@ -1124,10 +1138,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onScaleUpdate(ScaleUpdateDetails details) {
     if (_isLocked) return;
     final size = MediaQuery.of(context).size;
+    // Zoom nyní dovoluje i ZMENŠIT video pod 100 % (50 % – 140 %) kvůli výřezu iPhonu
     if ((details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) &&
         _appState.settings.enablePinchToZoom) {
       final nextScale =
-          (_pinchStartScale * details.scale).clamp(1.0, 1.35).toDouble();
+          (_pinchStartScale * details.scale).clamp(0.50, 1.40).toDouble();
       setState(() {
         _dragAxis = _DragAxis.pinch;
         _videoScale = nextScale;
@@ -1169,7 +1184,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       final delta =
           -(_dragAccumDy / (size.height.clamp(200.0, 1400.0) * 0.65)) * 200.0;
       final nextVol = (_dragStartVolume + delta).clamp(0.0, 200.0).toDouble();
-      setState(() => _volume = nextVol);
+      setState(() {
+        _volume = nextVol;
+        _isAudioMuted = nextVol <= 0.1;
+        if (nextVol > 0.1) _volumeBeforeMute = nextVol;
+      });
       unawaited(_setNativeVolume(nextVol));
     }
   }
@@ -1184,7 +1203,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _syncNativePipState();
     } else if (_dragAxis == _DragAxis.pinch) {
       AppHaptics.selection();
-      final snapped = _videoScale < 1.03 ? 1.0 : _videoScale;
+      final snapped = (_videoScale - 1.0).abs() < 0.03 ? 1.0 : _videoScale;
       setState(() => _videoScale = snapped);
       _showZoomBadge(snapped, autoHide: true);
     }
@@ -1200,7 +1219,11 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _setVolumePreset(double vol) async {
     AppHaptics.selection();
-    setState(() => _volume = vol);
+    setState(() {
+      _volume = vol;
+      _volumeBeforeMute = vol;
+      _isAudioMuted = false;
+    });
     await _setNativeVolume(vol);
   }
 
@@ -1326,36 +1349,413 @@ class _PlayerScreenState extends State<PlayerScreen>
     };
   }
 
-  String _formatTrackLabel({
+  (String title, String subtitle) _formatTrackParts({
     required String? title,
     required String? language,
-    required String id,
     required int idx,
     required bool isDup,
     required String fallbackPrefix,
   }) {
     final t = (title ?? '').trim();
     final lang = _formatLangName(language);
-    if (t.isNotEmpty && lang.isNotEmpty) {
-      return t.toLowerCase() == lang.toLowerCase() ? lang : '$lang • $t';
+    if (lang.isNotEmpty && t.isNotEmpty && t.toLowerCase() != lang.toLowerCase()) {
+      return (lang, t);
+    }
+    if (lang.isNotEmpty) {
+      return (isDup ? '$lang • $idx' : lang, '');
     }
     if (t.isNotEmpty) {
-      if (t.toLowerCase().startsWith('aac') ||
-          t.toLowerCase().startsWith('ac3') ||
-          t.toLowerCase().startsWith('eac3')) {
-        return 'Výchozí stopa ($t)';
-      }
-      return t;
+      return (t, '');
     }
-    if (lang.isNotEmpty) return isDup ? '$lang • Stopa $idx' : lang;
-    return '$fallbackPrefix $idx';
+    return ('$fallbackPrefix $idx', '');
+  }
+
+  String _videoResolutionText() {
+    switch (widget.stream.resolution) {
+      case '4K':
+        return '3840 × 2160';
+      case '1080p':
+        return '1920 × 1080';
+      case '720p':
+        return '1280 × 720';
+      default:
+        return widget.stream.resolution;
+    }
+  }
+
+  // Pomocná animace rozbalení jako nativní Apple Liquid Glass menu
+  Widget _applePopoverTransition(
+    Animation<double> anim,
+    Alignment anchor,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: anim,
+      curve: Curves.easeOutBack,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+      child: ScaleTransition(
+        alignment: anchor,
+        scale: Tween<double>(begin: 0.72, end: 1.0).animate(curved),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _popoverSectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+              decoration: TextDecoration.none,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Container(
+              height: 0.6,
+              color: Colors.white.withValues(alpha: 0.18),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _popoverCheckItem({
+    required String title,
+    String subtitle = '',
+    required bool selected,
+    bool muted = false,
+    required VoidCallback onTap,
+  }) {
+    return LiquidGlassPressable(
+      pressedScale: 0.96,
+      onTap: onTap,
+      haptic: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (c, a) =>
+                    ScaleTransition(scale: a, child: c),
+                child: selected
+                    ? const Icon(
+                        CupertinoIcons.checkmark_circle_fill,
+                        key: ValueKey('on'),
+                        color: Colors.white,
+                        size: 19,
+                      )
+                    : const SizedBox.shrink(key: ValueKey('off')),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: muted
+                          ? Colors.white54
+                          : (selected ? Colors.white : Colors.white.withValues(alpha: 0.88)),
+                      fontSize: 14.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // -------------------------------------------------------------------------
-  // Přepracované průhledné Liquid Glass okno: ZVUK A TITULKY (3 přehledné taby)
+  // 1) KOMPAKTNÍ APPLE LIQUID GLASS POPOVER: VIDEO / AUDIO / TITULKY
+  //    (přesně podle prvních 2 fotek, vyjíždí přímo z tlačítka)
   // -------------------------------------------------------------------------
 
-  void _openAudioAndSubtitleSheet() {
+  void _openAudioAndSubtitlePopover() {
+    _hudTimer?.cancel();
+    final audioTracks = _tracks.audio
+        .where((tr) => tr.id != 'no' && tr.id != 'auto')
+        .toList();
+    final subTracks = _tracks.subtitle
+        .where((tr) => tr.id != 'no' && tr.id != 'auto')
+        .toList();
+
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Zavřít',
+      barrierColor: Colors.black.withValues(alpha: 0.18),
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (ctx, _, __) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final mq = MediaQuery.of(ctx);
+          final maxH = (mq.size.height - 96).clamp(210.0, 390.0);
+
+          final videoMeta = [
+            widget.stream.codecShort,
+            if (widget.stream.hdrLabel.isNotEmpty) widget.stream.hdrLabel,
+          ].join(' · ');
+
+          return SafeArea(
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 18, bottom: 56),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 292,
+                      maxHeight: maxH,
+                    ),
+                    child: PlayerGlassSurface(
+                      borderRadius: 24,
+                      fillColor: Colors.black.withValues(alpha: 0.24),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // VIDEO
+                            _popoverSectionHeader('Video'),
+                            _popoverCheckItem(
+                              title: _videoResolutionText(),
+                              subtitle: videoMeta,
+                              selected: true,
+                              onTap: () {},
+                            ),
+
+                            // AUDIO
+                            _popoverSectionHeader('Audio'),
+                            _popoverCheckItem(
+                              title: 'Off',
+                              muted: true,
+                              selected: _isAudioMuted,
+                              onTap: () {
+                                AppHaptics.selection();
+                                _setNativeAudioOff();
+                                setModalState(() {});
+                              },
+                            ),
+                            if (audioTracks.isEmpty)
+                              _popoverCheckItem(
+                                title: 'Výchozí stopa',
+                                selected: !_isAudioMuted,
+                                onTap: () {
+                                  AppHaptics.selection();
+                                  _setVolumePreset(_volumeBeforeMute);
+                                  setModalState(() {});
+                                },
+                              )
+                            else
+                              ...List.generate(audioTracks.length, (i) {
+                                final tr = audioTracks[i];
+                                final (t, s) = _formatTrackParts(
+                                  title: tr.title,
+                                  language: tr.language,
+                                  idx: i + 1,
+                                  isDup: audioTracks.length > 1,
+                                  fallbackPrefix: 'Zvuk',
+                                );
+                                return _popoverCheckItem(
+                                  title: t,
+                                  subtitle: s,
+                                  selected:
+                                      !_isAudioMuted && tr == _activeAudio,
+                                  onTap: () {
+                                    AppHaptics.selection();
+                                    _setNativeAudioTrack(tr);
+                                    setModalState(() {});
+                                  },
+                                );
+                              }),
+
+                            // TITULKY
+                            _popoverSectionHeader('Titulky'),
+                            _popoverCheckItem(
+                              title: 'Off',
+                              muted: true,
+                              selected: _activeSub == KsSubtitleTrack.no(),
+                              onTap: () {
+                                AppHaptics.selection();
+                                _setNativeSubtitleTrack(KsSubtitleTrack.no());
+                                setModalState(() {});
+                              },
+                            ),
+                            if (_activeSub.uri != null &&
+                                _activeSub.uri!.isNotEmpty)
+                              _popoverCheckItem(
+                                title: _activeSub.title ?? 'Externí titulky',
+                                selected: true,
+                                onTap: () {},
+                              ),
+                            ...List.generate(subTracks.length, (i) {
+                              final tr = subTracks[i];
+                              final (t, s) = _formatTrackParts(
+                                title: tr.title,
+                                language: tr.language,
+                                idx: i + 1,
+                                isDup: subTracks.length > 1,
+                                fallbackPrefix: 'Titulky',
+                              );
+                              return _popoverCheckItem(
+                                title: t,
+                                subtitle: s,
+                                selected: tr == _activeSub,
+                                onTap: () {
+                                  AppHaptics.selection();
+                                  _setNativeSubtitleTrack(tr);
+                                  setModalState(() {});
+                                },
+                              );
+                            }),
+
+                            const SizedBox(height: 6),
+                            Container(
+                              height: 0.6,
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                            const SizedBox(height: 4),
+
+                            // Import / Titulky.com
+                            LiquidGlassPressable(
+                              pressedScale: 0.96,
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                _openTitulkySearchModal();
+                              },
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 9,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.cloud_download,
+                                      color: Colors.white,
+                                      size: 19,
+                                    ),
+                                    SizedBox(width: 11),
+                                    Expanded(
+                                      child: Text(
+                                        'Import titulků (Titulky.com)',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          decoration: TextDecoration.none,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            // Nastavení zvuku a titulků (pod Import titulků)
+                            LiquidGlassPressable(
+                              pressedScale: 0.96,
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                _openAudioSubtitleSettingsModal();
+                              },
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 9,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.slider_horizontal_3,
+                                      color: Colors.white,
+                                      size: 19,
+                                    ),
+                                    SizedBox(width: 11),
+                                    Expanded(
+                                      child: Text(
+                                        'Nastavení zvuku a titulků',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          decoration: TextDecoration.none,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      CupertinoIcons.chevron_right,
+                                      color: Colors.white54,
+                                      size: 15,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+      transitionBuilder: (_, anim, __, child) =>
+          _applePopoverTransition(anim, Alignment.bottomLeft, child),
+    ).whenComplete(() {
+      if (mounted && _showControls) _resetHudTimer();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 2) MODERNÍ LIQUID GLASS OKNO: IMPORT TITULKŮ (Titulky.com)
+  // -------------------------------------------------------------------------
+
+  void _openTitulkySearchModal() {
     _hudTimer?.cancel();
     final baseName = widget.ctx.titleOrig.isNotEmpty
         ? widget.ctx.titleOrig
@@ -1366,32 +1766,27 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? '$baseName S${widget.ctx.season.toString().padLeft(2, '0')}E${widget.ctx.episode.toString().padLeft(2, '0')}'
         : baseName;
 
-    final titulkyCtrl = TextEditingController(text: defaultQuery);
-    int activeTab = 0; // 0 = Zvuk, 1 = Titulky, 2 = Vzhled
-    bool showSearch = false;
+    final ctrl = TextEditingController(text: defaultQuery);
     bool searching = false;
-    String? searchErr;
-    String? downloadingId;
+    bool didAutoSearch = false;
+    String? err;
+    String? busyId;
     List<TitulkyItem> results = [];
 
     showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Zavřít',
-      barrierColor: Colors.black.withValues(alpha: 0.38),
-      transitionDuration: const Duration(milliseconds: 220),
+      barrierColor: Colors.black.withValues(alpha: 0.34),
+      transitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (ctx, _, __) => StatefulBuilder(
         builder: (ctx, setModalState) {
-          final mq = MediaQuery.of(ctx);
-          final maxH = (mq.size.height * 0.84).clamp(260.0, 420.0);
-          final maxW = (mq.size.width * 0.68).clamp(320.0, 560.0);
-
           Future<void> runSearch() async {
-            final q = titulkyCtrl.text.trim();
+            final q = ctrl.text.trim();
             if (q.isEmpty) return;
             setModalState(() {
               searching = true;
-              searchErr = null;
+              err = null;
             });
             try {
               final res = await _appState.titulky.searchSubtitles(
@@ -1408,18 +1803,23 @@ class _PlayerScreenState extends State<PlayerScreen>
             } catch (e) {
               if (!ctx.mounted) return;
               setModalState(() {
-                searchErr = e.toString().replaceFirst('Exception: ', '');
+                err = e.toString().replaceFirst('Exception: ', '');
                 searching = false;
               });
             }
           }
 
-          Future<void> activateSub(TitulkyItem item) async {
-            if (downloadingId != null) return;
+          if (!didAutoSearch) {
+            didAutoSearch = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) => runSearch());
+          }
+
+          Future<void> activate(TitulkyItem item) async {
+            if (busyId != null) return;
             AppHaptics.medium();
             setModalState(() {
-              downloadingId = item.id;
-              searchErr = null;
+              busyId = item.id;
+              err = null;
             });
             try {
               final path = await _appState.titulky
@@ -1443,13 +1843,225 @@ class _PlayerScreenState extends State<PlayerScreen>
             } catch (e) {
               if (!ctx.mounted) return;
               setModalState(() {
-                downloadingId = null;
-                searchErr = e.toString().replaceFirst('Exception: ', '');
+                busyId = null;
+                err = e.toString().replaceFirst('Exception: ', '');
               });
             }
           }
 
-          Widget segmentedRow<T>({
+          final mq = MediaQuery.of(ctx);
+          return SafeArea(
+            child: Center(
+              child: Material(
+                type: MaterialType.transparency,
+                child: SizedBox(
+                  width: (mq.size.width * 0.66).clamp(320.0, 520.0),
+                  height: (mq.size.height * 0.80).clamp(240.0, 360.0),
+                  child: PlayerGlassSurface(
+                    borderRadius: 24,
+                    fillColor: Colors.black.withValues(alpha: 0.30),
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: CupertinoTextField(
+                                controller: ctrl,
+                                placeholder: 'Hledat na Titulky.com...',
+                                placeholderStyle: const TextStyle(
+                                  color: Colors.white54,
+                                  fontSize: 13.5,
+                                ),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.32),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                    width: 0.6,
+                                  ),
+                                ),
+                                onSubmitted: (_) => runSearch(),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            PlayerGlassIconButton(
+                              icon: CupertinoIcons.search,
+                              size: 36,
+                              iconSize: 16,
+                              onTap: () {
+                                if (!searching) runSearch();
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            PlayerGlassIconButton(
+                              icon: CupertinoIcons.xmark,
+                              size: 36,
+                              iconSize: 15,
+                              onTap: () => Navigator.of(ctx).pop(),
+                            ),
+                          ],
+                        ),
+                        if (err != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              err!,
+                              style: const TextStyle(
+                                color: KinoLogoStyle.pink,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: searching
+                              ? const Center(child: CupertinoActivityIndicator())
+                              : results.isEmpty
+                                  ? const Center(
+                                      child: Text(
+                                        'Žádné titulky nenalezeny.',
+                                        style: TextStyle(
+                                          color: Colors.white60,
+                                          fontSize: 13,
+                                          decoration: TextDecoration.none,
+                                        ),
+                                      ),
+                                    )
+                                  : ListView.separated(
+                                      physics: const BouncingScrollPhysics(),
+                                      itemCount: results.length,
+                                      separatorBuilder: (_, __) =>
+                                          const SizedBox(height: 6),
+                                      itemBuilder: (_, idx) {
+                                        final item = results[idx];
+                                        final isBusy = busyId == item.id;
+                                        return LiquidGlassPressable(
+                                          pressedScale: 0.97,
+                                          onTap: () => activate(item),
+                                          haptic: false,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 11,
+                                              vertical: 9,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.08),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: item.language == 'SK'
+                                                        ? const Color(0xE6164E63)
+                                                        : const Color(0xE614532D),
+                                                    borderRadius:
+                                                        BorderRadius.circular(5),
+                                                  ),
+                                                  child: Text(
+                                                    item.language,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      decoration:
+                                                          TextDecoration.none,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 9),
+                                                Expanded(
+                                                  child: Text(
+                                                    item.releaseName.isNotEmpty
+                                                        ? item.releaseName
+                                                        : item.title,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 13,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      decoration:
+                                                          TextDecoration.none,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                isBusy
+                                                    ? const CupertinoActivityIndicator(
+                                                        radius: 8)
+                                                    : const Icon(
+                                                        CupertinoIcons
+                                                            .arrow_down_circle,
+                                                        color: Colors.white70,
+                                                        size: 18,
+                                                      ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+      transitionBuilder: (_, anim, __, child) =>
+          _applePopoverTransition(anim, Alignment.center, child),
+    ).whenComplete(() {
+      ctrl.dispose();
+      if (mounted && _showControls) _resetHudTimer();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 3) MODERNÍ LIQUID GLASS OKNO: NASTAVENÍ ZVUKU A TITULKŮ
+  //    (3 čisté záložky: Zvuk | Synchronizace | Vzhled)
+  // -------------------------------------------------------------------------
+
+  void _openAudioSubtitleSettingsModal() {
+    _hudTimer?.cancel();
+    int activeTab = 0;
+
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Zavřít',
+      barrierColor: Colors.black.withValues(alpha: 0.28),
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (ctx, _, __) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final mq = MediaQuery.of(ctx);
+          final maxW = (mq.size.width * 0.62).clamp(320.0, 480.0);
+
+          Widget seg<T>({
             required List<(T, String)> items,
             required T current,
             required ValueChanged<T> onPick,
@@ -1457,7 +2069,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             return Container(
               padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.30),
+                color: Colors.black.withValues(alpha: 0.26),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: Colors.white.withValues(alpha: 0.10),
@@ -1476,7 +2088,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                         setModalState(() {});
                       },
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 140),
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeOutCubic,
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         decoration: BoxDecoration(
                           color: sel
@@ -1504,144 +2117,44 @@ class _PlayerScreenState extends State<PlayerScreen>
             );
           }
 
-          Widget trackRow({
-            required String label,
-            required bool selected,
-            required VoidCallback onTap,
-          }) {
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                AppHaptics.selection();
-                onTap();
-                setModalState(() {});
-              },
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? Colors.white.withValues(alpha: 0.16)
-                      : Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: selected
-                        ? Colors.white.withValues(alpha: 0.35)
-                        : Colors.white.withValues(alpha: 0.08),
-                    width: 0.7,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: selected ? Colors.white : Colors.white70,
-                          fontSize: 14,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                    ),
-                    if (selected)
-                      const Icon(
-                        CupertinoIcons.checkmark_alt,
-                        color: Colors.white,
-                        size: 18,
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          final audioTracks = _tracks.audio
-              .where((tr) => tr.id != 'no' && tr.id != 'auto')
-              .toList();
-          final subTracks = _tracks.subtitle
-              .where((tr) => tr.id != 'no' && tr.id != 'auto')
-              .toList();
-
-          Widget tabBody() {
+          Widget content() {
             if (activeTab == 0) {
-              return ListView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Zesílení dialogů',
+                    'ZESÍLENÍ DIALOGŮ',
                     style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
+                      color: Colors.white60,
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
                       decoration: TextDecoration.none,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  segmentedRow<int>(
+                  seg<int>(
                     items: const [
-                      (100, 'Normál 100 %'),
-                      (150, 'Zesílit 150 %'),
-                      (200, 'Max 200 %'),
+                      (100, '100 %'),
+                      (150, '150 %'),
+                      (200, '200 %'),
                     ],
-                    current: _volume >= 185 ? 200 : (_volume >= 125 ? 150 : 100),
+                    current: _isAudioMuted
+                        ? 100
+                        : (_volume >= 185 ? 200 : (_volume >= 125 ? 150 : 100)),
                     onPick: (v) => _setVolumePreset(v.toDouble()),
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'Zvuková stopa',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (audioTracks.isEmpty)
-                    trackRow(
-                      label: 'Výchozí zvuková stopa',
-                      selected: true,
-                      onTap: () {},
-                    )
-                  else
-                    ...List.generate(audioTracks.length, (i) {
-                      final tr = audioTracks[i];
-                      return trackRow(
-                        label: _formatTrackLabel(
-                          title: tr.title,
-                          language: tr.language,
-                          id: tr.id,
-                          idx: i + 1,
-                          isDup: audioTracks.length > 1,
-                          fallbackPrefix: 'Zvuk',
-                        ),
-                        selected: tr == _activeAudio,
-                        onTap: () => _setNativeAudioTrack(tr),
-                      );
-                    }),
-                ],
-              );
-            }
-
-            if (activeTab == 1) {
-              return ListView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                children: [
                   Row(
                     children: [
                       const Text(
-                        'Synchronizace',
+                        'SYNCHRONIZACE TITULKŮ',
                         style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
+                          color: Colors.white60,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
                           decoration: TextDecoration.none,
                         ),
                       ),
@@ -1663,13 +2176,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                       for (final step in const [-0.5, -0.1, 0.0, 0.1, 0.5])
                         Expanded(
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 2.5),
                             child: PlayerGlassPill(
                               label: step == 0.0
                                   ? '0.0s'
                                   : '${step > 0 ? '+' : ''}${step}s',
                               active: step == 0.0 && _subDelaySec == 0.0,
-                              padding: const EdgeInsets.symmetric(vertical: 7),
+                              padding: const EdgeInsets.symmetric(vertical: 8),
                               onTap: () {
                                 _shiftSubDelay(step);
                                 setModalState(() {});
@@ -1679,244 +2193,32 @@ class _PlayerScreenState extends State<PlayerScreen>
                         ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Stopa titulků',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  trackRow(
-                    label: 'Vypnuto',
-                    selected: _activeSub == KsSubtitleTrack.no(),
-                    onTap: () => _setNativeSubtitleTrack(KsSubtitleTrack.no()),
-                  ),
-                  if (_activeSub.uri != null && _activeSub.uri!.isNotEmpty)
-                    trackRow(
-                      label: _activeSub.title ?? 'Externí titulky',
-                      selected: true,
-                      onTap: () {},
-                    ),
-                  ...List.generate(subTracks.length, (i) {
-                    final tr = subTracks[i];
-                    return trackRow(
-                      label: _formatTrackLabel(
-                        title: tr.title,
-                        language: tr.language,
-                        id: tr.id,
-                        idx: i + 1,
-                        isDup: subTracks.length > 1,
-                        fallbackPrefix: 'Titulky',
-                      ),
-                      selected: tr == _activeSub,
-                      onTap: () => _setNativeSubtitleTrack(tr),
-                    );
-                  }),
-                  const SizedBox(height: 6),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      AppHaptics.light();
-                      final next = !showSearch;
-                      setModalState(() => showSearch = next);
-                      if (next && results.isEmpty && !searching) runSearch();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0A84FF).withValues(alpha: 0.22),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: const Color(0xFF0A84FF).withValues(alpha: 0.45),
-                          width: 0.7,
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            CupertinoIcons.cloud_download,
-                            color: Colors.white,
-                            size: 16,
-                          ),
-                          SizedBox(width: 7),
-                          Text(
-                            'Hledat na Titulky.com',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (showSearch) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: CupertinoTextField(
-                            controller: titulkyCtrl,
-                            placeholder: 'Název filmu / seriálu',
-                            placeholderStyle: const TextStyle(
-                              color: Colors.white54,
-                              fontSize: 13,
-                            ),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13.5,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.35),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.14),
-                                width: 0.6,
-                              ),
-                            ),
-                            onSubmitted: (_) => runSearch(),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        PlayerGlassIconButton(
-                          icon: CupertinoIcons.search,
-                          size: 36,
-                          iconSize: 16,
-                          onTap: () {
-                            if (!searching) runSearch();
-                          },
-                        ),
-                      ],
-                    ),
-                    if (searchErr != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          searchErr!,
-                          style: const TextStyle(
-                            color: Color(0xFFFF6961),
-                            fontSize: 12,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    if (searching)
-                      const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: Center(child: CupertinoActivityIndicator()),
-                      )
-                    else
-                      ...results.take(12).map((item) {
-                        final busy = downloadingId == item.id;
-                        return GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => activateSub(item),
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 5),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.06),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: item.language == 'SK'
-                                        ? const Color(0xE6164E63)
-                                        : const Color(0xE614532D),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: Text(
-                                    item.language,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      decoration: TextDecoration.none,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    item.releaseName.isNotEmpty
-                                        ? item.releaseName
-                                        : item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      decoration: TextDecoration.none,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                busy
-                                    ? const CupertinoActivityIndicator(radius: 8)
-                                    : const Icon(
-                                        CupertinoIcons.arrow_down_circle,
-                                        color: Colors.white70,
-                                        size: 18,
-                                      ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                  ],
                 ],
               );
             }
 
-            // Tab 2: Vzhled titulků
-            return ListView(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            return Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
+                  width: double.infinity,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.34),
+                    color: Colors.black.withValues(alpha: 0.30),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.10),
-                      width: 0.6,
-                    ),
                   ),
                   alignment: Alignment.center,
                   child: Text(
                     'Ukázka vzhledu vašich titulků',
                     textAlign: TextAlign.center,
                     style: _buildSubtitleStyle(
-                      sizeOverride: (_subFontSize * 0.78).clamp(13.0, 26.0),
+                      sizeOverride: (_subFontSize * 0.76).clamp(13.0, 24.0),
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                segmentedRow<double>(
+                const SizedBox(height: 11),
+                seg<double>(
                   items: const [
                     (18.0, 'Malé'),
                     (24.0, 'Střední'),
@@ -1933,7 +2235,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 Row(
                   children: [
                     Expanded(
-                      child: segmentedRow<_SubFontMode>(
+                      child: seg<_SubFontMode>(
                         items: _SubFontMode.values
                             .map((m) => (m, m.label))
                             .toList(),
@@ -1944,7 +2246,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         },
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     ...List.generate(_subColors.length, (i) {
                       final active = _subColorIdx == i;
                       return GestureDetector(
@@ -1954,9 +2256,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                           unawaited(_persistSubtitleSettings());
                           setModalState(() {});
                         },
-                        child: Container(
-                          width: 28,
-                          height: 28,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: active ? 30 : 26,
+                          height: active ? 30 : 26,
                           margin: const EdgeInsets.only(left: 6),
                           decoration: BoxDecoration(
                             color: _subColors[i],
@@ -1968,7 +2271,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                             boxShadow: active
                                 ? [
                                     BoxShadow(
-                                      color: _subColors[i].withValues(alpha: 0.6),
+                                      color:
+                                          _subColors[i].withValues(alpha: 0.6),
                                       blurRadius: 8,
                                     ),
                                   ]
@@ -1980,7 +2284,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   ],
                 ),
                 const SizedBox(height: 10),
-                segmentedRow<_SubBgMode>(
+                seg<_SubBgMode>(
                   items: _SubBgMode.values.map((b) => (b, b.label)).toList(),
                   current: _subBgMode,
                   onPick: (b) {
@@ -1998,44 +2302,42 @@ class _PlayerScreenState extends State<PlayerScreen>
                 type: MaterialType.transparency,
                 child: SizedBox(
                   width: maxW,
-                  height: maxH,
                   child: PlayerGlassSurface(
                     borderRadius: 24,
-                    blurSigma: 12,
-                    fillColor: const Color(0xFF0D0D16).withValues(alpha: 0.56),
-                    borderColor: Colors.white.withValues(alpha: 0.18),
+                    fillColor: Colors.black.withValues(alpha: 0.28),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: segmentedRow<int>(
-                                  items: const [
-                                    (0, 'Zvuk'),
-                                    (1, 'Titulky'),
-                                    (2, 'Vzhled'),
-                                  ],
-                                  current: activeTab,
-                                  onPick: (t) => activeTab = t,
-                                ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: seg<int>(
+                                items: const [
+                                  (0, 'Zvuk & Sync'),
+                                  (1, 'Vzhled titulků'),
+                                ],
+                                current: activeTab,
+                                onPick: (t) => activeTab = t,
                               ),
-                              const SizedBox(width: 10),
-                              PlayerGlassIconButton(
-                                icon: CupertinoIcons.xmark,
-                                size: 34,
-                                iconSize: 15,
-                                onTap: () => Navigator.of(ctx).pop(),
-                              ),
-                            ],
+                            ),
+                            const SizedBox(width: 10),
+                            PlayerGlassIconButton(
+                              icon: CupertinoIcons.xmark,
+                              size: 34,
+                              iconSize: 15,
+                              onTap: () => Navigator.of(ctx).pop(),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          child: KeyedSubtree(
+                            key: ValueKey(activeTab),
+                            child: content(),
                           ),
                         ),
-                        Container(
-                          height: 0.6,
-                          color: Colors.white.withValues(alpha: 0.12),
-                        ),
-                        Expanded(child: tabBody()),
                       ],
                     ),
                   ),
@@ -2045,245 +2347,105 @@ class _PlayerScreenState extends State<PlayerScreen>
           );
         },
       ),
-      transitionBuilder: (_, anim, __, child) => FadeTransition(
-        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(
-            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-          ),
-          child: child,
-        ),
-      ),
+      transitionBuilder: (_, anim, __, child) =>
+          _applePopoverTransition(anim, Alignment.center, child),
     ).whenComplete(() {
-      titulkyCtrl.dispose();
       if (mounted && _showControls) _resetHudTimer();
     });
   }
 
   // -------------------------------------------------------------------------
-  // Přepracované průhledné Liquid Glass okno: RYCHLOST & ČASOVAČ
+  // 4) KOMPAKTNÍ LIQUID GLASS POPOVER: RYCHLOST & ČASOVAČ
+  //    (vyjíždí přímo nad tlačítkem 1.0x, ne přes celou obrazovku)
   // -------------------------------------------------------------------------
 
-  void _openSpeedAndSleepSheet() {
+  void _openSpeedAndSleepPopover() {
     _hudTimer?.cancel();
     showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Zavřít',
-      barrierColor: Colors.black.withValues(alpha: 0.34),
-      transitionDuration: const Duration(milliseconds: 220),
+      barrierColor: Colors.black.withValues(alpha: 0.16),
+      transitionDuration: const Duration(milliseconds: 250),
       pageBuilder: (ctx, _, __) => StatefulBuilder(
         builder: (ctx, setModalState) {
-          final mq = MediaQuery.of(ctx);
-          final maxW = (mq.size.width * 0.62).clamp(320.0, 500.0);
           final sleepLabel = _sleepAtEpisodeEnd
-              ? 'Na konci dílu'
-              : (_sleepMinutes > 0 ? '$_sleepMinutes min' : 'Vypnuto');
-
+              ? 'Konec dílu'
+              : (_sleepMinutes > 0 ? '$_sleepMinutes min' : 'Vyp');
           return SafeArea(
-            child: Center(
-              child: Material(
-                type: MaterialType.transparency,
-                child: SizedBox(
-                  width: maxW,
-                  child: PlayerGlassSurface(
-                    borderRadius: 24,
-                    blurSigma: 12,
-                    fillColor: const Color(0xFF0D0D16).withValues(alpha: 0.56),
-                    borderColor: Colors.white.withValues(alpha: 0.18),
-                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              CupertinoIcons.speedometer,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'Rychlost & Časovač',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                decoration: TextDecoration.none,
-                              ),
-                            ),
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                '${_playbackSpeed}x • $sleepLabel',
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  decoration: TextDecoration.none,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            PlayerGlassIconButton(
-                              icon: CupertinoIcons.xmark,
-                              size: 32,
-                              iconSize: 14,
-                              onTap: () => Navigator.of(ctx).pop(),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'RYCHLOST PŘEHRÁVÁNÍ',
-                          style: TextStyle(
-                            color: Colors.white60,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.30),
-                            borderRadius: BorderRadius.circular(13),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.10),
-                              width: 0.6,
-                            ),
-                          ),
-                          child: Row(
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 118, bottom: 56),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SizedBox(
+                    width: 306,
+                    child: PlayerGlassSurface(
+                      borderRadius: 22,
+                      fillColor: Colors.black.withValues(alpha: 0.24),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _popoverSectionHeader('Rychlost přehrávání'),
+                          Row(
                             children: [0.75, 1.0, 1.25, 1.5, 2.0].map((r) {
                               final active = _playbackSpeed == r;
                               return Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    _setSpeed(r);
-                                    setModalState(() {});
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 140),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 2),
+                                  child: PlayerGlassPill(
+                                    label: '${r == 1.0 ? '1' : r}x',
+                                    active: active,
                                     padding:
-                                        const EdgeInsets.symmetric(vertical: 10),
-                                    decoration: BoxDecoration(
-                                      color: active
-                                          ? Colors.white.withValues(alpha: 0.94)
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      '${r == 1.0 ? '1' : r}x',
-                                      style: TextStyle(
-                                        color: active
-                                            ? Colors.black
-                                            : Colors.white70,
-                                        fontSize: 13.5,
-                                        fontWeight: active
-                                            ? FontWeight.w800
-                                            : FontWeight.w600,
-                                        decoration: TextDecoration.none,
-                                      ),
-                                    ),
+                                        const EdgeInsets.symmetric(vertical: 7),
+                                    onTap: () {
+                                      _setSpeed(r);
+                                      setModalState(() {});
+                                    },
                                   ),
                                 ),
                               );
                             }).toList(),
                           ),
-                        ),
-                        const SizedBox(height: 18),
-                        const Text(
-                          'ČASOVAČ VYPNUTÍ (SLEEP TIMER)',
-                          style: TextStyle(
-                            color: Colors.white60,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.30),
-                            borderRadius: BorderRadius.circular(13),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.10),
-                              width: 0.6,
-                            ),
-                          ),
-                          child: Row(
+                          const SizedBox(height: 6),
+                          _popoverSectionHeader('Časovač vypnutí · $sleepLabel'),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             children: [
                               for (final opt in [
-                                (0, false, 'Vyp'),
-                                (15, false, '15m'),
-                                (30, false, '30m'),
-                                (45, false, '45m'),
-                                (60, false, '60m'),
+                                (0, false, 'Vypnuto'),
+                                (15, false, '15 min'),
+                                (30, false, '30 min'),
+                                (45, false, '45 min'),
+                                (60, false, '60 min'),
                                 if (widget.ctx.mediaType == 'tv')
-                                  (0, true, 'Díl'),
+                                  (0, true, 'Konec dílu'),
                               ])
-                                Expanded(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      _setSleepTimer(
-                                        opt.$1,
-                                        atEpisodeEnd: opt.$2,
-                                      );
-                                      setModalState(() {});
-                                    },
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 140),
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 10,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: (_sleepMinutes == opt.$1 &&
-                                                _sleepAtEpisodeEnd == opt.$2)
-                                            ? Colors.white
-                                                .withValues(alpha: 0.94)
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        opt.$3,
-                                        style: TextStyle(
-                                          color: (_sleepMinutes == opt.$1 &&
-                                                  _sleepAtEpisodeEnd == opt.$2)
-                                              ? Colors.black
-                                              : Colors.white70,
-                                          fontSize: 13,
-                                          fontWeight: (_sleepMinutes == opt.$1 &&
-                                                  _sleepAtEpisodeEnd == opt.$2)
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
-                                          decoration: TextDecoration.none,
-                                        ),
-                                      ),
-                                    ),
+                                PlayerGlassPill(
+                                  label: opt.$3,
+                                  active: _sleepMinutes == opt.$1 &&
+                                      _sleepAtEpisodeEnd == opt.$2,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 7,
                                   ),
+                                  onTap: () {
+                                    _setSleepTimer(
+                                      opt.$1,
+                                      atEpisodeEnd: opt.$2,
+                                    );
+                                    setModalState(() {});
+                                  },
                                 ),
                             ],
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2292,15 +2454,113 @@ class _PlayerScreenState extends State<PlayerScreen>
           );
         },
       ),
-      transitionBuilder: (_, anim, __, child) => FadeTransition(
-        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(
-            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-          ),
-          child: child,
-        ),
+      transitionBuilder: (_, anim, __, child) =>
+          _applePopoverTransition(anim, Alignment.bottomLeft, child),
+    ).whenComplete(() {
+      if (mounted && _showControls) _resetHudTimer();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 5) KOMPAKTNÍ LIQUID GLASS POPOVER: ZOOM / POMĚR STRAN (50 % – 140 %)
+  //    (umožňuje zmenšit video pod 100 % kvůli výřezu iPhonu)
+  // -------------------------------------------------------------------------
+
+  void _openZoomPopover() {
+    if (!_appState.settings.enablePinchToZoom) return;
+    _hudTimer?.cancel();
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Zavřít',
+      barrierColor: Colors.black.withValues(alpha: 0.14),
+      transitionDuration: const Duration(milliseconds: 250),
+      pageBuilder: (ctx, _, __) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final pct = (_videoScale * 100).round();
+          return SafeArea(
+            child: Align(
+              alignment: Alignment.bottomRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 18, bottom: 56),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SizedBox(
+                    width: 282,
+                    child: PlayerGlassSurface(
+                      borderRadius: 22,
+                      fillColor: Colors.black.withValues(alpha: 0.24),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _popoverSectionHeader('Velikost obrazu · $pct %'),
+                          SliderTheme(
+                            data: SliderTheme.of(ctx).copyWith(
+                              activeTrackColor: KinoLogoStyle.coral,
+                              inactiveTrackColor: Colors.white24,
+                              thumbColor: Colors.white,
+                              trackHeight: 4,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 8,
+                              ),
+                            ),
+                            child: Slider(
+                              min: 0.50,
+                              max: 1.40,
+                              value: _videoScale.clamp(0.50, 1.40),
+                              onChanged: (v) {
+                                final snapped =
+                                    (v - 1.0).abs() < 0.02 ? 1.0 : v;
+                                setState(() => _videoScale = snapped);
+                                setModalState(() {});
+                              },
+                              onChangeEnd: (_) => AppHaptics.selection(),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              for (final preset in const [
+                                (0.75, '75 %'),
+                                (0.85, '85 %'),
+                                (1.00, '100 %'),
+                                (1.28, 'Vyplnit'),
+                              ])
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    child: PlayerGlassPill(
+                                      label: preset.$2,
+                                      active: (_videoScale - preset.$1).abs() <
+                                          0.03,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 7,
+                                      ),
+                                      onTap: () {
+                                        setState(() => _videoScale = preset.$1);
+                                        setModalState(() {});
+                                      },
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
+      transitionBuilder: (_, anim, __, child) =>
+          _applePopoverTransition(anim, Alignment.bottomRight, child),
     ).whenComplete(() {
       if (mounted && _showControls) _resetHudTimer();
     });
@@ -2317,9 +2577,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
-  String _fmtSignedDelta(Duration delta) {
-    final sign = delta.isNegative ? '-' : '+';
-    return '$sign${_fmtDuration(delta)}';
+  String _fmtSignedDelta(Duration delta) =>
+      '${delta.isNegative ? '-' : '+'}${_fmtDuration(delta)}';
+
+  String _zoomButtonLabel() {
+    final pct = (_videoScale * 100).round();
+    if ((_videoScale - 1.0).abs() <= 0.02) return 'Originál';
+    if (_videoScale > 1.20) return 'Vyplnit';
+    return '$pct %';
   }
 
   Widget _badgeChip(String label, {Color? color}) {
@@ -2396,8 +2661,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         children: [
           Positioned.fill(
             child: ClipRect(
-              child: Transform.scale(
+              child: AnimatedScale(
                 scale: _videoScale,
+                duration: _dragAxis == _DragAxis.pinch
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
                 child: Platform.isIOS
                     ? UiKitView(
                         viewType: 'cz.kinoplus/ksplayer_view',
@@ -2481,17 +2750,22 @@ class _PlayerScreenState extends State<PlayerScreen>
               right: 0,
               child: Center(
                 child: IgnorePointer(
-                  child: PlayerGlassSurface(
-                    borderRadius: 999,
-                    blurSigma: 6,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                    child: const Text(
-                      'Rychlost 2.0x ▶▶',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.85, end: 1.0),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutBack,
+                    builder: (_, s, c) => Transform.scale(scale: s, child: c),
+                    child: const PlayerGlassSurface(
+                      borderRadius: 999,
+                      padding:
+                          EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                      child: Text(
+                        'Rychlost 2.0x ▶▶',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ),
@@ -2499,38 +2773,51 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
+          // Dvojklik -10s / +10s s Liquid Glass efektem a pružnou animací
           if (_doubleTapFeedbackSec != null)
             Positioned(
-              left: _doubleTapFeedbackSec! < 0 ? 54 : null,
-              right: _doubleTapFeedbackSec! > 0 ? 54 : null,
+              left: _doubleTapFeedbackSec! < 0 ? 56 : null,
+              right: _doubleTapFeedbackSec! > 0 ? 56 : null,
               top: 0,
               bottom: 0,
               child: Center(
                 child: IgnorePointer(
-                  child: PlayerGlassSurface(
-                    borderRadius: 999,
-                    blurSigma: 6,
-                    padding: const EdgeInsets.all(22),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _doubleTapFeedbackSec! < 0
-                              ? CupertinoIcons.gobackward_10
-                              : CupertinoIcons.goforward_10,
-                          color: Colors.white,
-                          size: 30,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _doubleTapFeedbackSec! < 0 ? '-10 s' : '+10 s',
-                          style: const TextStyle(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey('dt_$_doubleTapPulseSeq'),
+                    tween: Tween(begin: 0.68, end: 1.0),
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOutBack,
+                    builder: (_, s, child) => Transform.scale(
+                      scale: s,
+                      child: Opacity(
+                        opacity: s.clamp(0.0, 1.0),
+                        child: child,
+                      ),
+                    ),
+                    child: PlayerGlassSurface(
+                      borderRadius: 999,
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _doubleTapFeedbackSec! < 0
+                                ? CupertinoIcons.gobackward_10
+                                : CupertinoIcons.goforward_10,
                             color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
+                            size: 30,
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          Text(
+                            _doubleTapFeedbackSec! < 0 ? '-10 s' : '+10 s',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2548,7 +2835,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                         target.inMilliseconds.toDouble().clamp(0.0, maxMs);
                     return PlayerGlassSurface(
                       borderRadius: 18,
-                      blurSigma: 8,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 24,
                         vertical: 14,
@@ -2575,7 +2861,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 minHeight: 4,
                                 backgroundColor: Colors.white24,
                                 valueColor: const AlwaysStoppedAnimation<Color>(
-                                  NetflixTheme.netflixRed,
+                                  KinoLogoStyle.coral,
                                 ),
                               ),
                             ),
@@ -2594,7 +2880,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               child: IgnorePointer(
                 child: PlayerGlassSurface(
                   borderRadius: 16,
-                  blurSigma: 7,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   child: Row(
@@ -2647,29 +2932,35 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_zoomBadgeText != null)
             Center(
               child: IgnorePointer(
-                child: PlayerGlassSurface(
-                  borderRadius: 999,
-                  blurSigma: 6,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        CupertinoIcons.arrow_up_left_arrow_down_right,
-                        color: Colors.white,
-                        size: 15,
-                      ),
-                      const SizedBox(width: 7),
-                      Text(
-                        _zoomBadgeText!,
-                        style: const TextStyle(
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(_zoomBadgeText),
+                  tween: Tween(begin: 0.88, end: 1.0),
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutBack,
+                  builder: (_, s, c) => Transform.scale(scale: s, child: c),
+                  child: PlayerGlassSurface(
+                    borderRadius: 999,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          CupertinoIcons.arrow_up_left_arrow_down_right,
                           color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
+                          size: 15,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 7),
+                        Text(
+                          _zoomBadgeText!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2678,33 +2969,41 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_centerToastLabel != null)
             Center(
               child: IgnorePointer(
-                child: PlayerGlassSurface(
-                  borderRadius: 999,
-                  blurSigma: 6,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_centerToastIcon != null) ...[
-                        Icon(_centerToastIcon, color: Colors.white, size: 17),
-                        const SizedBox(width: 7),
-                      ],
-                      Text(
-                        _centerToastLabel!,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(_centerToastLabel),
+                  tween: Tween(begin: 0.86, end: 1.0),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutBack,
+                  builder: (_, s, c) => Transform.scale(scale: s, child: c),
+                  child: PlayerGlassSurface(
+                    borderRadius: 999,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_centerToastIcon != null) ...[
+                          Icon(_centerToastIcon, color: Colors.white, size: 17),
+                          const SizedBox(width: 7),
+                        ],
+                        Text(
+                          _centerToastLabel!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
 
-          // Jemnější gradientové ztmavení pod horní a spodní lištou
+          // Jemný gradient pod lištami
           Positioned.fill(
             child: IgnorePointer(
               child: AnimatedOpacity(
@@ -2713,17 +3012,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                         _dragAxis == _DragAxis.none)
                     ? 1.0
                     : 0.0,
-                duration: const Duration(milliseconds: 200),
+                duration: const Duration(milliseconds: 220),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        Colors.black.withValues(alpha: 0.68),
+                        Colors.black.withValues(alpha: 0.62),
                         Colors.transparent,
                         Colors.transparent,
-                        Colors.black.withValues(alpha: 0.78),
+                        Colors.black.withValues(alpha: 0.72),
                       ],
                       stops: const [0.0, 0.24, 0.74, 1.0],
                     ),
@@ -2733,7 +3032,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // Horní průhledná lišta s jemným blurem
+          // Horní lišta (skutečný liquid_glass_shader + plynulý slide)
           Positioned(
             top: 0,
             left: 0,
@@ -2741,90 +3040,101 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: IgnorePointer(
               ignoring:
                   !_showControls || _isLocked || _dragAxis != _DragAxis.none,
-              child: AnimatedOpacity(
-                opacity: (_showControls &&
+              child: AnimatedSlide(
+                offset: (_showControls &&
                         !_isLocked &&
                         _dragAxis == _DragAxis.none)
-                    ? 1.0
-                    : 0.0,
-                duration: const Duration(milliseconds: 200),
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Row(
-                      children: [
-                        PlayerGlassIconButton(
-                          icon: CupertinoIcons.chevron_back,
-                          size: 36,
-                          iconSize: 18,
-                          onTap: () => Navigator.of(context).pop(),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  widget.ctx.displayTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w700,
+                    ? Offset.zero
+                    : const Offset(0, -0.25),
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: AnimatedOpacity(
+                  opacity: (_showControls &&
+                          !_isLocked &&
+                          _dragAxis == _DragAxis.none)
+                      ? 1.0
+                      : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          PlayerGlassIconButton(
+                            icon: CupertinoIcons.chevron_back,
+                            size: 36,
+                            iconSize: 18,
+                            onTap: () => Navigator.of(context).pop(),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    widget.ctx.displayTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              _badgeChip(widget.stream.resolution),
-                              if (widget.stream.hdrLabel.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                _badgeChip(widget.stream.resolution),
+                                if (widget.stream.hdrLabel.isNotEmpty) ...[
+                                  const SizedBox(width: 4),
+                                  _badgeChip(
+                                    widget.stream.hdrLabel,
+                                    color: const Color(0xFFFBBF24),
+                                  ),
+                                ],
                                 const SizedBox(width: 4),
-                                _badgeChip(
-                                  widget.stream.hdrLabel,
-                                  color: const Color(0xFFFBBF24),
-                                ),
+                                _badgeChip(widget.stream.codecShort),
                               ],
-                              const SizedBox(width: 4),
-                              _badgeChip(widget.stream.codecShort),
-                            ],
+                            ),
                           ),
-                        ),
-                        PlayerGlassIconButton(
-                          icon: CupertinoIcons.rectangle_on_rectangle,
-                          size: 36,
-                          iconSize: 16,
-                          onTap: _handlePipButton,
-                        ),
-                        const SizedBox(width: 7),
-                        PlayerGlassIconButton(
-                          icon: Icons.airplay_rounded,
-                          size: 36,
-                          iconSize: 17,
-                          onTap: _handleAirPlayButton,
-                        ),
-                        const SizedBox(width: 7),
-                        PlayerGlassIconButton(
-                          icon: CupertinoIcons.lock_open,
-                          size: 36,
-                          iconSize: 16,
-                          onTap: () {
-                            AppHaptics.light();
-                            setState(() {
-                              _isLocked = true;
-                              _showControls = true;
-                            });
-                          },
-                        ),
-                        const SizedBox(width: 7),
-                        PlayerGlassIconButton(
-                          icon: CupertinoIcons.layers,
-                          size: 36,
-                          iconSize: 16,
-                          onTap: _openSourcesSheet,
-                        ),
-                      ],
+                          PlayerGlassIconButton(
+                            icon: CupertinoIcons.rectangle_on_rectangle,
+                            size: 36,
+                            iconSize: 16,
+                            onTap: _handlePipButton,
+                          ),
+                          const SizedBox(width: 7),
+                          PlayerGlassIconButton(
+                            icon: Icons.airplay_rounded,
+                            size: 36,
+                            iconSize: 17,
+                            onTap: _handleAirPlayButton,
+                          ),
+                          const SizedBox(width: 7),
+                          PlayerGlassIconButton(
+                            icon: CupertinoIcons.lock_open,
+                            size: 36,
+                            iconSize: 16,
+                            onTap: () {
+                              AppHaptics.light();
+                              setState(() {
+                                _isLocked = true;
+                                _showControls = true;
+                              });
+                            },
+                          ),
+                          const SizedBox(width: 7),
+                          PlayerGlassIconButton(
+                            icon: CupertinoIcons.layers,
+                            size: 36,
+                            iconSize: 16,
+                            onTap: _openSourcesSheet,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2832,54 +3142,63 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // Středová průhledná ovládací tlačítka (čistý lehký blur bez mléčné čočky)
+          // Středová ovládací tlačítka (skutečný Liquid Glass shader + spring animace)
           Center(
             child: IgnorePointer(
               ignoring:
                   !_showControls || _isLocked || _dragAxis != _DragAxis.none,
-              child: AnimatedOpacity(
-                opacity: (_showControls &&
+              child: AnimatedScale(
+                scale: (_showControls &&
                         !_isLocked &&
                         _dragAxis == _DragAxis.none)
                     ? 1.0
-                    : 0.0,
-                duration: const Duration(milliseconds: 200),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    PlayerGlassIconButton(
-                      icon: CupertinoIcons.gobackward_10,
-                      size: 50,
-                      iconSize: 23,
-                      onTap: () => _seekRelative(-10, showRipple: true),
-                    ),
-                    const SizedBox(width: 28),
-                    PlayerGlassIconButton(
-                      icon: _isPlaying
-                          ? CupertinoIcons.pause_fill
-                          : CupertinoIcons.play_fill,
-                      size: 68,
-                      iconSize: 32,
-                      onTap: () {
-                        AppHaptics.light();
-                        unawaited(_playOrPause());
-                        _resetHudTimer();
-                      },
-                    ),
-                    const SizedBox(width: 28),
-                    PlayerGlassIconButton(
-                      icon: CupertinoIcons.goforward_10,
-                      size: 50,
-                      iconSize: 23,
-                      onTap: () => _seekRelative(10, showRipple: true),
-                    ),
-                  ],
+                    : 0.88,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: AnimatedOpacity(
+                  opacity: (_showControls &&
+                          !_isLocked &&
+                          _dragAxis == _DragAxis.none)
+                      ? 1.0
+                      : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PlayerGlassIconButton(
+                        icon: CupertinoIcons.gobackward_10,
+                        size: 50,
+                        iconSize: 23,
+                        onTap: () => _seekRelative(-10, showRipple: true),
+                      ),
+                      const SizedBox(width: 28),
+                      PlayerGlassIconButton(
+                        icon: _isPlaying
+                            ? CupertinoIcons.pause_fill
+                            : CupertinoIcons.play_fill,
+                        size: 68,
+                        iconSize: 32,
+                        onTap: () {
+                          AppHaptics.light();
+                          unawaited(_playOrPause());
+                          _resetHudTimer();
+                        },
+                      ),
+                      const SizedBox(width: 28),
+                      PlayerGlassIconButton(
+                        icon: CupertinoIcons.goforward_10,
+                        size: 50,
+                        iconSize: 23,
+                        onTap: () => _seekRelative(10, showRipple: true),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
 
-          // Spodní průhledná lišta
+          // Spodní lišta (skutečný liquid_glass_shader + plynulý slide)
           Positioned(
             bottom: 0,
             left: 0,
@@ -2887,145 +3206,155 @@ class _PlayerScreenState extends State<PlayerScreen>
             child: IgnorePointer(
               ignoring:
                   !_showControls || _isLocked || _dragAxis != _DragAxis.none,
-              child: AnimatedOpacity(
-                opacity: (_showControls &&
+              child: AnimatedSlide(
+                offset: (_showControls &&
                         !_isLocked &&
                         _dragAxis == _DragAxis.none)
-                    ? 1.0
-                    : 0.0,
-                duration: const Duration(milliseconds: 200),
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ValueListenableBuilder<Duration?>(
-                          valueListenable: _scrubTargetNotifier,
-                          builder: (_, scrubTarget, __) {
-                            return ValueListenableBuilder<Duration>(
-                              valueListenable: _positionNotifier,
-                              builder: (_, pos, __) {
-                                final shown = scrubTarget ?? pos;
-                                final posMs = shown.inMilliseconds
-                                    .toDouble()
-                                    .clamp(0.0, maxMs);
-                                final rem = _duration > shown
-                                    ? _duration - shown
-                                    : Duration.zero;
-                                return Row(
-                                  children: [
-                                    Text(
-                                      _fmtDuration(shown),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures()
-                                        ],
+                    ? Offset.zero
+                    : const Offset(0, 0.25),
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: AnimatedOpacity(
+                  opacity: (_showControls &&
+                          !_isLocked &&
+                          _dragAxis == _DragAxis.none)
+                      ? 1.0
+                      : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ValueListenableBuilder<Duration?>(
+                            valueListenable: _scrubTargetNotifier,
+                            builder: (_, scrubTarget, __) {
+                              return ValueListenableBuilder<Duration>(
+                                valueListenable: _positionNotifier,
+                                builder: (_, pos, __) {
+                                  final shown = scrubTarget ?? pos;
+                                  final posMs = shown.inMilliseconds
+                                      .toDouble()
+                                      .clamp(0.0, maxMs);
+                                  final rem = _duration > shown
+                                      ? _duration - shown
+                                      : Duration.zero;
+                                  return Row(
+                                    children: [
+                                      Text(
+                                        _fmtDuration(shown),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures()
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    Expanded(
-                                      child: SliderTheme(
-                                        data: SliderTheme.of(context).copyWith(
-                                          activeTrackColor:
-                                              NetflixTheme.netflixRed,
-                                          inactiveTrackColor: Colors.white24,
-                                          thumbColor: NetflixTheme.netflixRed,
-                                          trackHeight: 3.5,
-                                          thumbShape:
-                                              const RoundSliderThumbShape(
-                                            enabledThumbRadius: 7,
+                                      Expanded(
+                                        child: SliderTheme(
+                                          data:
+                                              SliderTheme.of(context).copyWith(
+                                            activeTrackColor:
+                                                KinoLogoStyle.coral,
+                                            inactiveTrackColor: Colors.white24,
+                                            thumbColor: Colors.white,
+                                            trackHeight: 3.5,
+                                            thumbShape:
+                                                const RoundSliderThumbShape(
+                                              enabledThumbRadius: 7,
+                                            ),
+                                          ),
+                                          child: Slider(
+                                            min: 0.0,
+                                            max: maxMs,
+                                            value: posMs,
+                                            onChangeStart: (val) {
+                                              _hudTimer?.cancel();
+                                              _scrubTargetNotifier.value =
+                                                  Duration(
+                                                milliseconds: val.round(),
+                                              );
+                                            },
+                                            onChanged: (val) {
+                                              _scrubTargetNotifier.value =
+                                                  Duration(
+                                                milliseconds: val.round(),
+                                              );
+                                            },
+                                            onChangeEnd: (val) {
+                                              _scrubTargetNotifier.value = null;
+                                              unawaited(
+                                                _seekTo(
+                                                  Duration(
+                                                    milliseconds: val.round(),
+                                                  ),
+                                                ),
+                                              );
+                                              _syncNativePipState();
+                                              _resetHudTimer();
+                                            },
                                           ),
                                         ),
-                                        child: Slider(
-                                          min: 0.0,
-                                          max: maxMs,
-                                          value: posMs,
-                                          onChangeStart: (val) {
-                                            _hudTimer?.cancel();
-                                            _scrubTargetNotifier.value =
-                                                Duration(
-                                              milliseconds: val.round(),
-                                            );
-                                          },
-                                          onChanged: (val) {
-                                            _scrubTargetNotifier.value =
-                                                Duration(
-                                              milliseconds: val.round(),
-                                            );
-                                          },
-                                          onChangeEnd: (val) {
-                                            _scrubTargetNotifier.value = null;
-                                            unawaited(
-                                              _seekTo(
-                                                Duration(
-                                                  milliseconds: val.round(),
-                                                ),
-                                              ),
-                                            );
-                                            _syncNativePipState();
-                                            _resetHudTimer();
-                                          },
+                                      ),
+                                      Text(
+                                        '-${_fmtDuration(rem)}',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures()
+                                          ],
                                         ),
                                       ),
-                                    ),
-                                    Text(
-                                      '-${_fmtDuration(rem)}',
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures()
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                PlayerGlassPill(
-                                  label: 'Zvuk a titulky',
-                                  icon: CupertinoIcons.captions_bubble,
-                                  active: false,
-                                  onTap: _openAudioAndSubtitleSheet,
-                                ),
-                                const SizedBox(width: 8),
-                                PlayerGlassPill(
-                                  label: _sleepMinutes > 0 || _sleepAtEpisodeEnd
-                                      ? '${_playbackSpeed}x • ☾'
-                                      : '${_playbackSpeed}x',
-                                  icon: CupertinoIcons.speedometer,
-                                  active: _playbackSpeed != 1.0 ||
-                                      _sleepMinutes > 0 ||
-                                      _sleepAtEpisodeEnd,
-                                  onTap: _openSpeedAndSleepSheet,
-                                ),
-                              ],
-                            ),
-                            if (_appState.settings.enablePinchToZoom)
-                              PlayerGlassPill(
-                                label:
-                                    _videoScale > 1.08 ? 'Vyplnit' : 'Originál',
-                                icon: CupertinoIcons
-                                    .arrow_up_left_arrow_down_right,
-                                active: _videoScale > 1.08,
-                                onTap: _toggleZoomPreset,
+                                    ],
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  PlayerGlassPill(
+                                    label: 'Zvuk a titulky',
+                                    icon: CupertinoIcons.captions_bubble,
+                                    active: false,
+                                    onTap: _openAudioAndSubtitlePopover,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  PlayerGlassPill(
+                                    label: _sleepMinutes > 0 ||
+                                            _sleepAtEpisodeEnd
+                                        ? '${_playbackSpeed}x • ☾'
+                                        : '${_playbackSpeed}x',
+                                    icon: CupertinoIcons.speedometer,
+                                    active: _playbackSpeed != 1.0 ||
+                                        _sleepMinutes > 0 ||
+                                        _sleepAtEpisodeEnd,
+                                    onTap: _openSpeedAndSleepPopover,
+                                  ),
+                                ],
                               ),
-                          ],
-                        ),
-                      ],
+                              if (_appState.settings.enablePinchToZoom)
+                                PlayerGlassPill(
+                                  label: _zoomButtonLabel(),
+                                  icon: CupertinoIcons
+                                      .arrow_up_left_arrow_down_right,
+                                  active: (_videoScale - 1.0).abs() > 0.02,
+                                  onTap: _openZoomPopover,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -3049,7 +3378,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       vertical: 10,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.94),
+                      gradient: KinoLogoStyle.gradient,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
@@ -3057,14 +3386,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                       children: [
                         const Icon(
                           CupertinoIcons.play_fill,
-                          color: Colors.black,
+                          color: Colors.white,
                           size: 15,
                         ),
                         const SizedBox(width: 7),
                         Text(
                           'Další díl • ${_nextEpisodeRemainingSec}s',
                           style: const TextStyle(
-                            color: Colors.black,
+                            color: Colors.white,
                             fontWeight: FontWeight.w800,
                             fontSize: 13.5,
                           ),

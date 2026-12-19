@@ -49,14 +49,7 @@ public final class MetalPlayView: UIView, VideoOutput {
     private var fps = Float(60) {
         didSet {
             if fps != oldValue {
-                if KSOptions.preferredFrame {
-                    let preferredFramesPerSecond = ceil(fps)
-                    if #available(iOS 15.0, tvOS 15.0, macOS 14.0, *) {
-                        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: preferredFramesPerSecond, maximum: 2 * preferredFramesPerSecond, __preferred: preferredFramesPerSecond)
-                    } else {
-                        displayLink.preferredFramesPerSecond = Int(preferredFramesPerSecond) << 1
-                    }
-                }
+                updateDisplayLinkRate()
                 options.updateVideo(refreshRate: fps, isDovi: isDovi, formatDescription: formatDescription)
                 if backgroundTimer != nil {
                     restartBackgroundTimer()
@@ -74,7 +67,6 @@ public final class MetalPlayView: UIView, VideoOutput {
 
     public var options: KSOptions
     public weak var renderSource: OutputRenderSourceDelegate?
-    // AVSampleBufferAudioRenderer AVSampleBufferRenderSynchronizer AVSampleBufferDisplayLayer
     var displayView = AVSampleBufferDisplayView() {
         didSet {
             displayLayerDelegate?.change(displayLayer: displayView.displayLayer)
@@ -91,7 +83,7 @@ public final class MetalPlayView: UIView, VideoOutput {
         addSubview(metalView)
         metalView.isHidden = true
         displayLink = CADisplayLink(target: self, selector: #selector(renderFrame))
-        // 一定要用common。不然在视频上面操作view的话，那就会卡顿了。
+        updateDisplayLinkRate()
         displayLink.add(to: .main, forMode: .common)
         #if canImport(UIKit)
         NotificationCenter.default.addObserver(
@@ -119,6 +111,23 @@ public final class MetalPlayView: UIView, VideoOutput {
     deinit {
         NotificationCenter.default.removeObserver(self)
         stopBackgroundTimer()
+    }
+
+    private func updateDisplayLinkRate() {
+        // U 24fps filmů držíme CADisplayLink na 48–60 Hz (min 2× FPS), aby nedocházelo k
+        // beat-frequency zásekům s videoClockSync. Prázdné ticky v draw() nic nevykreslují.
+        let targetRate = min(max(ceil(fps * 2.0), 48.0), 60.0)
+        if KSOptions.preferredFrame {
+            if #available(iOS 15.0, tvOS 15.0, macOS 14.0, *) {
+                displayLink.preferredFrameRateRange = CAFrameRateRange(
+                    minimum: targetRate,
+                    maximum: max(targetRate, 60.0),
+                    __preferred: targetRate
+                )
+            } else {
+                displayLink.preferredFramesPerSecond = Int(targetRate)
+            }
+        }
     }
 
     public func play() {
@@ -221,7 +230,6 @@ public final class MetalPlayView: UIView, VideoOutput {
     private func restartBackgroundTimer() {
         stopBackgroundTimer()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        // Dotazujeme v 2x FPS (48–60 Hz) kvůli přesnému trefení časového okna bez mikro-záseků; prázdný tick nic nekreslí.
         let pollRate = Double(min(max(fps * 2.0, 48.0), 60.0))
         let intervalNs = Int(1_000_000_000.0 / pollRate)
         timer.schedule(deadline: .now(), repeating: .nanoseconds(intervalNs), leeway: .milliseconds(1))
@@ -313,7 +321,6 @@ extension MetalPlayView {
             let currentDims = CMVideoFormatDescriptionGetDimensions(current)
             let sizeChanged = Int(currentDims.width) != pixelBuffer.width || Int(currentDims.height) != pixelBuffer.height
             if sizeChanged {
-                // Flush jen při skutečné změně rozlišení, jinak by při objevení/zmizení titulků v PiP problikla černá obrazovka.
                 displayView.displayLayer.flush()
             }
             formatDescription = pixelBuffer.formatDescription
