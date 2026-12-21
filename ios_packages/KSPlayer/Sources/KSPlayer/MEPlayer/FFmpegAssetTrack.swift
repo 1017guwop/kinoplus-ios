@@ -325,7 +325,7 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             (UInt16(record.dv_level & 0x3F) << 3) |
             (UInt16(rpuPresent & 0x01) << 2) |
             (UInt16(elPresent & 0x01) << 1) |
-            (UInt16(blPresent & 0x01)
+            UInt16(blPresent & 0x01)
         bytes[2] = UInt8((profileLevelFlags >> 8) & 0xFF)
         bytes[3] = UInt8(profileLevelFlags & 0xFF)
         bytes[4] = (blCompatId & 0x0F) << 4
