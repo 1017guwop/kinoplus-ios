@@ -30,6 +30,7 @@ public final class MEPlayerItem: Sendable {
     private var videoClock = KSClock()
     private var isFirst = true
     private var isSeek = false
+    private var isNetworkSuspended = false
     private var allPlayerItemTracks = [PlayerItemTrackProtocol]()
     private var maxFrameDuration = 10.0
     private var videoAudioTracks = [CapacityProtocol]()
@@ -40,6 +41,15 @@ public final class MEPlayerItem: Sendable {
     private var videoDisplayCount = UInt8(0)
     private var seekByBytes = false
     private var lastVideoDisplayTime = CACurrentMediaTime()
+
+    // Omezená standby fronta audio paketů pro okamžité přepínání zvuku bez seeku videa
+    private let standbyLock = NSLock()
+    private var standbyAudioTrackIDs = Set<Int32>()
+    private var standbyAudioPackets = [Int32: [Packet]]()
+    private var standbyTrackBytes = [Int32: Int]()
+    private let maxStandbyAudioTracks = 4
+    private let maxStandbyBytesPerTrack = 20 * 1024 * 1024 // 20 MB limit na stopu
+
     public private(set) var chapters: [Chapter] = []
     public var currentPlaybackTime: TimeInterval {
         state == .seeking ? seekTime : (mainClock().time - startTime).seconds
@@ -64,7 +74,9 @@ public final class MEPlayerItem: Sendable {
             case .opened:
                 delegate?.sourceDidOpened()
             case .reading:
-                timer.fireDate = Date.distantPast
+                if !isNetworkSuspended {
+                    timer.fireDate = Date.distantPast
+                }
             case .closed:
                 timer.invalidate()
             case .failed:
@@ -131,19 +143,40 @@ public final class MEPlayerItem: Sendable {
         _ = MEPlayerItem.onceInitial
     }
 
+    func suspendNetworkBuffering() {
+        isNetworkSuspended = true
+        timer.fireDate = Date.distantFuture
+        if state == .reading {
+            state = .paused
+        }
+    }
+
+    func resumeNetworkBuffering() {
+        let wasSuspended = isNetworkSuspended
+        isNetworkSuspended = false
+        guard state != .closed, state != .failed, state != .finished else {
+            return
+        }
+        if wasSuspended {
+            timer.fireDate = Date.distantPast
+            if state == .paused {
+                resume()
+            }
+        }
+    }
+
     func select(track: some MediaPlayerTrack) -> Bool {
         if track.isEnabled {
             return false
         }
-        assetTracks.filter { $0.mediaType == track.mediaType }.forEach {
-            $0.isEnabled = track === $0
-        }
         guard let assetTrack = track as? FFmpegAssetTrack else {
             return false
         }
-        if assetTrack.mediaType == .video {
-            findBestAudio(videoTrack: assetTrack)
-        } else if assetTrack.mediaType == .subtitle {
+
+        if assetTrack.mediaType == .subtitle {
+            assetTracks.filter { $0.mediaType == .subtitle }.forEach {
+                $0.isEnabled = track === $0
+            }
             if assetTrack.isImageSubtitle {
                 if !options.isSeekImageSubtitle {
                     return false
@@ -151,10 +184,99 @@ public final class MEPlayerItem: Sendable {
             } else {
                 return false
             }
+            seek(time: currentPlaybackTime) { _ in }
+            return true
         }
-        seek(time: currentPlaybackTime) { _ in
+
+        if assetTrack.mediaType == .audio {
+            // Pokusíme se přepnout zvukovou stopu živě bez jakéhokoliv seeku či zastavení videa
+            if let asyncAudio = audioTrack as? AsyncPlayerItemTrack<AudioFrame> {
+                let targetTime = currentPlaybackTime
+                var liveSwitched = false
+                let previousAudio = assetTracks.first { $0.mediaType == .audio && $0.isEnabled }
+
+                standbyLock.lock()
+                if let buffered = standbyAudioPackets[assetTrack.trackID],
+                   let firstPkt = buffered.first,
+                   firstPkt.seconds <= targetTime + 1.5
+                {
+                    let filteredNew = buffered.filter { $0.seconds >= targetTime - 0.25 }
+                    if !filteredNew.isEmpty {
+                        assetTracks.filter { $0.mediaType == .audio }.forEach {
+                            $0.isEnabled = ($0 === assetTrack)
+                        }
+                        if standbyAudioTrackIDs.contains(assetTrack.trackID) {
+                            standbyAudioPackets[assetTrack.trackID] = []
+                            standbyTrackBytes[assetTrack.trackID] = 0
+                        }
+                        let drainedOld = asyncAudio.swapTrackPackets(initialPackets: filteredNew)
+                        if let oldTrack = previousAudio,
+                           standbyAudioTrackIDs.contains(oldTrack.trackID)
+                        {
+                            let oldCutoff = targetTime - 0.5
+                            let keptOld = drainedOld.filter { $0.seconds >= oldCutoff }
+                            standbyAudioPackets[oldTrack.trackID] = keptOld
+                            standbyTrackBytes[oldTrack.trackID] = keptOld.reduce(0) { $0 + max(0, Int($1.size)) }
+                        }
+                        liveSwitched = true
+                    }
+                }
+                standbyLock.unlock()
+
+                if liveSwitched {
+                    isAudioStalled = false
+                    return true
+                }
+            }
+
+            // Fallback pokud cílová stopa nebyla ve standby frontě (např. 5. stopa nebo překročený limit RAM)
+            assetTracks.filter { $0.mediaType == .audio }.forEach {
+                $0.isEnabled = track === $0
+            }
+            seek(time: currentPlaybackTime) { _ in }
+            return true
         }
+
+        assetTracks.filter { $0.mediaType == track.mediaType }.forEach {
+            $0.isEnabled = track === $0
+        }
+        if assetTrack.mediaType == .video {
+            findBestAudio(videoTrack: assetTrack)
+        }
+        seek(time: currentPlaybackTime) { _ in }
         return true
+    }
+
+    private func clearStandbyAudioBuffers() {
+        standbyLock.lock()
+        for key in standbyAudioPackets.keys {
+            standbyAudioPackets[key]?.removeAll(keepingCapacity: false)
+            standbyTrackBytes[key] = 0
+        }
+        standbyLock.unlock()
+    }
+
+    private func appendStandbyAudioPacketLocked(_ packet: Packet, trackID: Int32) {
+        var queue = standbyAudioPackets[trackID] ?? []
+        var bytes = standbyTrackBytes[trackID] ?? 0
+        let cutoff = currentPlaybackTime - 1.0
+        queue.append(packet)
+        bytes += max(0, Int(packet.size))
+
+        var dropCount = 0
+        while dropCount < queue.count, queue[dropCount].seconds < cutoff {
+            bytes -= max(0, Int(queue[dropCount].size))
+            dropCount += 1
+        }
+        if dropCount > 0 {
+            queue.removeFirst(dropCount)
+        }
+        if bytes > maxStandbyBytesPerTrack {
+            queue.removeAll(keepingCapacity: false)
+            bytes = 0
+        }
+        standbyAudioPackets[trackID] = queue
+        standbyTrackBytes[trackID] = bytes
     }
 }
 
@@ -183,14 +305,9 @@ extension MEPlayerItem {
             }
         }
         formatCtx.pointee.interrupt_callback = interruptCB
-        // avformat_close_input这个函数会调用io_close2。但是自定义协议是不会调用io_close2这个函数
-//        formatCtx.pointee.io_close2 = { _, _ -> Int32 in
-//            0
-//        }
         setHttpProxy()
         var avOptions = options.formatContextOptions.avOptions
         if let pb = options.process(url: url) {
-            // 如果要自定义协议的话，那就用avio_alloc_context，对formatCtx.pointee.pb赋值
             formatCtx.pointee.pb = pb.getContext()
         }
         let urlString: String
@@ -332,6 +449,12 @@ extension MEPlayerItem {
         videoTrack = nil
         audioTrack = nil
         videoAudioTracks.removeAll()
+        standbyLock.lock()
+        standbyAudioTrackIDs.removeAll()
+        standbyAudioPackets.removeAll()
+        standbyTrackBytes.removeAll()
+        standbyLock.unlock()
+
         assetTracks = (0 ..< Int(formatCtx.pointee.nb_streams)).compactMap { i in
             if let coreStream = formatCtx.pointee.streams[i] {
                 coreStream.pointee.discard = AVDISCARD_ALL
@@ -406,7 +529,6 @@ extension MEPlayerItem {
         }), first.codecpar.codec_id != AV_CODEC_ID_NONE {
             first.isEnabled = true
             options.process(assetTrack: first)
-            // 音频要比较所有的音轨，因为truehd的fps是1200，跟其他的音轨差距太大了
             let fps = audios.map(\.nominalFrameRate).max() ?? 44
             let frameCapacity = options.audioFrameMaxCount(fps: fps, channelCount: Int(first.audioDescriptor?.audioFormat.channelCount ?? 2))
             let track = options.syncDecodeAudio ? SyncPlayerItemTrack<AudioFrame>(mediaType: .audio, frameCapacity: frameCapacity, options: options) : AsyncPlayerItemTrack<AudioFrame>(mediaType: .audio, frameCapacity: frameCapacity, options: options)
@@ -415,6 +537,22 @@ extension MEPlayerItem {
             audioTrack = track
             videoAudioTracks.append(track)
             isAudioStalled = false
+
+            // Aktivujeme demux až pro 4 zvukové stopy (primární + 3 alternativy) pro nulové zpoždění při přepínání
+            standbyLock.lock()
+            standbyAudioTrackIDs.insert(first.trackID)
+            standbyAudioPackets[first.trackID] = []
+            standbyTrackBytes[first.trackID] = 0
+            for candidate in audios where !candidate.isEnabled && candidate.codecpar.codec_id != AV_CODEC_ID_NONE {
+                if standbyAudioTrackIDs.count >= maxStandbyAudioTracks {
+                    break
+                }
+                candidate.enableDemuxOnly()
+                standbyAudioTrackIDs.insert(candidate.trackID)
+                standbyAudioPackets[candidate.trackID] = []
+                standbyTrackBytes[candidate.trackID] = 0
+            }
+            standbyLock.unlock()
         }
     }
 
@@ -439,6 +577,7 @@ extension MEPlayerItem {
                 let flags = seekByBytes ? AVSEEK_FLAG_BYTE : 0
                 let seekStartTime = CACurrentMediaTime()
                 let result = avformat_seek_file(formatCtx, -1, Int64.min, timestamp.value, Int64.max, flags)
+                _ = result
                 audioClock.time = timestamp
                 videoClock.time = timestamp
                 KSLog("start PlayTime: \(timestamp.seconds) spend Time: \(CACurrentMediaTime() - seekStartTime)")
@@ -480,13 +619,8 @@ extension MEPlayerItem {
                 }
                 let seekMin = increase > 0 ? timeStamp - increase + 2 : Int64.min
                 let seekMax = increase < 0 ? timeStamp - increase - 2 : Int64.max
-                // can not seek to key frame
                 let seekStartTime = CACurrentMediaTime()
                 var result = avformat_seek_file(formatCtx, -1, seekMin, timeStamp, seekMax, seekFlags)
-//                var result = av_seek_frame(formatCtx, -1, timeStamp, seekFlags)
-                // When seeking before the beginning of the file, and seeking fails,
-                // try again without the backwards flag to make it seek to the
-                // beginning.
                 if result < 0, seekFlags & AVSEEK_FLAG_BACKWARD == AVSEEK_FLAG_BACKWARD {
                     KSLog("seek to \(seekToTime) failed. seekFlags remove BACKWARD")
                     options.seekFlags &= ~AVSEEK_FLAG_BACKWARD
@@ -501,6 +635,7 @@ extension MEPlayerItem {
                     continue
                 }
                 isSeek = true
+                clearStandbyAudioBuffers()
                 allPlayerItemTracks.forEach { $0.seek(time: seekToTime) }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
@@ -549,19 +684,27 @@ extension MEPlayerItem {
                 return 0
             }
             let first = assetTracks.first { $0.trackID == corePacket.pointee.stream_index }
-            if let first, first.isEnabled {
+            if let first {
                 packet.assetTrack = first
                 if first.mediaType == .video {
-                    if options.readVideoTime == 0 {
-                        options.readVideoTime = CACurrentMediaTime()
+                    if first.isEnabled {
+                        if options.readVideoTime == 0 {
+                            options.readVideoTime = CACurrentMediaTime()
+                        }
+                        videoTrack?.putPacket(packet: packet)
                     }
-                    videoTrack?.putPacket(packet: packet)
                 } else if first.mediaType == .audio {
-                    if options.readAudioTime == 0 {
-                        options.readAudioTime = CACurrentMediaTime()
+                    standbyLock.lock()
+                    if first.isEnabled {
+                        if options.readAudioTime == 0 {
+                            options.readAudioTime = CACurrentMediaTime()
+                        }
+                        audioTrack?.putPacket(packet: packet)
+                    } else if standbyAudioTrackIDs.contains(first.trackID) {
+                        appendStandbyAudioPacketLocked(packet, trackID: first.trackID)
                     }
-                    audioTrack?.putPacket(packet: packet)
-                } else {
+                    standbyLock.unlock()
+                } else if first.isEnabled || !first.isImageSubtitle {
                     first.subtitle?.putPacket(packet: packet)
                 }
             }
@@ -575,7 +718,6 @@ extension MEPlayerItem {
                     state = .finished
                 }
             } else {
-                //                        if IS_AVERROR_INVALIDDATA(readResult)
                 error = .init(errorCode: .readFrame, avErrorCode: readResult)
             }
         }
@@ -589,7 +731,7 @@ extension MEPlayerItem {
     }
 
     private func resume() {
-        if state == .paused {
+        if state == .paused, !isNetworkSuspended {
             state = .reading
             condition.signal()
         }
@@ -627,21 +769,19 @@ extension MEPlayerItem: MediaPlayback {
 
     public func shutdown() {
         guard state != .closed else { return }
+        isNetworkSuspended = false
         state = .closed
+        clearStandbyAudioBuffers()
         av_packet_free(&outputPacket)
         stopRecord()
-        // 故意循环引用。等结束了。才释放
         let closeOperation = BlockOperation {
             Thread.current.name = (self.operationQueue.name ?? "") + "_close"
             self.allPlayerItemTracks.forEach { $0.shutdown() }
             KSLog("清空formatCtx")
-            // 自定义的协议才会av_class为空
             if let formatCtx = self.formatCtx, (formatCtx.pointee.flags & AVFMT_FLAG_CUSTOM_IO) != 0, let opaque = formatCtx.pointee.pb.pointee.opaque {
                 let value = Unmanaged<AbstractAVIOContext>.fromOpaque(opaque).takeRetainedValue()
                 value.close()
             }
-            // 不要自己来释放pb。不然第二次播放同一个url会出问题
-//            self.formatCtx?.pointee.pb = nil
             self.formatCtx?.pointee.interrupt_callback.opaque = nil
             self.formatCtx?.pointee.interrupt_callback.callback = nil
             avformat_close_input(&self.formatCtx)
@@ -660,7 +800,7 @@ extension MEPlayerItem: MediaPlayback {
             closeOperation.addDependency(openOperation)
         }
         operationQueue.addOperation(closeOperation)
-        condition.signal()
+        condition.broadcast()
         if options.syncDecodeVideo || options.syncDecodeAudio {
             DispatchQueue.global().async { [weak self] in
                 self?.allPlayerItemTracks.forEach { $0.shutdown() }
@@ -676,6 +816,7 @@ extension MEPlayerItem: MediaPlayback {
     }
 
     public func seek(time: TimeInterval, completion: @escaping ((Bool) -> Void)) {
+        clearStandbyAudioBuffers()
         if state == .reading || state == .paused {
             seekTime = time
             state = .seeking
@@ -697,15 +838,21 @@ extension MEPlayerItem: MediaPlayback {
 
 extension MEPlayerItem: CodecCapacityDelegate {
     func codecDidChangeCapacity() {
+        if isNetworkSuspended {
+            return
+        }
         let loadingState = options.playable(capacitys: videoAudioTracks, isFirst: isFirst, isSeek: isSeek)
         delegate?.sourceDidChange(loadingState: loadingState)
         if loadingState.isPlayable {
             isFirst = false
             isSeek = false
-            if loadingState.loadedTime > options.maxBufferDuration {
+            // Dávkový buffer: načte do RAM `maxBufferDuration` (60 s), uspí modem a probudí ho až pod 20 s
+            let pauseThreshold = options.maxBufferDuration
+            let resumeThreshold = min(20.0, options.maxBufferDuration * 0.5)
+            if loadingState.loadedTime >= pauseThreshold {
                 adaptableVideo(loadingState: loadingState)
                 pause()
-            } else if loadingState.loadedTime < options.maxBufferDuration / 2 {
+            } else if loadingState.loadedTime < resumeThreshold {
                 resume()
             }
         } else {
@@ -774,7 +921,6 @@ extension MEPlayerItem: OutputRenderSourceDelegate {
     }
 
     public func setVideo(time: CMTime, position: Int64) {
-//        print("[video] video interval \(CACurrentMediaTime() - videoClock.lastMediaTime) video diff \(time.seconds - videoClock.time.seconds)")
         videoClock.time = time
         videoClock.position = position
         videoDisplayCount += 1
@@ -787,8 +933,6 @@ extension MEPlayerItem: OutputRenderSourceDelegate {
     }
 
     public func setAudio(time: CMTime, position: Int64) {
-//        print("[audio] setAudio: \(time.seconds)")
-        // 切换到主线程的话，那播放起来会更顺滑
         runOnMainThread {
             self.audioClock.time = time
             self.audioClock.position = position
@@ -861,7 +1005,6 @@ extension MEPlayerItem: OutputRenderSourceDelegate {
 
 extension AbstractAVIOContext {
     func getContext() -> UnsafeMutablePointer<AVIOContext> {
-        // 需要持有ioContext，不然会被释放掉,等到shutdown在清空
         avio_alloc_context(av_malloc(Int(bufferSize)), bufferSize, writable ? 1 : 0, Unmanaged.passRetained(self).toOpaque()) { opaque, buffer, size -> Int32 in
             let value = Unmanaged<AbstractAVIOContext>.fromOpaque(opaque!).takeUnretainedValue()
             let ret = value.read(buffer: buffer, size: size)

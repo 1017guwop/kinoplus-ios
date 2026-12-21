@@ -24,6 +24,7 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
     public let formatName: String?
     public let bitDepth: Int32
     private var stream: UnsafeMutablePointer<AVStream>?
+    private var _isAudioSelected = false
     var startTime = CMTime.zero
     var codecpar: AVCodecParameters
     var timebase: Timebase = .defaultValue
@@ -117,7 +118,6 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
         } else {
             name = languageCode ?? codecName
         }
-        // AV_DISPOSITION_DEFAULT
         if mediaType == .subtitle {
             isEnabled = !isImageSubtitle || stream.pointee.disposition & AV_DISPOSITION_FORCED == AV_DISPOSITION_FORCED
             if stream.pointee.disposition & AV_DISPOSITION_HEARING_IMPAIRED == AV_DISPOSITION_HEARING_IMPAIRED {
@@ -287,9 +287,7 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
                 dic[kCVImageBufferYCbCrMatrixKey] = codecpar.color_space.ycbcrMatrix as String?
             }
 
-            // swiftlint:disable line_length
             _ = CMVideoFormatDescriptionCreate(allocator: kCFAllocatorDefault, codecType: cmCodecType, width: codecpar.width, height: codecpar.height, extensions: dic, formatDescriptionOut: &formatDescriptionOut)
-            // swiftlint:enable line_length
             if let name = av_get_pix_fmt_name(format) {
                 formatName = String(cString: name)
             } else {
@@ -327,7 +325,7 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
             (UInt16(record.dv_level & 0x3F) << 3) |
             (UInt16(rpuPresent & 0x01) << 2) |
             (UInt16(elPresent & 0x01) << 1) |
-            UInt16(blPresent & 0x01)
+            (UInt16(blPresent & 0x01)
         bytes[2] = UInt8((profileLevelFlags >> 8) & 0xFF)
         bytes[3] = UInt8(profileLevelFlags & 0xFF)
         bytes[4] = (blCompatId & 0x0F) << 4
@@ -338,11 +336,29 @@ public class FFmpegAssetTrack: MediaPlayerTrack {
         try codecpar.createContext(options: options)
     }
 
+    /// Povolí demuxování zvukové stopy na pozadí bez jejího označení jako aktivní (`isEnabled`),
+    /// aby bylo možné přepínat mezi zvukovými stopami okamžitě bez seeku videa.
+    func enableDemuxOnly() {
+        if mediaType == .audio {
+            stream?.pointee.discard = AVDISCARD_DEFAULT
+        }
+    }
+
     public var isEnabled: Bool {
         get {
-            stream?.pointee.discard == AVDISCARD_DEFAULT
+            if mediaType == .audio {
+                return _isAudioSelected
+            }
+            return stream?.pointee.discard == AVDISCARD_DEFAULT
         }
         set {
+            if mediaType == .audio {
+                _isAudioSelected = newValue
+                if newValue {
+                    stream?.pointee.discard = AVDISCARD_DEFAULT
+                }
+                return
+            }
             var discard = newValue ? AVDISCARD_DEFAULT : AVDISCARD_ALL
             if mediaType == .subtitle, !isImageSubtitle {
                 discard = AVDISCARD_DEFAULT
@@ -357,7 +373,23 @@ extension FFmpegAssetTrack {
         if dovi != nil {
             return kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
         }
+        let fullRange = formatDescription?.fullRangeVideo ?? false
         let format = AVPixelFormat(codecpar.format)
-        return format.osType(fullRange: formatDescription?.fullRangeVideo ?? false)
+        if let os = format.osType(fullRange: fullRange) {
+            if os == kCVPixelFormatType_420YpCbCr8Planar {
+                return fullRange
+                    ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                    : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            }
+            return os
+        }
+        if format.bitDepth > 8 {
+            return fullRange
+                ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+                : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        }
+        return fullRange
+            ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     }
 }

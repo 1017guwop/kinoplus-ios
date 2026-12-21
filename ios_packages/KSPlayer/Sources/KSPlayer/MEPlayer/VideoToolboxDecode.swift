@@ -23,6 +23,7 @@ class VideoToolboxDecode: DecodeProtocol {
     private var startTime = Int64(0)
     private var lastPosition = Int64(0)
     private var needReconfig = false
+    private var consecutiveKeyframeFailures = 0
 
     init(options: KSOptions, session: DecompressionSession) {
         self.options = options
@@ -31,12 +32,19 @@ class VideoToolboxDecode: DecodeProtocol {
 
     func decodeFrame(from packet: Packet, completionHandler: @escaping (Result<MEFrame, Error>) -> Void) {
         if needReconfig {
-            // 解决从后台切换到前台，解码失败的问题
+            // Obnova VTDecompressionSession po návratu z pozadí bez zbytečného pádu do SW dekódování
             if let newSession = DecompressionSession(assetTrack: session.assetTrack, options: options) {
                 session = newSession
                 doFlushCodec()
+                needReconfig = false
+            } else {
+                consecutiveKeyframeFailures += 1
+                if consecutiveKeyframeFailures >= 3 {
+                    needReconfig = false
+                    completionHandler(.failure(NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: kVTInvalidSessionErr)))
+                }
+                return
             }
-            needReconfig = false
         }
         guard let corePacket = packet.corePacket?.pointee, let data = corePacket.data else {
             return
@@ -57,10 +65,9 @@ class VideoToolboxDecode: DecodeProtocol {
             var flagOut = VTDecodeInfoFlags.frameDropped
             let timestamp = packet.timestamp
             let packetFlags = corePacket.flags
-            let duration = corePacket.duration
+            let duration = packet.duration
             let size = corePacket.size
             let status = VTDecompressionSessionDecodeFrame(session.decompressionSession, sampleBuffer: sampleBuffer, flags: flags, infoFlagsOut: &flagOut) { [weak self] status, infoFlags, imageBuffer, _, _ in
-                // Drží referenci na packet po dobu asynchronní dekomprese
                 _ = packet
                 guard let self, !infoFlags.contains(.frameDropped) else {
                     return
@@ -68,14 +75,19 @@ class VideoToolboxDecode: DecodeProtocol {
                 guard status == noErr else {
                     if status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr || status == kVTVideoDecoderBadDataErr {
                         if packet.isKeyFrame {
-                            completionHandler(.failure(NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)))
+                            self.consecutiveKeyframeFailures += 1
+                            if self.consecutiveKeyframeFailures >= 2 {
+                                completionHandler(.failure(NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)))
+                            } else {
+                                self.needReconfig = true
+                            }
                         } else {
-                            // 解决从后台切换到前台，解码失败的问题
                             self.needReconfig = true
                         }
                     }
                     return
                 }
+                self.consecutiveKeyframeFailures = 0
                 let frame = VideoVTBFrame(fps: self.session.assetTrack.nominalFrameRate, isDovi: self.session.assetTrack.dovi != nil)
                 frame.corePixelBuffer = imageBuffer
                 frame.timebase = self.session.assetTrack.timebase
@@ -96,9 +108,13 @@ class VideoToolboxDecode: DecodeProtocol {
                 }
             } else if status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr || status == kVTVideoDecoderBadDataErr {
                 if packet.isKeyFrame {
-                    throw NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)
+                    consecutiveKeyframeFailures += 1
+                    if consecutiveKeyframeFailures >= 2 {
+                        throw NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)
+                    } else {
+                        needReconfig = true
+                    }
                 } else {
-                    // 解决从后台切换到前台，解码失败的问题
                     needReconfig = true
                 }
             }
@@ -149,7 +165,6 @@ class DecompressionSession {
 
         var activeFormatDescription = initialFormatDescription
         var session: VTDecompressionSession?
-        // swiftlint:disable line_length
         var status = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: activeFormatDescription,
@@ -159,7 +174,6 @@ class DecompressionSession {
             decompressionSessionOut: &session
         )
 
-        // Pokud by zařízení nepodporovalo 'dvh1' pro zpětně kompatibilní profil 8.1, přepne se na standardní HEVC HDR10
         if status != noErr,
            activeFormatDescription.mediaSubType.rawValue == dolbyVisionHEVCCodecType,
            assetTrack.dovi?.dv_profile != 5,
@@ -177,7 +191,6 @@ class DecompressionSession {
                 activeFormatDescription = fallbackDesc
             }
         }
-        // swiftlint:enable line_length
 
         guard status == noErr, let decompressionSession = session else {
             return nil
@@ -268,7 +281,6 @@ extension CMFormatDescription {
                     let b1 = data[offset + 1]
                     let nalType = (b0 >> 1) & 0x3F
                     let nuhLayerId = ((b0 & 0x01) << 5) | ((b1 >> 3) & 0x1F)
-                    // Odstraní Enhancement Layer (nal_unit_type == 63) a ne-RPU vrstvy s nuh_layer_id > 0; RPU (62) a Base Layer ponechá
                     if nalType == 63 || (nalType != 62 && nuhLayerId > 0) {
                         offset += nalSize
                         continue
@@ -341,7 +353,6 @@ extension CMFormatDescription {
     private func createSampleBuffer(data: UnsafeMutablePointer<UInt8>?, size: Int) throws -> CMSampleBuffer {
         var blockBuffer: CMBlockBuffer?
         var sampleBuffer: CMSampleBuffer?
-        // swiftlint:disable line_length
         var status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: data, blockLength: size, blockAllocator: kCFAllocatorNull, customBlockSource: nil, offsetToData: 0, dataLength: size, flags: 0, blockBufferOut: &blockBuffer)
         if status == noErr {
             status = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: blockBuffer, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: self, sampleCount: 1, sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sampleBuffer)
@@ -350,7 +361,6 @@ extension CMFormatDescription {
             }
         }
         throw NSError(errorCode: .codecVideoReceiveFrame, avErrorCode: status)
-        // swiftlint:enable line_length
     }
 }
 

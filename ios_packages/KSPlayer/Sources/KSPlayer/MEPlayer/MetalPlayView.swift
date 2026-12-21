@@ -39,6 +39,35 @@ public final class MetalPlayView: UIView, VideoOutput {
     /// Aktivuje vypalování titulků přímo do snímků AVSampleBufferDisplayLayer během aktivního PiP.
     public var isPipSubtitleEnabled: Bool = false
 
+    /// Ověří, zda má `AVSampleBufferDisplayLayer` platný `CMVideoFormatDescription` a je připraven pro PiP bez černé obrazovky.
+    public var isReadyForPictureInPicture: Bool {
+        guard !displayView.isHidden,
+              formatDescription != nil,
+              displayLayer.status == .rendering,
+              displayLayer.isReadyForMoreMediaData else {
+            return false
+        }
+        return true
+    }
+
+    /// Před startem PiP případně vyčistí chybný stav vrstvy a pokusí se znovu vložit poslední platný `CVPixelBuffer`.
+    public func prepareForPictureInPictureIfNeeded() {
+        if #available(macOS 11.0, iOS 14, tvOS 14, *) {
+            if displayLayer.requiresFlushToResumeDecoding || displayLayer.status == .failed {
+                displayLayer.flush()
+            }
+        } else if displayLayer.status == .failed {
+            displayLayer.flush()
+        }
+        if !isReadyForPictureInPicture,
+           let current = pixelBuffer?.cvPixelBuffer,
+           let formatDescription,
+           !displayView.isHidden
+        {
+            displayView.enqueue(imageBuffer: current, formatDescription: formatDescription, time: displayLayer.timebase.time)
+        }
+    }
+
     private var isDovi: Bool = false
     private var formatDescription: CMFormatDescription? {
         didSet {
@@ -223,6 +252,15 @@ public final class MetalPlayView: UIView, VideoOutput {
     @objc private func handleWillEnterForeground() {
         isInBackground = false
         stopBackgroundTimer()
+        if #available(macOS 11.0, iOS 14, tvOS 14, *) {
+            if displayLayer.requiresFlushToResumeDecoding || displayLayer.status == .failed {
+                displayLayer.flush()
+            }
+        } else if displayLayer.status == .failed {
+            displayLayer.flush()
+        }
+        displayView.setTimebaseRate(isPlayingState ? 1.0 : 0.0)
+        displayLink.isPaused = !isPlayingState
     }
 
     private func restartBackgroundTimer() {
@@ -266,6 +304,7 @@ extension MetalPlayView {
             let par = pixelBuffer.size
             let sar = pixelBuffer.aspectRatio
             if var cvBuffer = pixelBuffer.cvPixelBuffer, options.isUseDisplayLayer() {
+                // Zero-Copy: bez aktivního PiP jde CVPixelBuffer přímo z VideoToolbox do AVSampleBufferDisplayLayer
                 if displayView.isHidden {
                     displayView.isHidden = false
                     metalView.isHidden = true
@@ -353,8 +392,6 @@ private final class PipSubtitleCompositor {
         let srcHeight = CVPixelBufferGetHeight(sourceBuffer)
         guard srcWidth > 0, srcHeight > 0 else { return nil }
 
-        // V PiP omezíme rozlišení kompozice na max 1920px šířky (plynulé FPS bez zbytečného zatížení GPU),
-        // a zároveň projdou stejným pool/formatDescription všechny snímky (s titulkem i bez něj) → nulové černé probliky.
         let targetWidth: Int
         let targetHeight: Int
         if srcWidth > 1920 {
@@ -477,7 +514,6 @@ private final class PipSubtitleCompositor {
         shadow.shadowOffset = CGSize(width: 0, height: 1.5)
         shadow.shadowBlurRadius = max(3.0, fontSize * 0.10)
 
-        // Bez .strokeWidth/.strokeColor – tenké části bílých písmen zůstávají čistě bílé bez začernění
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: fontSize, weight: .bold),
             .foregroundColor: UIColor.white,
@@ -537,9 +573,7 @@ class MetalView: UIView {
     override public class var layerClass: AnyClass { CAMetalLayer.self }
     #endif
     var metalLayer: CAMetalLayer {
-        // swiftlint:disable force_cast
         layer as! CAMetalLayer
-        // swiftlint:enable force_cast
     }
 
     init() {
@@ -597,9 +631,7 @@ class AVSampleBufferDisplayView: UIView {
     override public class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
     #endif
     var displayLayer: AVSampleBufferDisplayLayer {
-        // swiftlint:disable force_cast
         layer as! AVSampleBufferDisplayLayer
-        // swiftlint:enable force_cast
     }
 
     private var controlTimebase: CMTimebase?
@@ -638,11 +670,7 @@ class AVSampleBufferDisplayView: UIView {
             if let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary], let dic = attachmentsArray.first {
                 dic[kCMSampleAttachmentKey_DisplayImmediately] = true
             }
-            if displayLayer.isReadyForMoreMediaData {
-                displayLayer.enqueue(sampleBuffer)
-            } else {
-                KSLog("[video] AVSampleBufferDisplayLayer not readyForMoreMediaData. video time \(time), controlTime \(displayLayer.timebase.time) ")
-            }
+            // Flush vždy PŘED pokusem o enqueue, aby první snímek po návratu z pozadí nezůstal zahozený
             if #available(macOS 11.0, iOS 14, tvOS 14, *) {
                 if displayLayer.requiresFlushToResumeDecoding {
                     KSLog("[video] AVSampleBufferDisplayLayer requiresFlushToResumeDecoding so flush")
@@ -652,6 +680,11 @@ class AVSampleBufferDisplayView: UIView {
             if displayLayer.status == .failed {
                 KSLog("[video] AVSampleBufferDisplayLayer status failed so flush")
                 displayLayer.flush()
+            }
+            if displayLayer.isReadyForMoreMediaData {
+                displayLayer.enqueue(sampleBuffer)
+            } else {
+                KSLog("[video] AVSampleBufferDisplayLayer not readyForMoreMediaData. video time \(time), controlTime \(displayLayer.timebase.time) ")
             }
         }
     }

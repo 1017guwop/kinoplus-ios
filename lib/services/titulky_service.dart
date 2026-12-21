@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -10,6 +11,56 @@ import '../models/models.dart';
 import 'html_utils.dart';
 import 'stream_parser.dart';
 import 'subtitle_service.dart';
+
+/// Top-level funkce běžící v samostatném Dart `Isolate` (bez zachycení `this`/`Dio`),
+/// aby rozbalení ZIPu a dekódování CP1250/UTF-8 nikdy nezaseklo UI vlákno.
+(String, String) _extractAndDecodeSubtitleInIsolate(Uint8List dlBytes) {
+  Uint8List subBytes = dlBytes;
+  var ext = 'srt';
+
+  if (dlBytes.length >= 4 && dlBytes[0] == 0x50 && dlBytes[1] == 0x4B) {
+    final archive = ZipDecoder().decodeBytes(dlBytes);
+    ArchiveFile? bestFile;
+    for (final file in archive.files) {
+      if (!file.isFile) continue;
+      final nameLow = file.name.toLowerCase();
+      if (nameLow.contains('__macosx')) continue;
+      if (nameLow.endsWith('.srt') ||
+          nameLow.endsWith('.vtt') ||
+          nameLow.endsWith('.sub')) {
+        if (bestFile == null ||
+            (nameLow.endsWith('.srt') &&
+                !bestFile.name.toLowerCase().endsWith('.srt')) ||
+            file.size > bestFile.size) {
+          bestFile = file;
+        }
+      }
+    }
+    if (bestFile == null) {
+      throw Exception('ZIP archiv neobsahuje žádný soubor .srt nebo .vtt.');
+    }
+    final rawContent = bestFile.content;
+    if (rawContent is List<int>) {
+      subBytes = Uint8List.fromList(rawContent);
+    }
+    if (bestFile.name.toLowerCase().endsWith('.vtt')) {
+      ext = 'vtt';
+    }
+  }
+
+  final text = SubtitleService.decodeSubtitleBytes(subBytes);
+  final trimmedLeft = text.trimLeft();
+  if (trimmedLeft.isEmpty ||
+      trimmedLeft.toLowerCase().startsWith('<!doctype')) {
+    throw Exception(
+      'Titulky.com vrátily neplatný obsah (zkontrolujte denní limit nebo přihlášení).',
+    );
+  }
+  if (trimmedLeft.toUpperCase().startsWith('WEBVTT')) {
+    ext = 'vtt';
+  }
+  return (text, ext);
+}
 
 class TitulkyService {
   static const String baseUrl = 'https://www.titulky.com';
@@ -261,10 +312,10 @@ class TitulkyService {
     }
 
     final html = _decodeHtmlBytes(bytes);
-    return _parseSearchHtml(html);
+    return Isolate.run(() => _parseSearchHtmlStatic(html));
   }
 
-  List<TitulkyItem> _parseSearchHtml(String html) {
+  static List<TitulkyItem> _parseSearchHtmlStatic(String html) {
     final results = <TitulkyItem>[];
     final seenIds = <String>{};
 
@@ -305,8 +356,8 @@ class TitulkyService {
             cleanedNum.length <= 7) {
           downloads = plain;
         } else if (author.isEmpty &&
-            cell.toLowerCase().contains('uzivatel') ||
-            cell.toLowerCase().contains('author')) {
+            (cell.toLowerCase().contains('uzivatel') ||
+                cell.toLowerCase().contains('author'))) {
           author = plain;
         }
       }
@@ -338,7 +389,8 @@ class TitulkyService {
   ) async {
     if (!settings.hasTitulkyCreds) {
       throw Exception(
-          'Pro stažení titulků z Titulky.com zadejte přihlášení v Nastavení účtu.');
+        'Pro stažení titulků z Titulky.com zadejte přihlášení v Nastavení účtu.',
+      );
     }
 
     final ok = await ensureLoggedIn(settings);
@@ -349,7 +401,8 @@ class TitulkyService {
     // 1. Načíst detail titulků pro nalezení idown.php odkazu
     final (detStatus, _, detBytes, _) = await _request('GET', item.detailUrl);
     if (detStatus >= 400) {
-      throw Exception('Nepodařilo se otevřít stránku titulků (HTTP $detStatus).');
+      throw Exception(
+          'Nepodařilo se otevřít stránku titulků (HTTP $detStatus).');
     }
     final detHtml = _decodeHtmlBytes(detBytes);
     final idownM = _idownHrefRe.firstMatch(detHtml);
@@ -368,9 +421,8 @@ class TitulkyService {
 
     for (int step = 0; step < 3; step++) {
       final ct = (dlHeaders['content-type']?.first ?? '').toLowerCase();
-      final isZip = dlBytes.length >= 4 &&
-          dlBytes[0] == 0x50 &&
-          dlBytes[1] == 0x4B;
+      final isZip =
+          dlBytes.length >= 4 && dlBytes[0] == 0x50 && dlBytes[1] == 0x4B;
       if (!isZip && ct.contains('text/html')) {
         final interHtml = _decodeHtmlBytes(dlBytes);
         final metaM = _metaRefreshRe.firstMatch(interHtml);
@@ -402,50 +454,12 @@ class TitulkyService {
       throw Exception('Stažení souboru titulků selhalo (HTTP $dlStatus).');
     }
 
-    Uint8List subBytes = dlBytes;
-    var ext = 'srt';
+    // 3. Rozbalit ZIP a dekódovat text (Windows-1250 / UTF-8) v background Isolate
+    final (text, ext) = await Isolate.run(
+      () => _extractAndDecodeSubtitleInIsolate(dlBytes),
+    );
 
-    // 3. Rozbalit ZIP archiv, pokud Titulky.com vrátily .zip
-    if (dlBytes.length >= 4 && dlBytes[0] == 0x50 && dlBytes[1] == 0x4B) {
-      final archive = ZipDecoder().decodeBytes(dlBytes);
-      ArchiveFile? bestFile;
-      for (final file in archive.files) {
-        if (!file.isFile) continue;
-        final nameLow = file.name.toLowerCase();
-        if (nameLow.contains('__macosx')) continue;
-        if (nameLow.endsWith('.srt') ||
-            nameLow.endsWith('.vtt') ||
-            nameLow.endsWith('.sub')) {
-          if (bestFile == null ||
-              (nameLow.endsWith('.srt') &&
-                  !bestFile.name.toLowerCase().endsWith('.srt')) ||
-              file.size > bestFile.size) {
-            bestFile = file;
-          }
-        }
-      }
-      if (bestFile == null) {
-        throw Exception('ZIP archiv neobsahuje žádný soubor .srt nebo .vtt.');
-      }
-      final rawContent = bestFile.content;
-      if (rawContent is List<int>) {
-        subBytes = Uint8List.fromList(rawContent);
-      }
-      if (bestFile.name.toLowerCase().endsWith('.vtt')) {
-        ext = 'vtt';
-      }
-    }
-
-    // 4. Dekódovat (Windows-1250 / UTF-8) a uložit jako čisté UTF-8 do tempu
-    final text = SubtitleService.decodeSubtitleBytes(subBytes);
-    if (text.trim().isEmpty || text.trimLeft().toLowerCase().startsWith('<!doctype')) {
-      throw Exception(
-          'Titulky.com vrátily neplatný obsah (zkontrolujte denní limit nebo přihlášení).');
-    }
-    if (text.trimLeft().toUpperCase().startsWith('WEBVTT')) {
-      ext = 'vtt';
-    }
-
+    // 4. Uložit jako čisté UTF-8 do tempu
     final tempDir = await getTemporaryDirectory();
     final outPath =
         '${tempDir.path}/titulky_${item.id}_${DateTime.now().millisecondsSinceEpoch}.$ext';

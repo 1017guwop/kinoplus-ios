@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -5,6 +7,30 @@ import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
 import '../models/models.dart';
 export '../models/models.dart' show AppHaptics;
+
+/// Globální signál pro čisté obnovení Impeller Liquid Glass vrstvy (např. spodní navigace)
+/// po návratu z fullscreen `UiKitView` přehrávače, změně orientace nebo návratu z pozadí.
+class LiquidGlassRefresh {
+  LiquidGlassRefresh._();
+
+  static final ValueNotifier<int> epoch = ValueNotifier<int>(0);
+  static bool _scheduled = false;
+
+  static void refreshNow() {
+    epoch.value++;
+  }
+
+  static void scheduleRefresh({
+    Duration delay = const Duration(milliseconds: 180),
+  }) {
+    if (_scheduled) return;
+    _scheduled = true;
+    Future<void>.delayed(delay, () {
+      _scheduled = false;
+      epoch.value++;
+    });
+  }
+}
 
 /// Paleta a prolínaný gradient převzatý přímo z loga KINO+ (oranžová → korálová → růžová).
 class KinoLogoStyle {
@@ -84,8 +110,8 @@ class LiquidGlassContainer extends StatelessWidget {
   }
 }
 
-/// Vysoce průhledný Liquid Glass shader povrch (`GlassSurface`) pro panely a menu v přehrávači.
-/// Film za ním je jasně viditelný, bez tmavého zákalu a s ostrým klipem obsahu.
+/// Průhledný skleněný povrch nad nativním video `UiKitView` založený na `BackdropFilter`,
+/// nízké průhlednosti pozadí, vnitřním světelném gradientu a tenkém skleněném okraji.
 class PlayerGlassSurface extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -106,21 +132,14 @@ class PlayerGlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tint = fillColor ??
-        (active
-            ? Colors.white.withValues(alpha: 0.14)
-            : Colors.white.withValues(alpha: 0.04));
+    final br = BorderRadius.circular(borderRadius);
+    final baseTint = fillColor ??
+        Colors.white.withValues(alpha: active ? 0.16 : 0.10);
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(borderRadius),
-      child: GlassSurface(
-        borderRadius: BorderRadius.circular(borderRadius),
-        padding: EdgeInsets.zero,
-        style: GlassStyle.clear,
-        shareBackdrop: false,
-        rim: false,
-        edge: false,
-        shadows: shadows ??
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: br,
+        boxShadow: shadows ??
             const [
               BoxShadow(
                 color: Color(0x28000000),
@@ -128,25 +147,43 @@ class PlayerGlassSurface extends StatelessWidget {
                 offset: Offset(0, 6),
               ),
             ],
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: tint,
-            borderRadius: BorderRadius.circular(borderRadius),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: active ? 0.34 : 0.22),
-              width: 0.7,
+      ),
+      child: ClipRRect(
+        borderRadius: br,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: baseTint,
+              borderRadius: br,
+            ),
+            child: Container(
+              padding: padding,
+              decoration: BoxDecoration(
+                borderRadius: br,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.white.withValues(alpha: active ? 0.28 : 0.22),
+                    Colors.white.withValues(alpha: active ? 0.08 : 0.04),
+                  ],
+                ),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: active ? 0.42 : 0.28),
+                  width: 1.0,
+                ),
+              ),
+              child: child,
             ),
           ),
-          child: child,
         ),
       ),
     );
   }
 }
 
-/// Průhledné kulaté nebo textové Liquid Glass tlačítko pro přehrávač.
-/// Používá tlumenou spring animaci (0.92 ↔ 1.0 bez přestřelu), takže shader nikdy neklouže mimo rám.
+/// Průhledné kulaté nebo textové skleněné tlačítko pro HUD přehrávače nad `UiKitView`.
 class PlayerGlassIconButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -173,6 +210,8 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
   @override
   Widget build(BuildContext context) {
     final hasLabel = widget.label != null && widget.label!.isNotEmpty;
+    final br = BorderRadius.circular(999);
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (_) => setState(() => _pressed = true),
@@ -184,77 +223,110 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.92 : 1.0,
-        duration: const Duration(milliseconds: 130),
+        duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: GlassSurface(
-            borderRadius: BorderRadius.circular(999),
-            style: GlassStyle.clear,
-            shareBackdrop: false,
-            rim: false,
-            edge: false,
-            shadows: const [
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: br,
+            boxShadow: const [
               BoxShadow(
                 color: Color(0x22000000),
                 blurRadius: 12,
                 offset: Offset(0, 3),
               ),
             ],
-            padding: EdgeInsets.zero,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 130),
-              width: hasLabel ? null : widget.size,
-              height: hasLabel ? null : widget.size,
-              padding: hasLabel
-                  ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
-                  : EdgeInsets.zero,
-              decoration: BoxDecoration(
-                color: _pressed
-                    ? Colors.white.withValues(alpha: 0.20)
-                    : Colors.white.withValues(alpha: 0.04),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: _pressed ? 0.42 : 0.24),
-                  width: 0.7,
+          ),
+          child: ClipRRect(
+            borderRadius: br,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOutCubic,
+                width: hasLabel ? null : widget.size,
+                height: hasLabel ? null : widget.size,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: _pressed ? 0.20 : 0.10),
+                  borderRadius: br,
                 ),
-              ),
-              alignment: Alignment.center,
-              child: hasLabel
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  curve: Curves.easeOutCubic,
+                  padding: hasLabel
+                      ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
+                      : EdgeInsets.zero,
+                  decoration: BoxDecoration(
+                    borderRadius: br,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Colors.white.withValues(alpha: _pressed ? 0.32 : 0.22),
+                        Colors.white.withValues(alpha: _pressed ? 0.10 : 0.04),
+                      ],
+                    ),
+                    border: Border.all(
+                      color:
+                          Colors.white.withValues(alpha: _pressed ? 0.44 : 0.28),
+                      width: 1.0,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: hasLabel
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 140),
+                              child: Icon(
+                                widget.icon,
+                                key: ValueKey(widget.icon),
+                                color: Colors.white,
+                                size: widget.iconSize,
+                                shadows: const [
+                                  Shadow(
+                                    color: Color(0x45000000),
+                                    blurRadius: 4,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              widget.label!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                                decoration: TextDecoration.none,
+                                shadows: [
+                                  Shadow(
+                                    color: Color(0x45000000),
+                                    blurRadius: 4,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 140),
                           child: Icon(
                             widget.icon,
                             key: ValueKey(widget.icon),
                             color: Colors.white,
                             size: widget.iconSize,
+                            shadows: const [
+                              Shadow(
+                                color: Color(0x45000000),
+                                blurRadius: 4,
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 5),
-                        Text(
-                          widget.label!,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.2,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
-                      ],
-                    )
-                  : AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 160),
-                      child: Icon(
-                        widget.icon,
-                        key: ValueKey(widget.icon),
-                        color: Colors.white,
-                        size: widget.iconSize,
-                      ),
-                    ),
+                ),
+              ),
             ),
           ),
         ),
@@ -263,7 +335,7 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
   }
 }
 
-/// Vysoce průhledná Liquid Glass pilulka pro přehrávač a jeho panely.
+/// Průhledná skleněná pilulka pro HUD přehrávače a jeho popovery nad `UiKitView`.
 class PlayerGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -290,6 +362,8 @@ class _PlayerGlassPillState extends State<PlayerGlassPill> {
   @override
   Widget build(BuildContext context) {
     final active = widget.active;
+    final br = BorderRadius.circular(999);
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (_) => setState(() => _pressed = true),
@@ -301,66 +375,97 @@ class _PlayerGlassPillState extends State<PlayerGlassPill> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 130),
+        duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: GlassSurface(
-            borderRadius: BorderRadius.circular(999),
-            style: GlassStyle.clear,
-            shareBackdrop: false,
-            rim: false,
-            edge: false,
-            shadows: const [
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: br,
+            boxShadow: const [
               BoxShadow(
                 color: Color(0x22000000),
                 blurRadius: 10,
                 offset: Offset(0, 3),
               ),
             ],
-            padding: EdgeInsets.zero,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: widget.padding,
-              decoration: BoxDecoration(
-                color: active
-                    ? Colors.white.withValues(alpha: 0.88)
-                    : (_pressed
-                        ? Colors.white.withValues(alpha: 0.18)
-                        : Colors.white.withValues(alpha: 0.04)),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: active
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: 0.24),
-                  width: 0.7,
+          ),
+          child: ClipRRect(
+            borderRadius: br,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(
+                    alpha: active ? 0.22 : (_pressed ? 0.18 : 0.10),
+                  ),
+                  borderRadius: br,
                 ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (widget.icon != null) ...[
-                    Icon(
-                      widget.icon,
-                      size: 14,
-                      color: active ? Colors.black : Colors.white,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOutCubic,
+                  padding: widget.padding,
+                  decoration: BoxDecoration(
+                    borderRadius: br,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Colors.white.withValues(
+                          alpha: active ? 0.34 : (_pressed ? 0.30 : 0.22),
+                        ),
+                        Colors.white.withValues(
+                          alpha: active ? 0.10 : (_pressed ? 0.08 : 0.04),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 5.5),
-                  ],
-                  Text(
-                    widget.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(
-                      color: active ? Colors.black : Colors.white,
-                      fontSize: 12.5,
-                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                      letterSpacing: -0.15,
-                      decoration: TextDecoration.none,
+                    border: Border.all(
+                      color: Colors.white.withValues(
+                        alpha: active ? 0.52 : (_pressed ? 0.42 : 0.28),
+                      ),
+                      width: 1.0,
                     ),
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (widget.icon != null) ...[
+                        Icon(
+                          widget.icon,
+                          size: 14,
+                          color: Colors.white,
+                          shadows: const [
+                            Shadow(
+                              color: Color(0x45000000),
+                              blurRadius: 4,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(width: 5.5),
+                      ],
+                      Text(
+                        widget.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight:
+                              active ? FontWeight.w800 : FontWeight.w600,
+                          letterSpacing: -0.15,
+                          decoration: TextDecoration.none,
+                          shadows: const [
+                            Shadow(
+                              color: Color(0x45000000),
+                              blurRadius: 4,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),

@@ -215,6 +215,7 @@ class AppSettings {
   final String titulkyUsername;
   final String titulkyPassword;
   final int preferredLanguage; // 0 = CZ, 1 = SK, 2 = Orig
+  final bool allowAudioBoost; // Povolit zesílení hlasitosti nad 100 % (výchozí false)
   final int dialogueBoost; // 0 = Vypnuto, 1 = 150 %, 2 = 200 %
   final int preferredQuality; // 0 = Auto, 1 = 4K, 2 = 1080p, 3 = 720p
   final bool prioritizePostVod;
@@ -253,6 +254,7 @@ class AppSettings {
     this.titulkyUsername = '',
     this.titulkyPassword = '',
     this.preferredLanguage = 0,
+    this.allowAudioBoost = false,
     this.dialogueBoost = 0,
     this.preferredQuality = 0,
     this.prioritizePostVod = true,
@@ -314,6 +316,7 @@ class AppSettings {
     String? titulkyUsername,
     String? titulkyPassword,
     int? preferredLanguage,
+    bool? allowAudioBoost,
     int? dialogueBoost,
     int? preferredQuality,
     bool? prioritizePostVod,
@@ -352,6 +355,7 @@ class AppSettings {
       titulkyUsername: titulkyUsername ?? this.titulkyUsername,
       titulkyPassword: titulkyPassword ?? this.titulkyPassword,
       preferredLanguage: preferredLanguage ?? this.preferredLanguage,
+      allowAudioBoost: allowAudioBoost ?? this.allowAudioBoost,
       dialogueBoost: dialogueBoost ?? this.dialogueBoost,
       preferredQuality: preferredQuality ?? this.preferredQuality,
       prioritizePostVod: prioritizePostVod ?? this.prioritizePostVod,
@@ -393,6 +397,7 @@ class AppSettings {
         'titulky_username': titulkyUsername,
         'titulky_password': titulkyPassword,
         'preferred_language': preferredLanguage,
+        'allow_audio_boost': allowAudioBoost,
         'dialogue_boost': dialogueBoost,
         'preferred_quality': preferredQuality,
         'prioritize_post_vod': prioritizePostVod,
@@ -451,6 +456,7 @@ class AppSettings {
       titulkyUsername: (json['titulky_username'] ?? '').toString(),
       titulkyPassword: (json['titulky_password'] ?? '').toString(),
       preferredLanguage: parseInt(json['preferred_language'], 0),
+      allowAudioBoost: parseBool(json['allow_audio_boost'], false),
       dialogueBoost: parseInt(json['dialogue_boost'], 0),
       preferredQuality: parseInt(json['preferred_quality'], 0),
       prioritizePostVod: parseBool(json['prioritize_post_vod'], true),

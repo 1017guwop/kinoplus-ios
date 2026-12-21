@@ -17,7 +17,6 @@ protocol PlayerItemTrackProtocol: CapacityProtocol, AnyObject {
     func decode()
     func seek(time: TimeInterval)
     func putPacket(packet: Packet)
-//    func getOutputRender<Frame: ObjectQueueItem>(where predicate: ((Frame) -> Bool)?) -> Frame?
     func shutdown()
 }
 
@@ -53,13 +52,11 @@ class SyncPlayerItemTrack<Frame: MEFrame>: PlayerItemTrackProtocol, CustomString
         self.options = options
         self.mediaType = mediaType
         description = mediaType.rawValue
-        // 默认缓存队列大小跟帧率挂钩,经测试除以4，最优
         if mediaType == .audio {
             outputRenderQueue = CircularBuffer(initialCapacity: Int(frameCapacity), expanding: false)
         } else if mediaType == .video {
             outputRenderQueue = CircularBuffer(initialCapacity: Int(frameCapacity), sorted: true, expanding: false)
         } else {
-            // 有的图片字幕不按顺序来输出，所以要排序下。
             outputRenderQueue = CircularBuffer(initialCapacity: Int(frameCapacity), sorted: true)
         }
     }
@@ -128,23 +125,17 @@ class SyncPlayerItemTrack<Frame: MEFrame>: PlayerItemTrackProtocol, CustomString
         }
         lastPacketBytes += packet.size
         let decoder = decoderMap.value(for: packet.assetTrack.trackID, default: makeDecode(assetTrack: packet.assetTrack))
-//        var startTime = CACurrentMediaTime()
         decoder.decodeFrame(from: packet) { [weak self] result in
             guard let self else {
                 return
             }
             do {
-//                if packet.assetTrack.mediaType == .video {
-//                    print("[video] decode time: \(CACurrentMediaTime()-startTime)")
-//                    startTime = CACurrentMediaTime()
-//                }
                 let frame = try result.get()
                 if self.state == .flush || self.state == .closed {
                     return
                 }
                 if self.seekTime > 0 {
                     let timestamp = frame.timestamp + frame.duration
-//                    KSLog("seektime \(self.seekTime), frame \(frame.seconds), mediaType \(packet.assetTrack.mediaType)")
                     if timestamp <= 0 || frame.timebase.cmtime(for: timestamp).seconds < self.seekTime {
                         return
                     } else {
@@ -216,6 +207,26 @@ final class AsyncPlayerItemTrack<Frame: MEFrame>: SyncPlayerItemTrack<Frame> {
         }
     }
 
+    /// Okamžitá výměna paketů ve frontě při živém přepnutí audio stopy bez zásahu do videa.
+    /// Vrací zbývající neodehrané pakety původní stopy, aby bylo možné okamžitě přepnout i zpět.
+    func swapTrackPackets(initialPackets: [Packet]) -> [Packet] {
+        var drained = [Packet]()
+        state = .flush
+        while let pkt = packetQueue.pop(wait: false) {
+            drained.append(pkt)
+        }
+        packetQueue.flush()
+        outputRenderQueue.flush()
+        isEndOfFile = false
+        for pkt in initialPackets {
+            packetQueue.push(pkt)
+        }
+        if state != .closed, decodeOperation?.isFinished == true {
+            decode()
+        }
+        return drained
+    }
+
     override func decode() {
         isEndOfFile = false
         guard operationQueue.operationCount == 0 else { return }
@@ -261,7 +272,7 @@ final class AsyncPlayerItemTrack<Frame: MEFrame>: SyncPlayerItemTrack<Frame> {
     }
 
     override func seek(time: TimeInterval) {
-        if decodeOperation.isFinished {
+        if state != .closed, decodeOperation?.isFinished == true {
             decode()
         }
         packetQueue.flush()

@@ -1,12 +1,13 @@
 import AVFoundation
 import AVKit
-import Combine
 import CoreMedia
 import Flutter
 import KSPlayer
+import MediaPlayer
+import ObjectiveC
 import UIKit
 
-// MARK: - KSOptions konfigurace pro 4K HDR / Dolby Vision a přímý AVSampleBufferDisplayLayer
+// MARK: - KSOptions konfigurace (okamžitý start, rychlý seek, 60s dávkový buffer, Zero-Copy AVSampleBufferDisplayLayer)
 
 final class KinoPlusKSOptions: KSOptions {
     override init() {
@@ -14,8 +15,21 @@ final class KinoPlusKSOptions: KSOptions {
         hardwareDecode = true
         asynchronousDecompression = true
         isLoopPlay = false
-        preferredForwardBufferDuration = 5.0
-        maxBufferDuration = 30.0
+        isSecondOpen = true
+        isAccurateSeek = false
+        isSeekImageSubtitle = false
+        probesize = 1_000_000
+        maxAnalyzeDuration = 1_000_000
+        preferredForwardBufferDuration = 1.0
+        maxBufferDuration = 60.0
+
+        formatContextOptions["probesize"] = 1_000_000
+        formatContextOptions["analyzeduration"] = 1_000_000
+        formatContextOptions["reconnect"] = 1
+        formatContextOptions["reconnect_streamed"] = 1
+        formatContextOptions["reconnect_delay_max"] = 2
+        formatContextOptions["rw_timeout"] = 5_000_000
+        formatContextOptions["multiple_requests"] = 1
     }
 
     override func isUseDisplayLayer() -> Bool {
@@ -35,13 +49,56 @@ final class KinoPlusKSOptions: KSOptions {
         if !headerLines.isEmpty {
             formatContextOptions["headers"] = headerLines.joined(separator: "\r\n") + "\r\n"
         }
-        formatContextOptions["reconnect"] = 1
-        formatContextOptions["reconnect_streamed"] = 1
-        formatContextOptions["reconnect_delay_max"] = 5
     }
 }
 
-// MARK: - Lehký parser externích .srt / .vtt titulků pro PiP a synchronní náhled
+// MARK: - Správa skrytí spodního systémového indikátoru (Home Indicator) při přehrávání
+
+private final class HomeIndicatorController {
+    static let shared = HomeIndicatorController()
+    var isHidden: Bool = false
+    private init() {}
+}
+
+extension FlutterViewController {
+    private static let kinoSwizzleOnce: Void = {
+        let originalSel = #selector(getter: UIViewController.prefersHomeIndicatorAutoHidden)
+        let swizzledSel = #selector(kino_prefersHomeIndicatorAutoHidden)
+        guard let originalMethod = class_getInstanceMethod(FlutterViewController.self, originalSel),
+              let swizzledMethod = class_getInstanceMethod(FlutterViewController.self, swizzledSel)
+        else {
+            return
+        }
+        if class_addMethod(
+            FlutterViewController.self,
+            originalSel,
+            method_getImplementation(swizzledMethod),
+            method_getTypeEncoding(swizzledMethod)
+        ) {
+            class_replaceMethod(
+                FlutterViewController.self,
+                swizzledSel,
+                method_getImplementation(originalMethod),
+                method_getTypeEncoding(originalMethod)
+            )
+        } else {
+            method_exchangeImplementations(originalMethod, swizzledMethod)
+        }
+    }()
+
+    @objc fileprivate func kino_prefersHomeIndicatorAutoHidden() -> Bool {
+        if HomeIndicatorController.shared.isHidden {
+            return true
+        }
+        return kino_prefersHomeIndicatorAutoHidden()
+    }
+
+    static func enableKinoHomeIndicatorControl() {
+        _ = kinoSwizzleOnce
+    }
+}
+
+// MARK: - Asynchronní parser externích .srt / .vtt titulků na background queue
 
 private struct ExternalSubtitleCue {
     let start: TimeInterval
@@ -50,36 +107,76 @@ private struct ExternalSubtitleCue {
 }
 
 private final class SrtVttSubtitleParser {
+    private let lock = NSLock()
+    private let parseQueue = DispatchQueue(label: "cz.kinoplus.subtitleParser", qos: .userInitiated)
     private var cues: [ExternalSubtitleCue] = []
+    private var generation: UInt64 = 0
+    private var activeFlag: Bool = false
 
-    var isEmpty: Bool { cues.isEmpty }
-
-    func clear() {
-        cues.removeAll()
+    var isEmpty: Bool {
+        lock.lock()
+        let empty = !activeFlag
+        lock.unlock()
+        return empty
     }
 
-    func load(from pathOrUri: String) {
+    func clear() {
+        lock.lock()
+        generation &+= 1
+        activeFlag = false
         cues.removeAll()
-        let fileURL: URL
-        if pathOrUri.hasPrefix("file://"), let parsed = URL(string: pathOrUri) {
-            fileURL = parsed
-        } else {
-            fileURL = URL(fileURLWithPath: pathOrUri)
+        lock.unlock()
+    }
+
+    func load(from pathOrUri: String, completion: (() -> Void)? = nil) {
+        lock.lock()
+        generation &+= 1
+        let expectedGen = generation
+        activeFlag = true
+        cues.removeAll()
+        lock.unlock()
+
+        parseQueue.async { [weak self] in
+            guard let self else { return }
+            let fileURL: URL
+            if pathOrUri.hasPrefix("file://"), let parsed = URL(string: pathOrUri) {
+                fileURL = parsed
+            } else {
+                fileURL = URL(fileURLWithPath: pathOrUri)
+            }
+            guard let raw = try? String(contentsOf: fileURL, encoding: .utf8) else {
+                self.lock.lock()
+                if self.generation == expectedGen {
+                    self.activeFlag = false
+                }
+                self.lock.unlock()
+                DispatchQueue.main.async { completion?() }
+                return
+            }
+
+            let parsedCues = Self.parse(content: raw)
+            self.lock.lock()
+            if self.generation == expectedGen {
+                self.cues = parsedCues
+            }
+            self.lock.unlock()
+            DispatchQueue.main.async { completion?() }
         }
-        guard let raw = try? String(contentsOf: fileURL, encoding: .utf8) else {
-            return
-        }
-        parse(content: raw)
     }
 
     func text(at time: TimeInterval) -> String? {
-        guard !cues.isEmpty, time >= 0 else { return nil }
+        guard time >= 0 else { return nil }
+        lock.lock()
+        let snapshot = cues
+        lock.unlock()
+        guard !snapshot.isEmpty else { return nil }
+
         var low = 0
-        var high = cues.count - 1
+        var high = snapshot.count - 1
         var candidate = -1
         while low <= high {
             let mid = (low + high) / 2
-            if cues[mid].start <= time {
+            if snapshot[mid].start <= time {
                 candidate = mid
                 low = mid + 1
             } else {
@@ -87,11 +184,11 @@ private final class SrtVttSubtitleParser {
             }
         }
         guard candidate >= 0 else { return nil }
+
         var activeTexts: [String] = []
         var idx = candidate
-        // Zpětně zkontroluje případné překrývající se titulky (např. dvě dialogové řádky)
         while idx >= 0 {
-            let cue = cues[idx]
+            let cue = snapshot[idx]
             if time <= cue.end {
                 activeTexts.insert(cue.text, at: 0)
             } else if time - cue.end > 12.0 {
@@ -102,7 +199,7 @@ private final class SrtVttSubtitleParser {
         return activeTexts.isEmpty ? nil : activeTexts.joined(separator: "\n")
     }
 
-    private func parse(content: String) {
+    private static func parse(content: String) -> [ExternalSubtitleCue] {
         let normalized = content
             .replacingOccurrences(of: "\u{FEFF}", with: "")
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -128,7 +225,8 @@ private final class SrtVttSubtitleParser {
             let timeParts = lines[tIdx].components(separatedBy: "-->")
             guard timeParts.count >= 2,
                   let start = parseTimestamp(timeParts[0]),
-                  let end = parseTimestamp(timeParts[1]) else {
+                  let end = parseTimestamp(timeParts[1])
+            else {
                 continue
             }
             let textLines = lines.dropFirst(tIdx + 1).filter { !$0.isEmpty }
@@ -139,10 +237,10 @@ private final class SrtVttSubtitleParser {
             }
         }
         parsedCues.sort { $0.start < $1.start }
-        cues = parsedCues
+        return parsedCues
     }
 
-    private func parseTimestamp(_ raw: String) -> TimeInterval? {
+    private static func parseTimestamp(_ raw: String) -> TimeInterval? {
         let token = raw
             .trimmingCharacters(in: .whitespaces)
             .components(separatedBy: .whitespaces)
@@ -164,17 +262,16 @@ private final class SrtVttSubtitleParser {
         return nil
     }
 
-    private func cleanCueText(_ input: String) -> String {
-        var text = input
+    private static func cleanCueText(_ input: String) -> String {
+        input
             .replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: .regularExpression)
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\\{\\\\[^}]+\\}", with: "", options: .regularExpression)
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
-// MARK: - Registr aktivní platform view pro PiP kanál
+// MARK: - Registr aktivní platform view pro PiP kanál a bezpečné uvolnění na hlavním vlákně
 
 private final class KSPlayerViewRegistry {
     static let shared = KSPlayerViewRegistry()
@@ -182,7 +279,27 @@ private final class KSPlayerViewRegistry {
     private init() {}
 }
 
-// MARK: - Nativní PlatformView obalující KSPlayerLayer bez vlastního UI
+private final class PlayerCleanupBox {
+    var playerLayer: KSPlayerLayer?
+
+    func cleanup() {
+        guard let layer = playerLayer else { return }
+        playerLayer = nil
+        if Thread.isMainThread {
+            layer.delegate = nil
+            layer.pause()
+            layer.stop()
+        } else {
+            DispatchQueue.main.async {
+                layer.delegate = nil
+                layer.pause()
+                layer.stop()
+            }
+        }
+    }
+}
+
+// MARK: - Nativní PlatformView obalující KSPlayerLayer
 
 final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDelegate {
     private let containerView: UIView = {
@@ -194,19 +311,25 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
 
     private let ksChannel: FlutterMethodChannel
     private let pipChannel: FlutterMethodChannel
+    private let cleanupBox = PlayerCleanupBox()
 
-    private var playerLayer: KSPlayerLayer?
-    private var pipCancellable: AnyCancellable?
+    private var playerLayer: KSPlayerLayer? {
+        get { cleanupBox.playerLayer }
+        set { cleanupBox.playerLayer = newValue }
+    }
 
     private var pendingResumeSec: Int?
     private var desiredVolume: Float = 1.0
     private var desiredRate: Float = 1.0
     private var autoPipEnabled: Bool = true
+    private var desiredPlaying: Bool = true
 
     private var isPlaying = false
     private var lastPipActive = false
-    private var didExplicitStopPip = false
+    private var isRestoringFromPip = false
     private var lastEmittedSubTrackCount = -1
+    private var lastPositionEmitTime: TimeInterval = 0
+    private var lastEmittedTimeSec: TimeInterval = -10
 
     private let externalSubParser = SrtVttSubtitleParser()
     private var subtitleDisabled = false
@@ -220,6 +343,8 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     init(frame: CGRect, viewIdentifier _: Int64, messenger: FlutterBinaryMessenger) {
         KSOptions.firstPlayerType = KSMEPlayer.self
         KSOptions.secondPlayerType = KSMEPlayer.self
+        KSOptions.canBackgroundPlay = true
+        KSOptions.isPipPopViewController = false
 
         ksChannel = FlutterMethodChannel(name: "cz.kinoplus/ksplayer", binaryMessenger: messenger)
         pipChannel = FlutterMethodChannel(name: "cz.kinoplus/native_pip", binaryMessenger: messenger)
@@ -228,20 +353,54 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         containerView.frame = frame
         KSPlayerViewRegistry.shared.activeView = self
 
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+
         ksChannel.setMethodCallHandler { [weak self] call, result in
             self?.handlePlayerCall(call, result: result)
         }
     }
 
     deinit {
-        cleanupPlayer()
-        if KSPlayerViewRegistry.shared.activeView === self {
-            KSPlayerViewRegistry.shared.activeView = nil
-        }
+        NotificationCenter.default.removeObserver(self)
+        cleanupBox.cleanup()
     }
 
     func view() -> UIView {
         containerView
+    }
+
+    @objc private func handleDidBecomeActive() {
+        recoverAudioSessionAndDisplay(resumeIfDesired: false)
+    }
+
+    private func recoverAudioSessionAndDisplay(resumeIfDesired: Bool) {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(
+                .playback,
+                mode: .moviePlayback,
+                options: [.allowAirPlay, .allowBluetooth]
+            )
+            try session.setActive(true)
+        } catch {}
+
+        guard let layer = playerLayer else { return }
+        if let mePlayer = layer.player as? KSMEPlayer {
+            mePlayer.enterForeground()
+            if let metalView = mePlayer.videoOutput as? MetalPlayView {
+                metalView.prepareForPictureInPictureIfNeeded()
+            }
+        }
+        if resumeIfDesired, desiredPlaying, !lastPipActive {
+            if !layer.state.isPlaying {
+                layer.play()
+            }
+        }
     }
 
     // MARK: - Ovládání přes cz.kinoplus/ksplayer
@@ -260,30 +419,59 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
             result(true)
 
         case "play":
+            desiredPlaying = true
+            isPlaying = true
             playerLayer?.play()
+            emitPlaybackState(
+                stateStr: playerLayer?.state == .buffering ? "buffering" : "playing",
+                isPlaying: true,
+                buffering: playerLayer?.state == .buffering
+            )
             result(true)
 
         case "pause":
+            desiredPlaying = false
+            isPlaying = false
             playerLayer?.pause()
+            emitPlaybackState(stateStr: "paused", isPlaying: false, buffering: false)
             result(true)
 
         case "playOrPause":
-            if isPlaying {
+            if desiredPlaying {
+                desiredPlaying = false
+                isPlaying = false
                 playerLayer?.pause()
+                emitPlaybackState(stateStr: "paused", isPlaying: false, buffering: false)
             } else {
+                desiredPlaying = true
+                isPlaying = true
                 playerLayer?.play()
+                emitPlaybackState(stateStr: "playing", isPlaying: true, buffering: playerLayer?.state == .buffering)
             }
             result(true)
 
         case "stop":
+            desiredPlaying = false
             cleanupPlayer()
+            result(true)
+
+        case "suspendBuffering":
+            if !lastPipActive, let mePlayer = playerLayer?.player as? KSMEPlayer {
+                mePlayer.enterBackground()
+            }
+            result(true)
+
+        case "resumeFromForeground":
+            recoverAudioSessionAndDisplay(resumeIfDesired: true)
             result(true)
 
         case "seek":
             let posMs = (args?["positionMs"] as? NSNumber)?.doubleValue ?? 0.0
             let targetSec = max(0.0, posMs / 1000.0)
-            let keepPlaying = isPlaying
+            let keepPlaying = desiredPlaying
             cachedEmbeddedParts.removeAll()
+            lastPositionEmitTime = 0
+            lastEmittedTimeSec = -10
             playerLayer?.seek(time: targetSec, autoPlay: keepPlaying) { _ in }
             result(true)
 
@@ -318,6 +506,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
             result(true)
 
         case "dispose":
+            desiredPlaying = false
             cleanupPlayer()
             result(true)
 
@@ -342,8 +531,17 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
                let mePlayer = playerLayer?.player as? KSMEPlayer,
                let pip = mePlayer.pipController
             {
+                if let metalView = mePlayer.videoOutput as? MetalPlayView {
+                    metalView.prepareForPictureInPictureIfNeeded()
+                    guard metalView.isReadyForPictureInPicture else {
+                        result(false)
+                        return
+                    }
+                    metalView.isPipSubtitleEnabled = true
+                }
+                pip.delegate = self
                 pip.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
-                (mePlayer.videoOutput as? MetalPlayView)?.isPipSubtitleEnabled = true
+                isRestoringFromPip = false
                 if !pip.isPictureInPictureActive {
                     pip.startPictureInPicture()
                 }
@@ -358,7 +556,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
                let pip = mePlayer.pipController,
                pip.isPictureInPictureActive
             {
-                didExplicitStopPip = true
+                isRestoringFromPip = true
                 pip.stopPictureInPicture()
                 result(true)
             } else {
@@ -370,9 +568,11 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
                let nextAuto = args["autoPip"] as? Bool
             {
                 autoPipEnabled = nextAuto
+                playerLayer?.options.canStartPictureInPictureAutomaticallyFromInline = nextAuto
                 if #available(iOS 15.0, *),
                    let mePlayer = playerLayer?.player as? KSMEPlayer
                 {
+                    mePlayer.pipController?.delegate = self
                     mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = nextAuto
                     mePlayer.pipController?.invalidatePlaybackState()
                 }
@@ -388,13 +588,17 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
 
     private func loadMedia(url: URL, headers: [String: String], resumeSec: Int?) {
         cleanupPlayer()
+        desiredPlaying = true
         pendingResumeSec = (resumeSec ?? 0) > 10 ? resumeSec : nil
         lastEmittedSubTrackCount = -1
         lastResolvedSubText = ""
         lastSentSubText = ""
+        lastPositionEmitTime = 0
+        lastEmittedTimeSec = -10
         cachedEmbeddedParts.removeAll()
 
         let options = KinoPlusKSOptions()
+        options.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
         options.applyHeaders(headers)
 
         let layer = KSPlayerLayer(url: url, options: options, delegate: self)
@@ -404,15 +608,9 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         layer.player.playbackVolume = desiredVolume
         layer.player.playbackRate = desiredRate
 
-        if #available(iOS 15.0, *) {
-            if let mePlayer = layer.player as? KSMEPlayer {
-                mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
-            }
-            pipCancellable = layer.$isPipActive
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] active in
-                    self?.handlePipActiveChanged(active)
-                }
+        if #available(iOS 15.0, *), let mePlayer = layer.player as? KSMEPlayer {
+            mePlayer.pipController?.delegate = self
+            mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
         }
     }
 
@@ -438,44 +636,32 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     }
 
     private func cleanupPlayer() {
-        pipCancellable?.cancel()
-        pipCancellable = nil
-        if let mePlayer = playerLayer?.player as? KSMEPlayer,
-           let metalView = mePlayer.videoOutput as? MetalPlayView
-        {
-            metalView.isPipSubtitleEnabled = false
-            metalView.pipSubtitleProvider = nil
+        if let mePlayer = playerLayer?.player as? KSMEPlayer {
+            if #available(iOS 15.0, *) {
+                mePlayer.pipController?.delegate = nil
+            }
+            if let metalView = mePlayer.videoOutput as? MetalPlayView {
+                metalView.isPipSubtitleEnabled = false
+                metalView.pipSubtitleProvider = nil
+            }
         }
-        playerLayer?.resetPlayer()
-        playerLayer = nil
+        cleanupBox.cleanup()
         for subview in containerView.subviews {
             subview.removeFromSuperview()
         }
         isPlaying = false
         lastPipActive = false
+        isRestoringFromPip = false
         activeEmbeddedSubTrack = nil
         cachedEmbeddedParts.removeAll()
     }
 
-    private func handlePipActiveChanged(_ active: Bool) {
-        if let mePlayer = playerLayer?.player as? KSMEPlayer,
-           let metalView = mePlayer.videoOutput as? MetalPlayView
-        {
-            metalView.isPipSubtitleEnabled = active
-        }
-        guard active != lastPipActive else { return }
-        lastPipActive = active
-
-        if active {
-            pipChannel.invokeMethod("onPipStarted", arguments: nil)
-        } else if didExplicitStopPip {
-            didExplicitStopPip = false
-            pipChannel.invokeMethod("onPipRestoreUI", arguments: nil)
-        } else if UIApplication.shared.applicationState != .background && (playerLayer?.state.isPlaying == true || isPlaying) {
-            pipChannel.invokeMethod("onPipRestoreUI", arguments: nil)
-        } else {
-            pipChannel.invokeMethod("onPipStopped", arguments: nil)
-        }
+    private func emitPlaybackState(stateStr: String, isPlaying: Bool, buffering: Bool) {
+        ksChannel.invokeMethod("onPlaybackState", arguments: [
+            "state": stateStr,
+            "isPlaying": isPlaying,
+            "isBuffering": buffering,
+        ])
     }
 
     // MARK: - Audio & Subtitle stopy
@@ -554,8 +740,10 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         subtitleDisabled = false
         if let uri, !uri.isEmpty {
             activeEmbeddedSubTrack = nil
-            externalSubParser.load(from: uri)
-            updateAndEmitSubtitle(at: lastObservedTime)
+            externalSubParser.load(from: uri) { [weak self] in
+                guard let self else { return }
+                self.updateAndEmitSubtitle(at: self.lastObservedTime)
+            }
             if let layer = playerLayer {
                 emitTracks(from: layer)
             }
@@ -620,6 +808,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         case .initialized, .preparing:
             stateStr = "preparing"
             buffering = true
+            isPlaying = desiredPlaying
         case .readyToPlay:
             stateStr = "ready"
             buffering = false
@@ -627,21 +816,34 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
             layer.player.playbackVolume = desiredVolume
             layer.player.playbackRate = desiredRate
             if #available(iOS 15.0, *), let mePlayer = layer.player as? KSMEPlayer {
+                mePlayer.pipController?.delegate = self
                 mePlayer.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled
                 mePlayer.pipController?.invalidatePlaybackState()
             }
             emitTracks(from: layer)
+            lastPositionEmitTime = 0
             if let resume = pendingResumeSec {
                 pendingResumeSec = nil
-                layer.seek(time: TimeInterval(resume), autoPlay: true) { _ in }
+                layer.seek(time: TimeInterval(resume), autoPlay: desiredPlaying) { _ in }
+            } else if !desiredPlaying {
+                layer.pause()
             }
+            isPlaying = desiredPlaying
         case .buffering:
             stateStr = "buffering"
             buffering = true
+            isPlaying = desiredPlaying
         case .bufferFinished:
-            stateStr = "playing"
-            buffering = false
-            isPlaying = layer.state.isPlaying
+            if !desiredPlaying {
+                layer.pause()
+                stateStr = "paused"
+                buffering = false
+                isPlaying = false
+            } else {
+                stateStr = "playing"
+                buffering = false
+                isPlaying = true
+            }
         case .paused:
             stateStr = "paused"
             buffering = false
@@ -649,29 +851,35 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         case .playedToTheEnd:
             stateStr = "completed"
             buffering = false
+            desiredPlaying = false
             isPlaying = false
             ksChannel.invokeMethod("onCompleted", arguments: nil)
         case .error:
             stateStr = "error"
             buffering = false
+            desiredPlaying = false
             isPlaying = false
         }
 
-        isPlaying = layer.state.isPlaying
-        ksChannel.invokeMethod("onPlaybackState", arguments: [
-            "state": stateStr,
-            "isPlaying": isPlaying,
-            "isBuffering": buffering,
-        ])
+        emitPlaybackState(stateStr: stateStr, isPlaying: isPlaying, buffering: buffering)
     }
 
     func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
-        let posMs = max(0, Int((currentTime * 1000.0).rounded()))
-        let durMs = max(0, Int((totalTime * 1000.0).rounded()))
-        ksChannel.invokeMethod("onPosition", arguments: [
-            "positionMs": posMs,
-            "durationMs": durMs,
-        ])
+        // Omezení odesílání pozice do Flutteru na max. 4× za sekundu (každých 250 ms) pro úsporu CPU
+        let now = CACurrentMediaTime()
+        if (now - lastPositionEmitTime >= 0.25) || abs(currentTime - lastEmittedTimeSec) >= 1.5 {
+            lastPositionEmitTime = now
+            lastEmittedTimeSec = currentTime
+            let posMs = max(0, Int((currentTime * 1000.0).rounded()))
+            let durMs = max(0, Int((totalTime * 1000.0).rounded()))
+            let bufferedSec = (layer.player as? KSMEPlayer)?.playableTime ?? currentTime
+            let bufMs = max(posMs, Int((bufferedSec * 1000.0).rounded()))
+            ksChannel.invokeMethod("onPosition", arguments: [
+                "positionMs": posMs,
+                "durationMs": durMs,
+                "bufferedMs": bufMs,
+            ])
+        }
 
         let subTracksCount = layer.player.tracks(mediaType: .subtitle).count
         if subTracksCount != lastEmittedSubTrackCount {
@@ -682,13 +890,96 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
 
     func player(layer _: KSPlayerLayer, finish error: Error?) {
         if let error {
+            desiredPlaying = false
+            isPlaying = false
             ksChannel.invokeMethod("onError", arguments: ["message": error.localizedDescription])
         } else {
+            desiredPlaying = false
+            isPlaying = false
             ksChannel.invokeMethod("onCompleted", arguments: nil)
         }
     }
 
     func player(layer _: KSPlayerLayer, bufferedCount _: Int, consumeTime _: TimeInterval) {}
+}
+
+// MARK: - AVPictureInPictureControllerDelegate (přesné rozlišení návratu do aplikace vs. křížku ✕)
+
+@available(iOS 15.0, *)
+extension KSPlayerPlatformView: AVPictureInPictureControllerDelegate {
+    func pictureInPictureControllerWillStartPictureInPicture(_: AVPictureInPictureController) {
+        isRestoringFromPip = false
+        if let mePlayer = playerLayer?.player as? KSMEPlayer,
+           let metalView = mePlayer.videoOutput as? MetalPlayView
+        {
+            metalView.isPipSubtitleEnabled = true
+        }
+        if !lastPipActive {
+            lastPipActive = true
+            pipChannel.invokeMethod("onPipStarted", arguments: nil)
+        }
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_: AVPictureInPictureController) {
+        if let mePlayer = playerLayer?.player as? KSMEPlayer,
+           let metalView = mePlayer.videoOutput as? MetalPlayView
+        {
+            metalView.isPipSubtitleEnabled = true
+        }
+        if !lastPipActive {
+            lastPipActive = true
+            pipChannel.invokeMethod("onPipStarted", arguments: nil)
+        }
+    }
+
+    func pictureInPictureController(
+        _: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+    ) {
+        // Uživatel klepnul na ikonu návratu do aplikace
+        isRestoringFromPip = true
+        if let mePlayer = playerLayer?.player as? KSMEPlayer,
+           let metalView = mePlayer.videoOutput as? MetalPlayView
+        {
+            metalView.isPipSubtitleEnabled = false
+            metalView.prepareForPictureInPictureIfNeeded()
+        }
+        completionHandler(true)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_: AVPictureInPictureController) {
+        if let mePlayer = playerLayer?.player as? KSMEPlayer,
+           let metalView = mePlayer.videoOutput as? MetalPlayView
+        {
+            metalView.isPipSubtitleEnabled = false
+        }
+        lastPipActive = false
+        if isRestoringFromPip {
+            isRestoringFromPip = false
+            pipChannel.invokeMethod("onPipRestoreUI", arguments: nil)
+        } else {
+            // Uživatel klepnul na křížek (✕) v PiP okně → video se čistě pozastaví bez zamrznutí
+            desiredPlaying = false
+            isPlaying = false
+            playerLayer?.pause()
+            pipChannel.invokeMethod("onPipStopped", arguments: nil)
+            emitPlaybackState(stateStr: "paused", isPlaying: false, buffering: false)
+        }
+    }
+
+    func pictureInPictureController(
+        _: AVPictureInPictureController,
+        failedToStartPictureInPictureWithError _: Error
+    ) {
+        isRestoringFromPip = false
+        lastPipActive = false
+        if let mePlayer = playerLayer?.player as? KSMEPlayer,
+           let metalView = mePlayer.videoOutput as? MetalPlayView
+        {
+            metalView.isPipSubtitleEnabled = false
+        }
+        pipChannel.invokeMethod("onPipStopped", arguments: nil)
+    }
 }
 
 final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
@@ -704,7 +995,9 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
         viewIdentifier viewId: Int64,
         arguments _: Any?
     ) -> FlutterPlatformView {
-        KSPlayerPlatformView(frame: frame, viewIdentifier: viewId, messenger: messenger)
+        MainActor.assumeIsolated {
+            KSPlayerPlatformView(frame: frame, viewIdentifier: viewId, messenger: messenger)
+        }
     }
 
     func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
@@ -717,11 +1010,63 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
 @main
 @objc class AppDelegate: FlutterAppDelegate {
     private var airPlayPicker: AVRoutePickerView?
+    private var hiddenVolumeView: MPVolumeView?
+    private weak var hiddenVolumeSlider: UISlider?
+
+    private func activeRootViewController() -> UIViewController? {
+        if let vc = self.window?.rootViewController {
+            return vc
+        }
+        if #available(iOS 13.0, *) {
+            for scene in UIApplication.shared.connectedScenes {
+                if let windowScene = scene as? UIWindowScene {
+                    for w in windowScene.windows where w.isKeyWindow {
+                        return w.rootViewController
+                    }
+                    if let w = windowScene.windows.first {
+                        return w.rootViewController
+                    }
+                }
+            }
+        }
+        return UIApplication.shared.windows.first?.rootViewController
+    }
+
+    private func activeRootView() -> UIView? {
+        activeRootViewController()?.view
+    }
+
+    private func ensureHiddenVolumeView() {
+        guard let rootView = activeRootView() else { return }
+        if hiddenVolumeView == nil {
+            let vv = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+            vv.showsVolumeSlider = true
+            vv.showsRouteButton = false
+            vv.isHidden = false
+            vv.alpha = 0.01
+            vv.isUserInteractionEnabled = false
+            rootView.addSubview(vv)
+            hiddenVolumeView = vv
+        } else if hiddenVolumeView?.superview == nil {
+            rootView.addSubview(hiddenVolumeView!)
+        }
+        if hiddenVolumeSlider == nil, let vv = hiddenVolumeView {
+            hiddenVolumeSlider = vv.subviews.compactMap { $0 as? UISlider }.first
+        }
+    }
+
+    private func removeHiddenVolumeView() {
+        hiddenVolumeView?.removeFromSuperview()
+        hiddenVolumeView = nil
+        hiddenVolumeSlider = nil
+    }
 
     override func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        FlutterViewController.enableKinoHomeIndicatorControl()
+
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(
@@ -737,20 +1082,24 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
         GeneratedPluginRegistrant.register(with: self)
 
         if let registrar = registrar(forPlugin: "KinoPlusKSPlayerPlugin") {
-            let factory = KSPlayerPlatformViewFactory(messenger: registrar.messenger())
+            let messenger = registrar.messenger()
+            let factory = KSPlayerPlatformViewFactory(messenger: messenger)
             registrar.register(factory, withId: "cz.kinoplus/ksplayer_view")
-        }
 
-        if let controller = window?.rootViewController as? FlutterViewController {
             let mediaChannel = FlutterMethodChannel(
                 name: "cz.kinoplus/ios_media",
-                binaryMessenger: controller.binaryMessenger
+                binaryMessenger: messenger
             )
             mediaChannel.setMethodCallHandler { [weak self] call, result in
-                if call.method == "showAirPlayPicker" {
-                    DispatchQueue.main.async {
-                        guard let self,
-                              let rootView = self.window?.rootViewController?.view else {
+                DispatchQueue.main.async {
+                    guard let self else {
+                        result(false)
+                        return
+                    }
+                    let args = call.arguments as? [String: Any]
+                    switch call.method {
+                    case "showAirPlayPicker":
+                        guard let rootView = self.activeRootView() else {
                             result(false)
                             return
                         }
@@ -774,15 +1123,55 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
                             }
                         }
                         result(triggered)
+
+                    case "attachVolumeOverlay":
+                        self.ensureHiddenVolumeView()
+                        result(true)
+
+                    case "detachVolumeOverlay":
+                        self.removeHiddenVolumeView()
+                        result(true)
+
+                    case "getSystemVolume":
+                        self.ensureHiddenVolumeView()
+                        result(Double(AVAudioSession.sharedInstance().outputVolume))
+
+                    case "setSystemVolume":
+                        self.ensureHiddenVolumeView()
+                        let rawVol = (args?["volume"] as? NSNumber)?.floatValue ?? 0.5
+                        let clamped = max(0.0, min(1.0, rawVol))
+                        if let slider = self.hiddenVolumeSlider ?? self.hiddenVolumeView?.subviews.compactMap({ $0 as? UISlider }).first {
+                            self.hiddenVolumeSlider = slider
+                            slider.setValue(clamped, animated: false)
+                            slider.sendActions(for: .valueChanged)
+                            result(true)
+                        } else {
+                            result(false)
+                        }
+
+                    case "getSystemBrightness":
+                        result(Double(UIScreen.main.brightness))
+
+                    case "setSystemBrightness":
+                        let rawB = (args?["brightness"] as? NSNumber)?.doubleValue ?? 0.5
+                        UIScreen.main.brightness = CGFloat(max(0.0, min(1.0, rawB)))
+                        result(true)
+
+                    case "setHomeIndicatorHidden":
+                        let hidden = (args?["hidden"] as? Bool) ?? false
+                        HomeIndicatorController.shared.isHidden = hidden
+                        self.activeRootViewController()?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                        result(true)
+
+                    default:
+                        result(FlutterMethodNotImplemented)
                     }
-                } else {
-                    result(FlutterMethodNotImplemented)
                 }
             }
 
             let pipChannel = FlutterMethodChannel(
                 name: "cz.kinoplus/native_pip",
-                binaryMessenger: controller.binaryMessenger
+                binaryMessenger: messenger
             )
             pipChannel.setMethodCallHandler { call, result in
                 DispatchQueue.main.async {

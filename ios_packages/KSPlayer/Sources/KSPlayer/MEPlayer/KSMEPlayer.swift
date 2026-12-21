@@ -64,9 +64,7 @@ public class KSMEPlayer: NSObject {
 
     @available(macOS 12.0, iOS 15.0, tvOS 15.0, *)
     public var playbackCoordinator: AVPlaybackCoordinator {
-        // swiftlint:disable force_cast
         _playbackCoordinator as! AVPlaybackCoordinator
-        // swiftlint:enable force_cast
     }
 
     public private(set) var playableTime = TimeInterval(0)
@@ -434,9 +432,15 @@ extension KSMEPlayer: MediaPlayerProtocol {
         videoOutput?.pixelBuffer?.cgImage()
     }
 
-    public func enterBackground() {}
+    public func enterBackground() {
+        // Při odchodu na pozadí bez aktivního PiP pozastavíme síťový buffering (šetří baterii i data)
+        playerItem.suspendNetworkBuffering()
+    }
 
-    public func enterForeground() {}
+    public func enterForeground() {
+        // Při návratu do popředí bezpečně obnovíme čtení ze sítě
+        playerItem.resumeNetworkBuffering()
+    }
 
     public var isMuted: Bool {
         get {

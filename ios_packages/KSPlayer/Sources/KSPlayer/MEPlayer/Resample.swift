@@ -103,16 +103,16 @@ class VideoSwresample: FrameChange {
         let dstWidth = dstWidth ?? width
         let dstHeight = dstHeight ?? height
         let pixelFormatType: OSType
-        if self.dstWidth == nil, self.dstHeight == nil, dstFormat == nil, let osType = format.osType() {
+        // 10bitové planar formáty (`leftShift > 0`) převedeme přes sws_scale do BiPlanar P010LE CVPixelBuffer,
+        // aby šly přímo do AVSampleBufferDisplayLayer a nikdy nezčernalo okno PiP.
+        if self.dstWidth == nil, self.dstHeight == nil, dstFormat == nil, format.leftShift == 0, let osType = format.osType() {
             pixelFormatType = osType
             sws_freeContext(imgConvertCtx)
             imgConvertCtx = nil
         } else {
-            let dstFormat = dstFormat ?? format.bestPixelFormat
-            pixelFormatType = dstFormat.osType()!
-//            imgConvertCtx = sws_getContext(width, height, self.format, width, height, dstFormat, SWS_FAST_BILINEAR, nil, nil, nil)
-            // AV_PIX_FMT_VIDEOTOOLBOX格式是无法进行swscale的
-            imgConvertCtx = sws_getCachedContext(imgConvertCtx, width, height, self.format, dstWidth, dstHeight, dstFormat, SWS_FAST_BILINEAR, nil, nil, nil)
+            let targetFormat = dstFormat ?? format.bestPixelFormat
+            pixelFormatType = targetFormat.osType() ?? kCVPixelFormatType_32BGRA
+            imgConvertCtx = sws_getCachedContext(imgConvertCtx, width, height, self.format, dstWidth, dstHeight, targetFormat, SWS_FAST_BILINEAR, nil, nil, nil)
         }
         pool = CVPixelBufferPool.create(width: dstWidth, height: dstHeight, bytesPerRowAlignment: linesize, pixelFormatType: pixelFormatType)
     }
@@ -121,16 +121,12 @@ class VideoSwresample: FrameChange {
         let format = AVPixelFormat(rawValue: frame.format)
         let width = frame.width
         let height = frame.height
-        if format.leftShift > 0 {
-            return PixelBuffer(frame: frame)
-        }
         let pbuf = transfer(format: format, width: width, height: height, data: Array(tuple: frame.data), linesize: Array(tuple: frame.linesize))
         if let pbuf {
             pbuf.aspectRatio = frame.sample_aspect_ratio.size
             pbuf.yCbCrMatrix = frame.colorspace.ycbcrMatrix
             pbuf.colorPrimaries = frame.color_primaries.colorPrimaries
             pbuf.transferFunction = frame.color_trc.transferFunction
-            // vt_pixbuf_set_colorspace
             if pbuf.transferFunction == kCVImageBufferTransferFunction_UseGamma {
                 let gamma = NSNumber(value: frame.color_trc == AVCOL_TRC_GAMMA22 ? 2.2 : 2.8)
                 CVBufferSetAttachment(pbuf, kCVImageBufferGammaLevelKey, gamma, .shouldPropagate)
@@ -172,7 +168,7 @@ class VideoSwresample: FrameChange {
                     let size = Int(linesize[i])
                     let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pbuf, i)
                     var contents = pbuf.baseAddressOfPlane(at: i)
-                    var source = data[i]!
+                    let source = data[i]!
                     if bufferPlaneCount < planeCount, i + 2 == planeCount {
                         var sourceU = data[i]!
                         var sourceV = data[i + 1]!
@@ -256,7 +252,6 @@ class AudioSwresample: FrameChange {
         var frameBuffer = Array(tuple: avframe.pointee.data).map { UnsafePointer<UInt8>($0) }
         let channels = descriptor.outChannel.nb_channels
         var bufferSize = [Int32(0)]
-        // 返回值是有乘以声道，所以不用返回值
         _ = av_samples_get_buffer_size(&bufferSize, channels, outSamples, descriptor.audioFormat.sampleFormat, 1)
         let frame = AudioFrame(dataSize: Int(bufferSize[0]), audioFormat: descriptor.audioFormat)
         frame.numberOfSamples = UInt32(swr_convert(swrContext, &frame.data, outSamples, &frameBuffer, numberOfSamples))
@@ -269,7 +264,6 @@ class AudioSwresample: FrameChange {
 }
 
 public class AudioDescriptor: Equatable {
-//    static let defaultValue = AudioDescriptor()
     public let sampleRate: Int32
     public private(set) var audioFormat: AVAudioFormat
     fileprivate(set) var channel: AVChannelLayout
@@ -370,7 +364,6 @@ public class AudioDescriptor: Equatable {
             commonFormat = .pcmFormatFloat32
         }
         return AVAudioFormat(commonFormat: commonFormat, sampleRate: Double(sampleRate), interleaved: interleaved, channelLayout: AVAudioChannelLayout(layoutTag: layoutTag)!)
-        //        AVAudioChannelLayout(layout: outChannel.layoutTag.channelLayout)
     }
 
     public func updateAudioFormat() {
