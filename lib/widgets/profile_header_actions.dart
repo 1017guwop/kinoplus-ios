@@ -9,17 +9,17 @@ import '../theme/netflix_theme.dart';
 import 'liquid_glass.dart';
 
 /// Znovupoužitelný widget pro pravý horní roh na všech 4 hlavních záložkách
-/// + moderní černý přepínač profilů sladěný s logem KINO+.
+/// + moderní monochromatický černobílý přepínač profilů.
 class ProfileHeaderActions extends StatelessWidget {
   const ProfileHeaderActions({super.key});
 
   static const List<List<Color>> _avatarGradients = [
-    [Color(0xFFFF7A00), Color(0xFFFF2D78)],
-    [Color(0xFF0A84FF), Color(0xFF003B99)],
-    [Color(0xFF1D976C), Color(0xFF0D4D37)],
-    [Color(0xFFFF9F0A), Color(0xFFE50914)],
-    [Color(0xFF8E2DE2), Color(0xFFFF2D78)],
-    [Color(0xFF1A2A6C), Color(0xFF0A0F2C)],
+    [Color(0xFF23232A), Color(0xFF1A1A20)],
+    [Color(0xFF252830), Color(0xFF1A1C22)],
+    [Color(0xFF222826), Color(0xFF181D1B)],
+    [Color(0xFF2B2523), Color(0xFF1D1918)],
+    [Color(0xFF26232B), Color(0xFF1B191F)],
+    [Color(0xFF20242A), Color(0xFF171A1F)],
   ];
 
   static List<Color> gradientForIndex(int idx) =>
@@ -45,13 +45,15 @@ class ProfileHeaderActions extends StatelessWidget {
     double fontSize = 14,
     double borderRadius = 16,
     bool showActiveBorder = false,
+    bool isCircular = false,
+    bool monochrome = true,
   }) {
     final hasPhoto = profile.avatarPath != null &&
         profile.avatarPath!.isNotEmpty &&
         File(profile.avatarPath!).existsSync();
 
-    final colors = gradientForIndex(profile.colorIndex);
     final initials = extractInitials(profile.name);
+    final effRadius = isCircular ? size : borderRadius;
 
     final Widget inner = hasPhoto
         ? Image.file(
@@ -64,12 +66,17 @@ class ProfileHeaderActions extends StatelessWidget {
             width: size,
             height: size,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(borderRadius),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: colors,
-              ),
+              shape: isCircular ? BoxShape.circle : BoxShape.rectangle,
+              borderRadius:
+                  isCircular ? null : BorderRadius.circular(effRadius),
+              color: const Color(0xFF1E1E24),
+              gradient: monochrome
+                  ? null
+                  : LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: gradientForIndex(profile.colorIndex),
+                    ),
             ),
             alignment: Alignment.center,
             child: Text(
@@ -77,35 +84,29 @@ class ProfileHeaderActions extends StatelessWidget {
               style: TextStyle(
                 color: Colors.white,
                 fontSize: fontSize,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
                 decoration: TextDecoration.none,
               ),
             ),
           );
 
-    if (showActiveBorder) {
+    if (isCircular) {
       return Container(
         width: size,
         height: size,
-        padding: const EdgeInsets.all(2.2),
         decoration: BoxDecoration(
-          gradient: KinoLogoStyle.diagonalGradient,
-          borderRadius: BorderRadius.circular(borderRadius),
-          boxShadow: [
-            BoxShadow(
-              color: KinoLogoStyle.coral.withValues(alpha: 0.32),
-              blurRadius: 14,
-              spreadRadius: 0.5,
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(
-            (borderRadius - 2.2).clamp(4.0, 999.0),
+          shape: BoxShape.circle,
+          color: const Color(0xFF1E1E24),
+          border: Border.all(
+            color: showActiveBorder
+                ? Colors.white.withValues(alpha: 0.90)
+                : Colors.white.withValues(alpha: 0.22),
+            width: showActiveBorder ? 1.8 : 1.0,
           ),
-          child: inner,
         ),
+        clipBehavior: Clip.antiAlias,
+        child: inner,
       );
     }
 
@@ -113,10 +114,13 @@ class ProfileHeaderActions extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(borderRadius),
+        borderRadius: BorderRadius.circular(effRadius),
+        color: const Color(0xFF1E1E24),
         border: Border.all(
-          color: const Color(0x22FFFFFF),
-          width: 0.8,
+          color: showActiveBorder
+              ? Colors.white.withValues(alpha: 0.90)
+              : Colors.white.withValues(alpha: 0.14),
+          width: showActiveBorder ? 1.8 : 0.8,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -194,10 +198,10 @@ class ProfileHeaderActions extends StatelessWidget {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0A0A0D),
-      barrierColor: Colors.black.withValues(alpha: 0.70),
+      backgroundColor: const Color(0xFF0A0A0C),
+      barrierColor: Colors.black.withValues(alpha: 0.72),
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         top: false,
@@ -262,15 +266,16 @@ class ProfileHeaderActions extends StatelessWidget {
                                 buildAvatarWidget(
                                   profile: p,
                                   size: 72,
-                                  fontSize: 24,
-                                  borderRadius: 16,
+                                  fontSize: 23,
+                                  isCircular: true,
+                                  monochrome: true,
                                   showActiveBorder:
                                       p.id == appState.activeProfile.id,
                                 ),
                                 if (p.hasPin)
                                   Positioned(
-                                    right: -3,
-                                    bottom: -3,
+                                    right: -2,
+                                    bottom: -2,
                                     child: Container(
                                       width: 22,
                                       height: 22,
@@ -331,13 +336,9 @@ class ProfileHeaderActions extends StatelessWidget {
                           Container(
                             width: 72,
                             height: 72,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF15151A),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: const Color(0x1FFFFFFF),
-                                width: 0.8,
-                              ),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF18181E),
+                              shape: BoxShape.circle,
                             ),
                             alignment: Alignment.center,
                             child: const Icon(
@@ -382,14 +383,14 @@ class ProfileHeaderActions extends StatelessWidget {
                   height: 50,
                   width: double.infinity,
                   decoration: BoxDecoration(
-                    gradient: KinoLogoStyle.gradient,
+                    color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
                   ),
                   alignment: Alignment.center,
                   child: const Text(
                     'Spravovat profily',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: Color(0xFF0A0A0C),
                       fontSize: 15.5,
                       fontWeight: FontWeight.w800,
                       decoration: TextDecoration.none,

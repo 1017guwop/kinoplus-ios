@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
@@ -21,7 +22,7 @@ Future<void> showStreamPickerSheet(
       barrierDismissible: false,
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: const Duration(milliseconds: 260),
+      reverseTransitionDuration: const Duration(milliseconds: 250),
       pageBuilder: (_, __, ___) => _StreamPickerModalRoute(
         ctx: ctx,
         replaceCurrentPlayer: replaceCurrentPlayer,
@@ -39,7 +40,7 @@ Future<void> showStreamPickerSheet(
               child: FadeTransition(
                 opacity: curved,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.55),
+                  color: Colors.black.withValues(alpha: 0.42),
                 ),
               ),
             ),
@@ -119,6 +120,7 @@ class _StreamPickerModalRouteState extends State<_StreamPickerModalRoute> {
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final isLandscape = mq.size.width > mq.size.height;
+    const sheetRadius = BorderRadius.vertical(top: Radius.circular(32));
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -129,27 +131,42 @@ class _StreamPickerModalRouteState extends State<_StreamPickerModalRoute> {
           behavior: HitTestBehavior.translucent,
           onTap: () {},
           child: AnimatedContainer(
-            duration: _isDragging
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
+            duration:
+                _isDragging ? Duration.zero : const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             transform: Matrix4.translationValues(0.0, _dragOffsetY, 0.0),
             width: isLandscape ? 680 : double.infinity,
-            height: mq.size.height * (isLandscape ? 0.90 : 0.82),
-            decoration: const BoxDecoration(
-              color: NetflixTheme.bgDeep,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Material(
-              type: MaterialType.transparency,
-              child: _StreamPickerBody(
-                ctx: widget.ctx,
-                replaceCurrentPlayer: widget.replaceCurrentPlayer,
-                onHeaderDragUpdate: _onHeaderDragUpdate,
-                onHeaderDragEnd: _onHeaderDragEnd,
-                onHeaderDragCancel: _resetDrag,
-                onCloseTap: () => _dismissOnce(),
+            height: mq.size.height * (isLandscape ? 0.90 : 0.78),
+            child: ClipRRect(
+              borderRadius: sheetRadius,
+              child: GlassSurface(
+                borderRadius: sheetRadius,
+                padding: EdgeInsets.zero,
+                style: GlassStyle.clear,
+                shareBackdrop: false,
+                rim: false,
+                edge: false,
+                shadows: const [
+                  BoxShadow(
+                    color: Color(0x55000000),
+                    blurRadius: 30,
+                    offset: Offset(0, -6),
+                  ),
+                ],
+                child: ColoredBox(
+                  color: const Color(0xB80E0E14),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: _StreamPickerBody(
+                      ctx: widget.ctx,
+                      replaceCurrentPlayer: widget.replaceCurrentPlayer,
+                      onHeaderDragUpdate: _onHeaderDragUpdate,
+                      onHeaderDragEnd: _onHeaderDragEnd,
+                      onHeaderDragCancel: _resetDrag,
+                      onCloseTap: () => _dismissOnce(),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -315,24 +332,6 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
     NetflixTheme.showIosToast(context, msg, isError: true);
   }
 
-  Widget _techPill(String label, {Color? bg, Color? fg}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg ?? Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: fg ?? Colors.white,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
   String _langPillLabel(String lang) {
     if (lang == 'CZ dabing') return 'CZ DABING';
     if (lang == 'CZ+Tit') return 'CZ+TIT';
@@ -340,20 +339,71 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
     return lang.toUpperCase();
   }
 
+  Widget _badgePill(String label, {required Color bg, required Color fg}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: fg,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.2,
+          decoration: TextDecoration.none,
+        ),
+      ),
+    );
+  }
+
+  Widget _filterPill(String id, String label) {
+    final active = _quickFilter == id;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          AppHaptics.selection();
+          setState(() => _quickFilter = id);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: active ? const Color(0xFF0A0A0C) : Colors.white,
+              fontSize: 12.5,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildVodWarningBanner(VodInfo vod) {
     final expectedPart = vod.vodDate.isNotEmpty
         ? ' (očekáváno ${vod.formattedDateFull})'
         : '';
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      margin: const EdgeInsets.fromLTRB(18, 0, 18, 12),
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
       decoration: BoxDecoration(
-        color: NetflixTheme.iosAmber.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: NetflixTheme.iosAmber.withValues(alpha: 0.35),
-          width: 0.7,
-        ),
+        color: const Color(0x24FFD60A),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -362,8 +412,8 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
             padding: EdgeInsets.only(top: 1),
             child: Icon(
               CupertinoIcons.exclamationmark_triangle_fill,
-              color: NetflixTheme.iosAmber,
-              size: 17,
+              color: Color(0xFFFFD60A),
+              size: 16,
             ),
           ),
           const SizedBox(width: 9),
@@ -375,6 +425,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                 fontSize: 12.5,
                 height: 1.35,
                 fontWeight: FontWeight.w600,
+                decoration: TextDecoration.none,
               ),
             ),
           ),
@@ -393,6 +444,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
 
     return Column(
       children: [
+        // Horní grabber + hlavička (táhnutím dolů zavře sheet)
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onVerticalDragUpdate: widget.onHeaderDragUpdate,
@@ -401,16 +453,16 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
           child: Column(
             children: [
               Container(
-                width: 38,
-                height: 4,
-                margin: const EdgeInsets.only(top: 10, bottom: 12),
+                width: 40,
+                height: 4.5,
+                margin: const EdgeInsets.only(top: 11, bottom: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white24,
+                  color: Colors.white.withValues(alpha: 0.30),
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: Row(
                   children: [
                     Expanded(
@@ -420,10 +472,11 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                           const Text(
                             'Výběr streamu',
                             style: TextStyle(
-                              fontSize: 20,
+                              fontSize: 22,
                               fontWeight: FontWeight.w800,
-                              letterSpacing: -0.3,
+                              letterSpacing: -0.4,
                               color: Colors.white,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -435,17 +488,20 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 13,
-                              color: NetflixTheme.textSecondary,
+                              fontSize: 13.5,
+                              color: Color(0xFFB5B5BD),
+                              fontWeight: FontWeight.w500,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    LiquidGlassLensButton(
+                    const SizedBox(width: 12),
+                    LiquidGlassIconButton(
                       icon: CupertinoIcons.xmark,
-                      size: 32,
-                      iconSize: 15,
+                      size: 36,
+                      iconSize: 16,
                       onTap: widget.onCloseTap,
                     ),
                   ],
@@ -454,57 +510,45 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
             ],
           ),
         ),
+
+        // Pilulkové filtry (aktivní = čistě bílá pilulka s tmavým textem)
         if (!_loading && _error == null && _streams.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 35,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              children: [
-                LiquidGlassPill(
-                  label: 'Vše (${_streams.length})',
-                  active: _quickFilter == 'all',
-                  onTap: () => setState(() => _quickFilter = 'all'),
-                ),
-                const SizedBox(width: 8),
-                LiquidGlassPill(
-                  label: 'CZ Dabing',
-                  active: _quickFilter == 'cz',
-                  onTap: () => setState(() => _quickFilter = 'cz'),
-                ),
-                const SizedBox(width: 8),
-                LiquidGlassPill(
-                  label: '4K',
-                  active: _quickFilter == '4k',
-                  onTap: () => setState(() => _quickFilter = '4k'),
-                ),
-                const SizedBox(width: 8),
-                LiquidGlassPill(
-                  label: '1080p',
-                  active: _quickFilter == '1080p',
-                  onTap: () => setState(() => _quickFilter = '1080p'),
-                ),
-              ],
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: const Color(0x99050508),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                children: [
+                  _filterPill('all', 'Vše (${_streams.length})'),
+                  _filterPill('cz', 'CZ dabing'),
+                  _filterPill('4k', '4K'),
+                  _filterPill('1080p', '1080p'),
+                ],
+              ),
             ),
           ),
         ],
-        const SizedBox(height: 10),
-        const Divider(height: 1),
-        const SizedBox(height: 10),
+
+        const SizedBox(height: 14),
         if (!_loading && showPreVodWarning) _buildVodWarningBanner(vod),
+
+        // Seznam kompaktních skleněných karet streamů (bez viditelného posuvníku)
         Expanded(
           child: _loading
               ? const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 4, 16, 20),
+                  padding: EdgeInsets.fromLTRB(18, 2, 18, 20),
                   child: Column(
                     children: [
-                      ShimmerSkeleton(aspectRatio: 16 / 4.2),
-                      SizedBox(height: 10),
-                      ShimmerSkeleton(aspectRatio: 16 / 4.2),
-                      SizedBox(height: 10),
-                      ShimmerSkeleton(aspectRatio: 16 / 4.2),
+                      ShimmerSkeleton(aspectRatio: 16 / 4.8, borderRadius: 20),
+                      SizedBox(height: 12),
+                      ShimmerSkeleton(aspectRatio: 16 / 4.8, borderRadius: 20),
+                      SizedBox(height: 12),
+                      ShimmerSkeleton(aspectRatio: 16 / 4.8, borderRadius: 20),
                     ],
                   ),
                 )
@@ -521,6 +565,7 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                               style: const TextStyle(
                                 color: Colors.white70,
                                 fontSize: 14,
+                                decoration: TextDecoration.none,
                               ),
                             ),
                             const SizedBox(height: 16),
@@ -537,19 +582,20 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                               haptic: false,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 11,
+                                  horizontal: 22,
+                                  vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: NetflixTheme.netflixRed,
-                                  borderRadius: BorderRadius.circular(11),
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: const Text(
                                   'Otevřít Nastavení',
                                   style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0A0A0C),
+                                    fontWeight: FontWeight.w800,
                                     fontSize: 14.5,
+                                    decoration: TextDecoration.none,
                                   ),
                                 ),
                               ),
@@ -563,44 +609,60 @@ class _StreamPickerBodyState extends State<_StreamPickerBody> {
                           child: Text(
                             'Pro tento filtr nebyl nalezen žádný stream.',
                             style: TextStyle(
-                              color: NetflixTheme.textSecondary,
+                              color: Color(0xFF8E8E93),
                               fontSize: 14,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         )
-                      : ListView.separated(
-                          physics: const BouncingScrollPhysics(),
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            2,
-                            16,
-                            (bottomPad > 0.0 ? bottomPad : 16.0) + 16.0,
+                      : ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context).copyWith(
+                            scrollbars: false,
                           ),
-                          itemCount: visible.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, idx) {
-                            final st = visible[idx];
-                            final isResolving = _resolvingIndex == idx;
-                            final mbps = st.bitrateMbps;
-                            final bitrateTxt = mbps >= 0.1
-                                ? '${mbps.toStringAsFixed(1)} Mbit/s'
-                                : '';
-                            final isWarn = st.isKinorip || st.isPreVodSuspect;
+                          child: ListView.separated(
+                            physics: const BouncingScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(
+                              18,
+                              2,
+                              18,
+                              (bottomPad > 0.0 ? bottomPad : 16.0) + 18.0,
+                            ),
+                            itemCount: visible.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (context, idx) {
+                              final st = visible[idx];
+                              final isResolving = _resolvingIndex == idx;
+                              final mbps = st.bitrateMbps;
+                              final bitrateTxt = mbps >= 0.1
+                                  ? '${mbps.toStringAsFixed(1).replaceAll('.', ',')} Mbit/s'
+                                  : '';
+                              final sizeCz =
+                                  st.sizeFormatted.replaceAll('.', ',');
+                              final metaLine = [
+                                if (st.hdrLabel.isNotEmpty) st.hdrLabel,
+                                st.codecShort,
+                                if (st.isDolby) 'AC3/DTS',
+                                st.sourceShort,
+                                if (bitrateTxt.isNotEmpty) bitrateTxt,
+                              ].join(' · ');
+                              final isWarn = st.isKinorip || st.isPreVodSuspect;
 
-                            return _StreamOptionCard(
-                              stream: st,
-                              isWarn: isWarn,
-                              isResolving: isResolving,
-                              langLabel: _langPillLabel(st.language),
-                              bitrateTxt: bitrateTxt,
-                              techPillBuilder: _techPill,
-                              onPlay: () => _playInsideApp(st, idx),
-                              onOutplayer: () =>
-                                  _launchExternal(st, idx, 'outplayer'),
-                              onVlc: () => _launchExternal(st, idx, 'vlc'),
-                            );
-                          },
+                              return _StreamOptionCard(
+                                stream: st,
+                                isWarn: isWarn,
+                                isResolving: isResolving,
+                                langLabel: _langPillLabel(st.language),
+                                sizeLabel: sizeCz,
+                                metaLine: metaLine,
+                                badgeBuilder: _badgePill,
+                                onPlay: () => _playInsideApp(st, idx),
+                                onOutplayer: () =>
+                                    _launchExternal(st, idx, 'outplayer'),
+                                onVlc: () => _launchExternal(st, idx, 'vlc'),
+                              );
+                            },
+                          ),
                         ),
         ),
       ],
@@ -613,8 +675,10 @@ class _StreamOptionCard extends StatelessWidget {
   final bool isWarn;
   final bool isResolving;
   final String langLabel;
-  final String bitrateTxt;
-  final Widget Function(String label, {Color? bg, Color? fg}) techPillBuilder;
+  final String sizeLabel;
+  final String metaLine;
+  final Widget Function(String label, {required Color bg, required Color fg})
+      badgeBuilder;
   final VoidCallback onPlay;
   final VoidCallback onOutplayer;
   final VoidCallback onVlc;
@@ -624,8 +688,9 @@ class _StreamOptionCard extends StatelessWidget {
     required this.isWarn,
     required this.isResolving,
     required this.langLabel,
-    required this.bitrateTxt,
-    required this.techPillBuilder,
+    required this.sizeLabel,
+    required this.metaLine,
+    required this.badgeBuilder,
     required this.onPlay,
     required this.onOutplayer,
     required this.onVlc,
@@ -634,62 +699,55 @@ class _StreamOptionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = stream;
+
     return LiquidGlassPressable(
       onTap: isResolving ? null : onPlay,
       pressedScale: 0.98,
-      child: LiquidGlassContainer(
-        borderRadius: 15,
-        activeHighlight: st.isPostVodVerified && !st.isKinorip,
-        padding: const EdgeInsets.all(14),
+      child: Container(
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: const Color(0x8C1E1E26),
+          borderRadius: BorderRadius.circular(20),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // 1. řádek: tučné rozlišení + zelený odznáček vlevo, velikost vpravo
             Row(
               children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: st.resolution == '4K'
-                        ? const Color(0x33F59E0B)
-                        : Colors.white.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text(
-                    st.resolution,
-                    style: TextStyle(
-                      color: st.resolution == '4K'
-                          ? const Color(0xFFFBBF24)
-                          : Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                    ),
+                Text(
+                  st.resolution,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                    decoration: TextDecoration.none,
                   ),
                 ),
-                const SizedBox(width: 7),
-                techPillBuilder(
+                const SizedBox(width: 8),
+                badgeBuilder(
                   langLabel,
                   bg: NetflixTheme.badgeBackground(st.language),
                   fg: NetflixTheme.badgeTextColor(st.language),
                 ),
                 if (st.isKinorip) ...[
                   const SizedBox(width: 6),
-                  techPillBuilder(
-                    'CAM / KINORIP',
+                  badgeBuilder(
+                    'CAM',
                     bg: NetflixTheme.badgeBackground('KINORIP'),
                     fg: NetflixTheme.badgeTextColor('KINORIP'),
                   ),
-                ],
-                if (st.isPreVodSuspect) ...[
+                ] else if (st.isPreVodSuspect) ...[
                   const SizedBox(width: 6),
-                  techPillBuilder(
-                    'Před VOD / Možné fake',
+                  badgeBuilder(
+                    'Před VOD',
                     bg: NetflixTheme.badgeBackground('PRE_VOD'),
                     fg: NetflixTheme.badgeTextColor('PRE_VOD'),
                   ),
-                ] else if (st.isPostVodVerified && !st.isKinorip) ...[
+                ] else if (st.isPostVodVerified) ...[
                   const SizedBox(width: 6),
-                  techPillBuilder(
+                  badgeBuilder(
                     'VOD',
                     bg: NetflixTheme.badgeBackground('VOD'),
                     fg: NetflixTheme.badgeTextColor('VOD'),
@@ -697,33 +755,34 @@ class _StreamOptionCard extends StatelessWidget {
                 ],
                 const Spacer(),
                 Text(
-                  st.sizeFormatted,
+                  sizeLabel,
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                if (st.hdrLabel.isNotEmpty)
-                  techPillBuilder(
-                    st.hdrLabel,
-                    bg: const Color(0x2EF59E0B),
-                    fg: const Color(0xFFFBBF24),
-                  ),
-                techPillBuilder(st.codecShort),
-                if (st.isDolby) techPillBuilder('AC3/DTS'),
-                techPillBuilder(st.sourceShort),
-                if (bitrateTxt.isNotEmpty) techPillBuilder(bitrateTxt),
-              ],
+            const SizedBox(height: 6),
+
+            // 2. řádek: sjednocený textový řádek metadat oddělený tečkami
+            Text(
+              metaLine,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFFD1D1D8),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.none,
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 5),
+
+            // 3. řádek: název souboru
             Text(
               st.name,
               maxLines: 2,
@@ -731,12 +790,15 @@ class _StreamOptionCard extends StatelessWidget {
               style: TextStyle(
                 color: isWarn
                     ? const Color(0xFFFCA5A5)
-                    : NetflixTheme.textSecondary,
+                    : const Color(0xFF9A9AA4),
                 fontSize: 12,
-                height: 1.35,
+                height: 1.32,
+                decoration: TextDecoration.none,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 13),
+
+            // 4. řádek: čistě bílé tlačítko ▶ Přehrát + skleněné pilulky Outplayer a VLC
             Row(
               children: [
                 Expanded(
@@ -745,32 +807,33 @@ class _StreamOptionCard extends StatelessWidget {
                     pressedScale: 0.95,
                     haptic: false,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      height: 40,
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(999),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (isResolving)
                             const CupertinoActivityIndicator(
-                              color: Colors.black,
+                              color: Color(0xFF0A0A0C),
                               radius: 8,
                             )
                           else
                             const Icon(
                               CupertinoIcons.play_fill,
-                              size: 15,
-                              color: Colors.black,
+                              size: 14,
+                              color: Color(0xFF0A0A0C),
                             ),
                           const SizedBox(width: 6),
                           Text(
-                            isResolving ? 'Ověřuji VIP...' : 'Přehrát',
+                            isResolving ? 'Ověřuji...' : 'Přehrát',
                             style: const TextStyle(
-                              color: Colors.black,
+                              color: Color(0xFF0A0A0C),
                               fontSize: 13.5,
                               fontWeight: FontWeight.w800,
+                              decoration: TextDecoration.none,
                             ),
                           ),
                         ],
@@ -779,12 +842,12 @@ class _StreamOptionCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                _LiquidExtBtn(
+                _ExtGlassPill(
                   label: 'Outplayer',
                   onTap: isResolving ? null : onOutplayer,
                 ),
-                const SizedBox(width: 6),
-                _LiquidExtBtn(
+                const SizedBox(width: 8),
+                _ExtGlassPill(
                   label: 'VLC',
                   onTap: isResolving ? null : onVlc,
                 ),
@@ -797,11 +860,11 @@ class _StreamOptionCard extends StatelessWidget {
   }
 }
 
-class _LiquidExtBtn extends StatelessWidget {
+class _ExtGlassPill extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
 
-  const _LiquidExtBtn({required this.label, required this.onTap});
+  const _ExtGlassPill({required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -809,16 +872,21 @@ class _LiquidExtBtn extends StatelessWidget {
       onTap: onTap,
       pressedScale: 0.94,
       haptic: false,
-      child: LiquidGlassContainer(
-        borderRadius: 10,
-        shadows: const [],
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: const Color(0x38FFFFFF),
+          borderRadius: BorderRadius.circular(999),
+        ),
         child: Text(
           label,
           style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 12.5,
+            color: Colors.white,
+            fontSize: 13,
             fontWeight: FontWeight.w600,
+            decoration: TextDecoration.none,
           ),
         ),
       ),

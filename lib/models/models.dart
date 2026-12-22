@@ -7,7 +7,7 @@ const String kDefaultTraktClientId =
 const String kDefaultTmdbApiKey = 'e426c5230d29359f992fd42737103915';
 
 class AppHaptics {
-  static bool enabled = true;
+  static bool enabled = false;
 
   static void light() {
     if (enabled) HapticFeedback.lightImpact();
@@ -275,7 +275,7 @@ class AppSettings {
     this.autoPlayNextEpisode = true,
     this.autoPipOnBackground = true,
     this.enablePinchToZoom = true,
-    this.hapticsEnabled = true,
+    this.hapticsEnabled = false,
     this.traktClientId = '',
     this.traktScrobble = true,
     this.mdblistApiKey = '',
@@ -478,7 +478,7 @@ class AppSettings {
       autoPlayNextEpisode: parseBool(json['auto_play_next_episode'], true),
       autoPipOnBackground: parseBool(json['auto_pip_background'], true),
       enablePinchToZoom: parseBool(json['enable_pinch_to_zoom'], true),
-      hapticsEnabled: parseBool(json['haptics_enabled'], true),
+      hapticsEnabled: parseBool(json['haptics_enabled'], false),
       traktClientId: (json['trakt_client_id'] ?? '').toString(),
       traktScrobble: parseBool(json['trakt_scrobble'], true),
       mdblistApiKey: (json['mdblist_api_key'] ?? '').toString(),
