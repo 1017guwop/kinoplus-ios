@@ -20,7 +20,7 @@ final class KinoPlusKSOptions: KSOptions {
         isSeekImageSubtitle = false
         probesize = 1_000_000
         maxAnalyzeDuration = 1_000_000
-        preferredForwardBufferDuration = 1.0
+        preferredForwardBufferDuration = 1.5
         maxBufferDuration = 60.0
 
         formatContextOptions["probesize"] = 1_000_000
@@ -61,9 +61,7 @@ private final class HomeIndicatorController {
 }
 
 extension FlutterViewController {
-    private static let kinoSwizzleOnce: Void = {
-        let originalSel = #selector(getter: UIViewController.prefersHomeIndicatorAutoHidden)
-        let swizzledSel = #selector(kino_prefersHomeIndicatorAutoHidden)
+    private static func swizzleMethod(_ originalSel: Selector, with swizzledSel: Selector) {
         guard let originalMethod = class_getInstanceMethod(FlutterViewController.self, originalSel),
               let swizzledMethod = class_getInstanceMethod(FlutterViewController.self, swizzledSel)
         else {
@@ -84,6 +82,17 @@ extension FlutterViewController {
         } else {
             method_exchangeImplementations(originalMethod, swizzledMethod)
         }
+    }
+
+    private static let kinoSwizzleOnce: Void = {
+        swizzleMethod(
+            #selector(getter: UIViewController.prefersHomeIndicatorAutoHidden),
+            #selector(kino_prefersHomeIndicatorAutoHidden)
+        )
+        swizzleMethod(
+            #selector(getter: UIViewController.childForHomeIndicatorAutoHidden),
+            #selector(kino_childForHomeIndicatorAutoHidden)
+        )
     }()
 
     @objc fileprivate func kino_prefersHomeIndicatorAutoHidden() -> Bool {
@@ -91,6 +100,13 @@ extension FlutterViewController {
             return true
         }
         return kino_prefersHomeIndicatorAutoHidden()
+    }
+
+    @objc fileprivate func kino_childForHomeIndicatorAutoHidden() -> UIViewController? {
+        if HomeIndicatorController.shared.isHidden {
+            return nil
+        }
+        return kino_childForHomeIndicatorAutoHidden()
     }
 
     static func enableKinoHomeIndicatorControl() {
@@ -323,10 +339,12 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     private var desiredRate: Float = 1.0
     private var autoPipEnabled: Bool = true
     private var desiredPlaying: Bool = true
+    private var lastUserPlaybackCommandTime: TimeInterval = 0
 
     private var isPlaying = false
     private var lastPipActive = false
     private var isRestoringFromPip = false
+    private var wasInBackground = false
     private var lastEmittedSubTrackCount = -1
     private var lastPositionEmitTime: TimeInterval = 0
     private var lastEmittedTimeSec: TimeInterval = -10
@@ -355,6 +373,12 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
 
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleDidBecomeActive),
             name: UIApplication.didBecomeActiveNotification,
             object: nil
@@ -374,7 +398,15 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         containerView
     }
 
+    @objc private func handleDidEnterBackground() {
+        wasInBackground = true
+    }
+
     @objc private func handleDidBecomeActive() {
+        // Při zavření Oznamovacího centra (`willResignActive` -> `didBecomeActive`) nebyla aplikace v pozadí:
+        // nikdy nesmíme sahat na AVAudioSession ani flushovat AVSampleBufferDisplayLayer!
+        guard wasInBackground else { return }
+        wasInBackground = false
         recoverAudioSessionAndDisplay(resumeIfDesired: false)
     }
 
@@ -419,6 +451,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
             result(true)
 
         case "play":
+            lastUserPlaybackCommandTime = CACurrentMediaTime()
             desiredPlaying = true
             isPlaying = true
             playerLayer?.play()
@@ -430,6 +463,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
             result(true)
 
         case "pause":
+            lastUserPlaybackCommandTime = CACurrentMediaTime()
             desiredPlaying = false
             isPlaying = false
             playerLayer?.pause()
@@ -437,6 +471,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
             result(true)
 
         case "playOrPause":
+            lastUserPlaybackCommandTime = CACurrentMediaTime()
             if desiredPlaying {
                 desiredPlaying = false
                 isPlaying = false
@@ -457,12 +492,16 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
 
         case "suspendBuffering":
             if !lastPipActive, let mePlayer = playerLayer?.player as? KSMEPlayer {
-                mePlayer.enterBackground()
+                wasInBackground = true
+                mePlayer.suspendNetworkBuffering()
             }
             result(true)
 
         case "resumeFromForeground":
-            recoverAudioSessionAndDisplay(resumeIfDesired: true)
+            if wasInBackground {
+                wasInBackground = false
+                recoverAudioSessionAndDisplay(resumeIfDesired: true)
+            }
             result(true)
 
         case "seek":
@@ -589,6 +628,8 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     private func loadMedia(url: URL, headers: [String: String], resumeSec: Int?) {
         cleanupPlayer()
         desiredPlaying = true
+        wasInBackground = false
+        lastUserPlaybackCommandTime = 0
         pendingResumeSec = (resumeSec ?? 0) > 10 ? resumeSec : nil
         lastEmittedSubTrackCount = -1
         lastResolvedSubText = ""
@@ -652,6 +693,7 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
         isPlaying = false
         lastPipActive = false
         isRestoringFromPip = false
+        wasInBackground = false
         activeEmbeddedSubTrack = nil
         cachedEmbeddedParts.removeAll()
     }
@@ -802,8 +844,10 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     // MARK: - KSPlayerLayerDelegate
 
     func player(layer: KSPlayerLayer, state: KSPlayerState) {
+        let inEchoWindow = (CACurrentMediaTime() - lastUserPlaybackCommandTime) < 0.42
         var stateStr = "idle"
         var buffering = false
+
         switch state {
         case .initialized, .preparing:
             stateStr = "preparing"
@@ -845,6 +889,10 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
                 isPlaying = true
             }
         case .paused:
+            // Opožděná `willSet` notifikace `.paused` krátce po příkazu `play` se ignoruje
+            if desiredPlaying, inEchoWindow {
+                return
+            }
             stateStr = "paused"
             buffering = false
             isPlaying = false
@@ -865,14 +913,13 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     }
 
     func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
-        // Omezení odesílání pozice do Flutteru na max. 4× za sekundu (každých 250 ms) pro úsporu CPU
         let now = CACurrentMediaTime()
         if (now - lastPositionEmitTime >= 0.25) || abs(currentTime - lastEmittedTimeSec) >= 1.5 {
             lastPositionEmitTime = now
             lastEmittedTimeSec = currentTime
             let posMs = max(0, Int((currentTime * 1000.0).rounded()))
             let durMs = max(0, Int((totalTime * 1000.0).rounded()))
-            let bufferedSec = (layer.player as? KSMEPlayer)?.playableTime ?? currentTime
+            let bufferedSec = layer.player.playableTime
             let bufMs = max(posMs, Int((bufferedSec * 1000.0).rounded()))
             ksChannel.invokeMethod("onPosition", arguments: [
                 "positionMs": posMs,
@@ -936,7 +983,6 @@ extension KSPlayerPlatformView: AVPictureInPictureControllerDelegate {
         _: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        // Uživatel klepnul na ikonu návratu do aplikace
         isRestoringFromPip = true
         if let mePlayer = playerLayer?.player as? KSMEPlayer,
            let metalView = mePlayer.videoOutput as? MetalPlayView
@@ -958,9 +1004,9 @@ extension KSPlayerPlatformView: AVPictureInPictureControllerDelegate {
             isRestoringFromPip = false
             pipChannel.invokeMethod("onPipRestoreUI", arguments: nil)
         } else {
-            // Uživatel klepnul na křížek (✕) v PiP okně → video se čistě pozastaví bez zamrznutí
             desiredPlaying = false
             isPlaying = false
+            lastUserPlaybackCommandTime = CACurrentMediaTime()
             playerLayer?.pause()
             pipChannel.invokeMethod("onPipStopped", arguments: nil)
             emitPlaybackState(stateStr: "paused", isPlaying: false, buffering: false)
@@ -1036,22 +1082,36 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
         activeRootViewController()?.view
     }
 
+    private func findSlider(in view: UIView) -> UISlider? {
+        if let slider = view as? UISlider {
+            return slider
+        }
+        for sub in view.subviews {
+            if let found = findSlider(in: sub) {
+                return found
+            }
+        }
+        return nil
+    }
+
     private func ensureHiddenVolumeView() {
         guard let rootView = activeRootView() else { return }
         if hiddenVolumeView == nil {
-            let vv = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+            let vv = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 100, height: 40))
             vv.showsVolumeSlider = true
             vv.showsRouteButton = false
             vv.isHidden = false
             vv.alpha = 0.01
             vv.isUserInteractionEnabled = false
             rootView.addSubview(vv)
+            vv.layoutIfNeeded()
             hiddenVolumeView = vv
         } else if hiddenVolumeView?.superview == nil {
             rootView.addSubview(hiddenVolumeView!)
+            hiddenVolumeView?.layoutIfNeeded()
         }
         if hiddenVolumeSlider == nil, let vv = hiddenVolumeView {
-            hiddenVolumeSlider = vv.subviews.compactMap { $0 as? UISlider }.first
+            hiddenVolumeSlider = findSlider(in: vv)
         }
     }
 
@@ -1140,7 +1200,7 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
                         self.ensureHiddenVolumeView()
                         let rawVol = (args?["volume"] as? NSNumber)?.floatValue ?? 0.5
                         let clamped = max(0.0, min(1.0, rawVol))
-                        if let slider = self.hiddenVolumeSlider ?? self.hiddenVolumeView?.subviews.compactMap({ $0 as? UISlider }).first {
+                        if let slider = self.hiddenVolumeSlider ?? (self.hiddenVolumeView.flatMap { self.findSlider(in: $0) }) {
                             self.hiddenVolumeSlider = slider
                             slider.setValue(clamped, animated: false)
                             slider.sendActions(for: .valueChanged)
@@ -1160,7 +1220,14 @@ final class KSPlayerPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
                     case "setHomeIndicatorHidden":
                         let hidden = (args?["hidden"] as? Bool) ?? false
                         HomeIndicatorController.shared.isHidden = hidden
+                        NotificationCenter.default.post(
+                            name: NSNotification.Name(hidden ? "FlutterViewControllerHideHomeIndicator" : "FlutterViewControllerShowHomeIndicator"),
+                            object: nil
+                        )
                         self.activeRootViewController()?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                            self?.activeRootViewController()?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                        }
                         result(true)
 
                     default:

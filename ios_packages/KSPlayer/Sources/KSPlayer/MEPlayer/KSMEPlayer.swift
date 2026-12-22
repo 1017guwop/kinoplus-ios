@@ -143,6 +143,14 @@ public class KSMEPlayer: NSObject {
         videoOutput?.invalidate()
         playerItem.shutdown()
     }
+
+    public func suspendNetworkBuffering() {
+        playerItem.suspendNetworkBuffering()
+    }
+
+    public func resumeNetworkBuffering() {
+        playerItem.resumeNetworkBuffering()
+    }
 }
 
 // MARK: - private functions
@@ -433,12 +441,17 @@ extension KSMEPlayer: MediaPlayerProtocol {
     }
 
     public func enterBackground() {
-        // Při odchodu na pozadí bez aktivního PiP pozastavíme síťový buffering (šetří baterii i data)
+        // Během aktivního PiP nebo startujícího Auto-PiP nesmíme uspávat síťové stahování
+        if #available(iOS 15.0, *),
+           let pip = pipController,
+           pip.isPictureInPictureActive || (pip.canStartPictureInPictureAutomaticallyFromInline && isPlaying)
+        {
+            return
+        }
         playerItem.suspendNetworkBuffering()
     }
 
     public func enterForeground() {
-        // Při návratu do popředí bezpečně obnovíme čtení ze sítě
         playerItem.resumeNetworkBuffering()
     }
 

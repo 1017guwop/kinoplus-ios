@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
@@ -8,25 +9,26 @@ import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 import '../models/models.dart';
 export '../models/models.dart' show AppHaptics;
 
-/// Globální signál pro čisté obnovení Impeller Liquid Glass vrstvy (např. spodní navigace)
-/// po návratu z fullscreen `UiKitView` přehrávače, změně orientace nebo návratu z pozadí.
+/// Globální signál pro čisté obnovení Impeller Liquid Glass vrstvy (spodní lišta)
+/// s debouncem, aby obnova proběhla až po dokončení iOS rotace i animace návratu (~480 ms).
 class LiquidGlassRefresh {
   LiquidGlassRefresh._();
 
   static final ValueNotifier<int> epoch = ValueNotifier<int>(0);
-  static bool _scheduled = false;
+  static Timer? _debounceTimer;
 
   static void refreshNow() {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
     epoch.value++;
   }
 
   static void scheduleRefresh({
-    Duration delay = const Duration(milliseconds: 180),
+    Duration delay = const Duration(milliseconds: 480),
   }) {
-    if (_scheduled) return;
-    _scheduled = true;
-    Future<void>.delayed(delay, () {
-      _scheduled = false;
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(delay, () {
+      _debounceTimer = null;
       epoch.value++;
     });
   }
@@ -110,8 +112,9 @@ class LiquidGlassContainer extends StatelessWidget {
   }
 }
 
-/// Průhledný skleněný povrch nad nativním video `UiKitView` založený na `BackdropFilter`,
-/// nízké průhlednosti pozadí, vnitřním světelném gradientu a tenkém skleněném okraji.
+/// Čistě průhledný skleněný povrch nad nativním video `UiKitView` bez neprůhledného bílého nánosu.
+/// Používá přímý `ClipRRect` + `BackdropFilter(ImageFilter.blur)`, aby iOS compositor správně
+/// napojil nativní průhledný blur bez zbytečných mezivrstev a šedých artefaktů.
 class PlayerGlassSurface extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -133,50 +136,31 @@ class PlayerGlassSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final br = BorderRadius.circular(borderRadius);
-    final baseTint = fillColor ??
-        Colors.white.withValues(alpha: active ? 0.16 : 0.10);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: br,
-        boxShadow: shadows ??
-            const [
-              BoxShadow(
-                color: Color(0x28000000),
-                blurRadius: 18,
-                offset: Offset(0, 6),
-              ),
-            ],
-      ),
-      child: ClipRRect(
-        borderRadius: br,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: baseTint,
-              borderRadius: br,
+    return ClipRRect(
+      borderRadius: br,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            borderRadius: br,
+            color: fillColor ??
+                Colors.black.withValues(alpha: active ? 0.24 : 0.16),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Colors.white.withValues(alpha: active ? 0.20 : 0.14),
+                Colors.white.withValues(alpha: active ? 0.05 : 0.02),
+              ],
             ),
-            child: Container(
-              padding: padding,
-              decoration: BoxDecoration(
-                borderRadius: br,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Colors.white.withValues(alpha: active ? 0.28 : 0.22),
-                    Colors.white.withValues(alpha: active ? 0.08 : 0.04),
-                  ],
-                ),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: active ? 0.42 : 0.28),
-                  width: 1.0,
-                ),
-              ),
-              child: child,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: active ? 0.40 : 0.26),
+              width: 1.0,
             ),
           ),
+          child: child,
         ),
       ),
     );
@@ -225,108 +209,79 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
         scale: _pressed ? 0.92 : 1.0,
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: br,
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x22000000),
-                blurRadius: 12,
-                offset: Offset(0, 3),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: br,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                curve: Curves.easeOutCubic,
-                width: hasLabel ? null : widget.size,
-                height: hasLabel ? null : widget.size,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: _pressed ? 0.20 : 0.10),
-                  borderRadius: br,
+        child: ClipRRect(
+          borderRadius: br,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOutCubic,
+              width: hasLabel ? null : widget.size,
+              height: hasLabel ? null : widget.size,
+              padding: hasLabel
+                  ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
+                  : EdgeInsets.zero,
+              decoration: BoxDecoration(
+                borderRadius: br,
+                color: Colors.black.withValues(alpha: _pressed ? 0.24 : 0.14),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.white.withValues(alpha: _pressed ? 0.22 : 0.14),
+                    Colors.white.withValues(alpha: _pressed ? 0.06 : 0.02),
+                  ],
                 ),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  curve: Curves.easeOutCubic,
-                  padding: hasLabel
-                      ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
-                      : EdgeInsets.zero,
-                  decoration: BoxDecoration(
-                    borderRadius: br,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Colors.white.withValues(alpha: _pressed ? 0.32 : 0.22),
-                        Colors.white.withValues(alpha: _pressed ? 0.10 : 0.04),
-                      ],
-                    ),
-                    border: Border.all(
-                      color:
-                          Colors.white.withValues(alpha: _pressed ? 0.44 : 0.28),
-                      width: 1.0,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: hasLabel
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 140),
-                              child: Icon(
-                                widget.icon,
-                                key: ValueKey(widget.icon),
-                                color: Colors.white,
-                                size: widget.iconSize,
-                                shadows: const [
-                                  Shadow(
-                                    color: Color(0x45000000),
-                                    blurRadius: 4,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              widget.label!,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                                decoration: TextDecoration.none,
-                                shadows: [
-                                  Shadow(
-                                    color: Color(0x45000000),
-                                    blurRadius: 4,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        )
-                      : AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 140),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: _pressed ? 0.42 : 0.26),
+                  width: 1.0,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: hasLabel
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 120),
                           child: Icon(
                             widget.icon,
                             key: ValueKey(widget.icon),
                             color: Colors.white,
                             size: widget.iconSize,
                             shadows: const [
-                              Shadow(
-                                color: Color(0x45000000),
-                                blurRadius: 4,
-                              ),
+                              Shadow(color: Color(0x55000000), blurRadius: 6),
                             ],
                           ),
                         ),
-                ),
-              ),
+                        const SizedBox(width: 5),
+                        Text(
+                          widget.label!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                            decoration: TextDecoration.none,
+                            shadows: [
+                              Shadow(color: Color(0x55000000), blurRadius: 6),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  : AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 120),
+                      child: Icon(
+                        widget.icon,
+                        key: ValueKey(widget.icon),
+                        color: Colors.white,
+                        size: widget.iconSize,
+                        shadows: const [
+                          Shadow(color: Color(0x55000000), blurRadius: 6),
+                        ],
+                      ),
+                    ),
             ),
           ),
         ),
@@ -335,7 +290,7 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
   }
 }
 
-/// Průhledná skleněná pilulka pro HUD přehrávače a jeho popovery nad `UiKitView`.
+/// Průhledná skleněná pilulka pro HUD přehrávače nad `UiKitView`.
 class PlayerGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -377,95 +332,69 @@ class _PlayerGlassPillState extends State<PlayerGlassPill> {
         scale: _pressed ? 0.94 : 1.0,
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: br,
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x22000000),
-                blurRadius: 10,
-                offset: Offset(0, 3),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: br,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
+        child: ClipRRect(
+          borderRadius: br,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                borderRadius: br,
+                color: Colors.black.withValues(
+                  alpha: active ? 0.24 : (_pressed ? 0.20 : 0.14),
+                ),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.white.withValues(
+                      alpha: active ? 0.24 : (_pressed ? 0.20 : 0.14),
+                    ),
+                    Colors.white.withValues(
+                      alpha: active ? 0.08 : (_pressed ? 0.05 : 0.02),
+                    ),
+                  ],
+                ),
+                border: Border.all(
                   color: Colors.white.withValues(
-                    alpha: active ? 0.22 : (_pressed ? 0.18 : 0.10),
+                    alpha: active ? 0.48 : (_pressed ? 0.38 : 0.26),
                   ),
-                  borderRadius: br,
+                  width: 1.0,
                 ),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  curve: Curves.easeOutCubic,
-                  padding: widget.padding,
-                  decoration: BoxDecoration(
-                    borderRadius: br,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Colors.white.withValues(
-                          alpha: active ? 0.34 : (_pressed ? 0.30 : 0.22),
-                        ),
-                        Colors.white.withValues(
-                          alpha: active ? 0.10 : (_pressed ? 0.08 : 0.04),
-                        ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(
+                      widget.icon,
+                      size: 14,
+                      color: Colors.white,
+                      shadows: const [
+                        Shadow(color: Color(0x55000000), blurRadius: 6),
                       ],
                     ),
-                    border: Border.all(
-                      color: Colors.white.withValues(
-                        alpha: active ? 0.52 : (_pressed ? 0.42 : 0.28),
-                      ),
-                      width: 1.0,
+                    const SizedBox(width: 5.5),
+                  ],
+                  Text(
+                    widget.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      letterSpacing: -0.15,
+                      decoration: TextDecoration.none,
+                      shadows: const [
+                        Shadow(color: Color(0x55000000), blurRadius: 6),
+                      ],
                     ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (widget.icon != null) ...[
-                        Icon(
-                          widget.icon,
-                          size: 14,
-                          color: Colors.white,
-                          shadows: const [
-                            Shadow(
-                              color: Color(0x45000000),
-                              blurRadius: 4,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 5.5),
-                      ],
-                      Text(
-                        widget.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight:
-                              active ? FontWeight.w800 : FontWeight.w600,
-                          letterSpacing: -0.15,
-                          decoration: TextDecoration.none,
-                          shadows: const [
-                            Shadow(
-                              color: Color(0x45000000),
-                              blurRadius: 4,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               ),
             ),
           ),

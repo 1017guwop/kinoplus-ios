@@ -93,7 +93,6 @@ public final class MEPlayerItem: Sendable {
     }
 
     lazy var dynamicInfo = DynamicInfo { [weak self] in
-        // metadata可能会实时变化。所以把它放在DynamicInfo里面
         toDictionary(self?.formatCtx?.pointee.metadata)
     } bytesRead: { [weak self] in
         self?.formatCtx?.pointee.pb?.pointee.bytes_read ?? 0
@@ -124,7 +123,6 @@ public final class MEPlayerItem: Sendable {
                     }
                 }
             }
-            // 找不到解码器
             if log.hasPrefix("parser not found for codec") {
                 KSLog(level: .error, log)
             }
@@ -189,7 +187,6 @@ public final class MEPlayerItem: Sendable {
         }
 
         if assetTrack.mediaType == .audio {
-            // Pokusíme se přepnout zvukovou stopu živě bez jakéhokoliv seeku či zastavení videa
             if let asyncAudio = audioTrack as? AsyncPlayerItemTrack<AudioFrame> {
                 let targetTime = currentPlaybackTime
                 var liveSwitched = false
@@ -229,7 +226,6 @@ public final class MEPlayerItem: Sendable {
                 }
             }
 
-            // Fallback pokud cílová stopa nebyla ve standby frontě (např. 5. stopa nebo překročený limit RAM)
             assetTracks.filter { $0.mediaType == .audio }.forEach {
                 $0.isEnabled = track === $0
             }
@@ -345,7 +341,6 @@ extension MEPlayerItem {
             avformat_close_input(&self.formatCtx)
             return
         }
-        // FIXME: hack, ffplay maybe should not use avio_feof() to test for the end
         formatCtx.pointee.pb?.pointee.eof_reached = 0
         let flags = formatCtx.pointee.iformat.pointee.flags
         maxFrameDuration = flags & AVFMT_TS_DISCONT == AVFMT_TS_DISCONT ? 10.0 : 3600.0
@@ -538,7 +533,6 @@ extension MEPlayerItem {
             videoAudioTracks.append(track)
             isAudioStalled = false
 
-            // Aktivujeme demux až pro 4 zvukové stopy (primární + 3 alternativy) pro nulové zpoždění při přepínání
             standbyLock.lock()
             standbyAudioTrackIDs.insert(first.trackID)
             standbyAudioPackets[first.trackID] = []
@@ -816,6 +810,10 @@ extension MEPlayerItem: MediaPlayback {
     }
 
     public func seek(time: TimeInterval, completion: @escaping ((Bool) -> Void)) {
+        isNetworkSuspended = false
+        if state != .closed, state != .failed {
+            timer.fireDate = Date.distantPast
+        }
         clearStandbyAudioBuffers()
         if state == .reading || state == .paused {
             seekTime = time
@@ -846,7 +844,6 @@ extension MEPlayerItem: CodecCapacityDelegate {
         if loadingState.isPlayable {
             isFirst = false
             isSeek = false
-            // Dávkový buffer: načte do RAM `maxBufferDuration` (60 s), uspí modem a probudí ho až pod 20 s
             let pauseThreshold = options.maxBufferDuration
             let resumeThreshold = min(20.0, options.maxBufferDuration * 0.5)
             if loadingState.loadedTime >= pauseThreshold {

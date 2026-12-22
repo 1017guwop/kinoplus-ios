@@ -76,9 +76,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // Čisté obnovení Impeller backdrop textury spodní lišty po návratu z pozadí
       LiquidGlassRefresh.scheduleRefresh(
-        delay: const Duration(milliseconds: 140),
+        delay: const Duration(milliseconds: 350),
       );
     }
   }
@@ -98,8 +97,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (prevLand != null &&
         (prevLand != isLandscape ||
             (prevWidth != null && (prevWidth - logicalSize.width).abs() > 2))) {
+      // Čekáme 480 ms, až iOS dokončí animaci rotace do finálních portrait rozměrů
       LiquidGlassRefresh.scheduleRefresh(
-        delay: const Duration(milliseconds: 220),
+        delay: const Duration(milliseconds: 480),
       );
     }
   }
@@ -131,7 +131,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     );
     if (mounted) {
       LiquidGlassRefresh.scheduleRefresh(
-        delay: const Duration(milliseconds: 160),
+        delay: const Duration(milliseconds: 480),
       );
     }
   }
@@ -322,6 +322,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               ),
             ),
 
+          // Lokální GlassScope pro spodní lištu: resetuje frame-time guard i Impeller
+          // backdrop texturu po návratu z přehrávače bez ztráty stavu záložek.
           Positioned(
             left: 16,
             right: 16,
@@ -331,68 +333,76 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               child: ValueListenableBuilder<int>(
                 valueListenable: LiquidGlassRefresh.epoch,
                 builder: (context, epoch, _) {
-                  return LiquidTabBar(
-                    key: ValueKey('liquid_tab_bar_$epoch'),
-                    tabCount: 4,
-                    selectedIndex: _tabIndex,
-                    onSelected: _switchTab,
+                  return GlassScope(
+                    key: ValueKey('tab_glass_scope_$epoch'),
                     style: GlassStyle.clear,
-                    shareBackdrop: false,
-                    rim: false,
-                    edge: false,
-                    shadows: const [
-                      BoxShadow(
-                        color: Color(0x45000000),
-                        blurRadius: 24,
-                        offset: Offset(0, 8),
-                      ),
-                    ],
-                    metrics: LiquidTabBarMetrics.stacked.copyWith(
-                      thickness: 62,
-                      tabExtent: double.infinity,
-                    ),
-                    lens: const LiquidTabBarLens(
-                      tint: Color(0x990A0A0E),
-                      specular: 0.0,
-                      magnification: 1.15,
-                      liftedExtent: 1.15,
-                    ),
-                    motion: LiquidTabBarMotion.standard,
-                    onTick: (_) => AppHaptics.light(),
-                    tabBuilder: (context, index, active) {
-                      final color =
-                          active ? Colors.white : const Color(0xFF9A9AA2);
-                      return AnimatedScale(
-                        scale: active ? 1.04 : 1.0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutBack,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              active ? _activeIcons[index] : _idleIcons[index],
-                              color: color,
-                              size: 22,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _tabLabels[index],
-                              maxLines: 1,
-                              softWrap: false,
-                              style: TextStyle(
-                                color: color,
-                                fontSize: 10.5,
-                                fontWeight:
-                                    active ? FontWeight.w600 : FontWeight.w500,
-                                letterSpacing: -0.2,
-                                decoration: TextDecoration.none,
-                              ),
-                            ),
-                          ],
+                    theme: GlassThemeData.dark(),
+                    child: LiquidTabBar(
+                      key: ValueKey('liquid_tab_bar_$epoch'),
+                      tabCount: 4,
+                      selectedIndex: _tabIndex,
+                      onSelected: _switchTab,
+                      style: GlassStyle.clear,
+                      shareBackdrop: false,
+                      rim: false,
+                      edge: false,
+                      shadows: const [
+                        BoxShadow(
+                          color: Color(0x45000000),
+                          blurRadius: 24,
+                          offset: Offset(0, 8),
                         ),
-                      );
-                    },
+                      ],
+                      metrics: LiquidTabBarMetrics.stacked.copyWith(
+                        thickness: 62,
+                        tabExtent: double.infinity,
+                      ),
+                      lens: const LiquidTabBarLens(
+                        tint: Color(0x4D0A0A0E),
+                        specular: 0.0,
+                        magnification: 1.15,
+                        liftedExtent: 1.15,
+                      ),
+                      motion: LiquidTabBarMotion.standard,
+                      onTick: (_) => AppHaptics.light(),
+                      tabBuilder: (context, index, active) {
+                        final color =
+                            active ? Colors.white : const Color(0xFF9A9AA2);
+                        return AnimatedScale(
+                          scale: active ? 1.04 : 1.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutBack,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                active
+                                    ? _activeIcons[index]
+                                    : _idleIcons[index],
+                                color: color,
+                                size: 22,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _tabLabels[index],
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  color: color,
+                                  fontSize: 10.5,
+                                  fontWeight: active
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  letterSpacing: -0.2,
+                                  decoration: TextDecoration.none,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   );
                 },
               ),

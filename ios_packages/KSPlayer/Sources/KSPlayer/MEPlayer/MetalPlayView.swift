@@ -39,18 +39,17 @@ public final class MetalPlayView: UIView, VideoOutput {
     /// Aktivuje vypalování titulků přímo do snímků AVSampleBufferDisplayLayer během aktivního PiP.
     public var isPipSubtitleEnabled: Bool = false
 
-    /// Ověří, zda má `AVSampleBufferDisplayLayer` platný `CMVideoFormatDescription` a je připraven pro PiP bez černé obrazovky.
+    /// Ověří, zda má `AVSampleBufferDisplayLayer` platný `CMVideoFormatDescription` a připravený snímek pro PiP.
     public var isReadyForPictureInPicture: Bool {
         guard !displayView.isHidden,
               formatDescription != nil,
-              displayLayer.status == .rendering,
-              displayLayer.isReadyForMoreMediaData else {
+              displayLayer.status != .failed else {
             return false
         }
-        return true
+        return displayLayer.status == .rendering || pixelBuffer?.cvPixelBuffer != nil
     }
 
-    /// Před startem PiP případně vyčistí chybný stav vrstvy a pokusí se znovu vložit poslední platný `CVPixelBuffer`.
+    /// Před startem PiP nebo při návratu z pozadí vyčistí chybný stav vrstvy a případně znovu vloží poslední `CVPixelBuffer`.
     public func prepareForPictureInPictureIfNeeded() {
         if #available(macOS 11.0, iOS 14, tvOS 14, *) {
             if displayLayer.requiresFlushToResumeDecoding || displayLayer.status == .failed {
@@ -59,7 +58,7 @@ public final class MetalPlayView: UIView, VideoOutput {
         } else if displayLayer.status == .failed {
             displayLayer.flush()
         }
-        if !isReadyForPictureInPicture,
+        if displayLayer.status != .rendering,
            let current = pixelBuffer?.cvPixelBuffer,
            let formatDescription,
            !displayView.isHidden
@@ -115,6 +114,8 @@ public final class MetalPlayView: UIView, VideoOutput {
         updateDisplayLinkRate()
         displayLink.add(to: .main, forMode: .common)
         #if canImport(UIKit)
+        // Sledujeme POUZE skutečný odchod na pozadí a návrat z pozadí (NE `didBecomeActive`,
+        // aby stažení a zavření iOS Oznamovacího centra nikdy neresetovalo ani neflushovalo vrstvu!).
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleDidEnterBackground),
@@ -125,12 +126,6 @@ public final class MetalPlayView: UIView, VideoOutput {
             self,
             selector: #selector(handleWillEnterForeground),
             name: UIApplication.willEnterForegroundNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleWillEnterForeground),
-            name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
         #endif
@@ -304,7 +299,6 @@ extension MetalPlayView {
             let par = pixelBuffer.size
             let sar = pixelBuffer.aspectRatio
             if var cvBuffer = pixelBuffer.cvPixelBuffer, options.isUseDisplayLayer() {
-                // Zero-Copy: bez aktivního PiP jde CVPixelBuffer přímo z VideoToolbox do AVSampleBufferDisplayLayer
                 if displayView.isHidden {
                     displayView.isHidden = false
                     metalView.isHidden = true
@@ -313,9 +307,13 @@ extension MetalPlayView {
                 if let dar = options.customizeDar(sar: sar, par: par) {
                     cvBuffer.aspectRatio = CGSize(width: dar.width, height: dar.height * par.width / par.height)
                 }
-                if isPipSubtitleEnabled {
+                // Zero-Copy: pro Dolby Vision (`isDovi`) nebo pokud není aktivní titulek
+                // posíláme originální CVPixelBuffer přímo do AVSampleBufferDisplayLayer bez CIContext zásahu.
+                if isPipSubtitleEnabled, !isDovi {
                     let subtitleText = pipSubtitleProvider?(cmtime) ?? ""
-                    if let composited = subtitleCompositor.composite(text: subtitleText, onto: cvBuffer) {
+                    if !subtitleText.isEmpty,
+                       let composited = subtitleCompositor.composite(text: subtitleText, onto: cvBuffer)
+                    {
                         cvBuffer = composited
                     }
                 }
@@ -409,7 +407,7 @@ private final class PipSubtitleCompositor {
         switch srcFormat {
         case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
              kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
-            targetFormat = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            targetFormat = srcFormat
             is10Bit = true
         case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
              kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
@@ -429,8 +427,6 @@ private final class PipSubtitleCompositor {
             return nil
         }
 
-        CVBufferPropagateAttachments(sourceBuffer, dstBuffer)
-
         var baseImage = CIImage(cvPixelBuffer: sourceBuffer)
         if targetWidth != srcWidth || targetHeight != srcHeight {
             baseImage = baseImage.transformed(
@@ -439,7 +435,6 @@ private final class PipSubtitleCompositor {
                     y: CGFloat(targetHeight) / CGFloat(srcHeight)
                 )
             )
-            CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCleanApertureKey)
         }
 
         let outputImage: CIImage
@@ -449,8 +444,12 @@ private final class PipSubtitleCompositor {
             outputImage = baseImage
         }
 
-        let targetColorSpace = sourceBuffer.colorspace
-            ?? KSOptions.colorSpace(ycbcrMatrix: sourceBuffer.yCbCrMatrix, transferFunction: sourceBuffer.transferFunction)
+        // Zachováme přesný HDR10 PQ / HLG barevný prostor (`itur_2100_PQ` / `itur_2100_HLG`)
+        let targetColorSpace = KSOptions.colorSpace(
+            ycbcrMatrix: sourceBuffer.yCbCrMatrix,
+            transferFunction: sourceBuffer.transferFunction
+        )
+            ?? sourceBuffer.colorspace
             ?? CGColorSpace(name: is10Bit ? CGColorSpace.itur_2020 : CGColorSpace.itur_709)
             ?? CGColorSpaceCreateDeviceRGB()
 
@@ -462,10 +461,10 @@ private final class PipSubtitleCompositor {
             colorSpace: targetColorSpace
         )
 
+        CVBufferPropagateAttachments(sourceBuffer, dstBuffer)
         if CVBufferGetAttachment(sourceBuffer, kCVImageBufferCGColorSpaceKey, nil) == nil {
             CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCGColorSpaceKey)
         }
-        CVBufferPropagateAttachments(sourceBuffer, dstBuffer)
         if targetWidth != srcWidth || targetHeight != srcHeight {
             CVBufferRemoveAttachment(dstBuffer, kCVImageBufferCleanApertureKey)
         }
@@ -670,7 +669,6 @@ class AVSampleBufferDisplayView: UIView {
             if let attachmentsArray = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary], let dic = attachmentsArray.first {
                 dic[kCMSampleAttachmentKey_DisplayImmediately] = true
             }
-            // Flush vždy PŘED pokusem o enqueue, aby první snímek po návratu z pozadí nezůstal zahozený
             if #available(macOS 11.0, iOS 14, tvOS 14, *) {
                 if displayLayer.requiresFlushToResumeDecoding {
                     KSLog("[video] AVSampleBufferDisplayLayer requiresFlushToResumeDecoding so flush")

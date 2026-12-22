@@ -216,7 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   final Completer<void> _platformViewCompleter = Completer<void>();
 
-  // Centrální AnimationController (200 ms, easeOutCubic) pro celý HUD najednou
+  // Centrální AnimationController (200 ms, easeOutCubic) pro plynulý FadeTransition HUD
   late final AnimationController _hudAnimCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 200),
@@ -244,6 +244,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _seekDebounceTimer;
   Timer? _seekIndicatorHideTimer;
   Timer? _sleepTimer;
+  Timer? _singleTapTimer;
+  Timer? _tapBurstResetTimer;
+  Timer? _homeIndicatorTimer;
 
   final ValueNotifier<Duration> _positionNotifier =
       ValueNotifier(Duration.zero);
@@ -259,6 +262,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _isLocked = false;
   bool _isPlaying = true;
   bool _isBuffering = true;
+  DateTime _lastPlayToggleAt = DateTime.fromMillisecondsSinceEpoch(0);
   Duration _duration = Duration.zero;
   KsTracks _tracks = const KsTracks();
   KsAudioTrack _activeAudio = KsAudioTrack.auto();
@@ -268,7 +272,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   _ActivePopover _activePopover = _ActivePopover.none;
   int _settingsTab = 0;
 
-  // Vyhledávání na Titulky.com (inline popover)
   late final TextEditingController _titulkyCtrl = TextEditingController();
   bool _titulkySearching = false;
   String? _titulkyErr;
@@ -288,7 +291,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   // Systémový jas (0.0..1.0) a kombinovaná hlasitost (0..100 systém, 100..200 Audio Boost)
   double _systemBrightness = 0.7;
   double _systemVolume = 0.7;
-  double _volumeGainPct = 100.0; // KSPlayer gain (100 = normal, 100..200 = boost)
+  double _volumeGainPct = 100.0;
   double _volumeGainBeforeMute = 100.0;
   bool _isAudioMuted = false;
 
@@ -311,9 +314,18 @@ class _PlayerScreenState extends State<PlayerScreen>
   double _dragStartBrightness = 0.7;
   double _dragStartCombinedVolume = 70.0;
 
-  // Sčítání sekund při opakovaném dvojkliku s 450 ms debounce
-  Offset? _lastDoubleTapPos;
-  bool _doubleTapRejected = false;
+  // Sledování syrových dotyků přes Listener (před 18px touch slopem)
+  final Map<int, Offset> _downPositions = {};
+  final Map<int, DateTime> _downTimes = {};
+  int _maxPointersInGesture = 0;
+  Offset? _rawFirstPointerDownPos;
+  bool _longPressFired = false;
+  bool _didDragInGesture = false;
+  DateTime? _lastTapUpTime;
+  Offset? _lastTapUpPos;
+  int _seekBurstSide = 0; // -1 levá třetina, 1 pravá třetina, 0 mimo sérii
+
+  // Akumulace sekund při sčítacím klepání s 450ms debounce
   int _pendingSeekDeltaSec = 0;
   Duration? _seekDebounceBasePos;
 
@@ -329,7 +341,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     Color(0xFF7DD3FC),
   ];
 
-  // Parametry gest (Outplayer ergonomika & palm rejection)
+  // Parametry gest & Palm Rejection
   static const double _topIgnorePx = 45.0;
   static const double _bottomPalmIgnorePx = 24.0;
   static const double _cornerRejectPx = 36.0;
@@ -346,9 +358,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     unawaited(WakelockPlus.enable());
 
     if (Platform.isIOS) {
-      unawaited(_mediaChannel
-          .invokeMethod<bool>('setHomeIndicatorHidden', {'hidden': true})
-          .catchError((_) => false));
+      _applyHomeIndicatorHidden();
+      _homeIndicatorTimer = Timer(const Duration(milliseconds: 380), () {
+        if (!_disposed && mounted) _applyHomeIndicatorHidden();
+      });
       unawaited(_mediaChannel
           .invokeMethod<bool>('attachVolumeOverlay')
           .catchError((_) => false));
@@ -393,9 +406,19 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (Platform.isIOS && !_disposed) {
+      _homeIndicatorTimer?.cancel();
+      _homeIndicatorTimer = Timer(const Duration(milliseconds: 220), () {
+        if (!_disposed && mounted) _applyHomeIndicatorHidden();
+      });
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // DŮLEŽITÉ: `inactive` (např. stažení Oznamovacího / Ovládacího centra iOS)
-    // nesmí přehrávač ani pozastavit, ani resetovat, ani vypnout síťový buffer!
+    // `inactive` (Oznamovací / Ovládací centrum) nesmí přehrávač pozastavit ani flushnout
     if (state == AppLifecycleState.inactive) {
       return;
     }
@@ -408,14 +431,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           _pipSupported &&
           _isPlaying &&
           mounted) {
-        setState(() {
-          _activePopover = _ActivePopover.none;
-        });
+        setState(() => _activePopover = _ActivePopover.none);
         _setHudVisible(false, resetTimer: false);
         _syncNativePipState();
         return;
       }
-      // Bez aktivního PiP na pozadí bezpečně uspíme síťový buffering
       _saveLocalProgress();
       unawaited(_ksChannel
           .invokeMethod<bool>('suspendBuffering')
@@ -424,11 +444,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
 
     if (state == AppLifecycleState.resumed) {
+      if (Platform.isIOS) _applyHomeIndicatorHidden();
       unawaited(_syncSystemLevels());
       unawaited(_ksChannel
           .invokeMethod<bool>('resumeFromForeground')
           .catchError((_) => false));
     }
+  }
+
+  void _applyHomeIndicatorHidden() {
+    if (!Platform.isIOS) return;
+    unawaited(_mediaChannel
+        .invokeMethod<bool>('setHomeIndicatorHidden', {'hidden': true})
+        .catchError((_) => false));
   }
 
   Future<void> _syncSystemLevels() async {
@@ -482,6 +510,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (resetTimer) _resetHudTimer();
     } else {
       _hudAnimCtrl.reverse();
+      if (Platform.isIOS) _applyHomeIndicatorHidden();
     }
   }
 
@@ -577,7 +606,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     final args = call.arguments as Map?;
     switch (call.method) {
       case 'onPlaybackState':
-        final nextPlaying = (args?['isPlaying'] as bool?) ?? _isPlaying;
+        // Echo guard 420 ms brání zpožděným willSet callbackům z KSPlayerLayer přepsat stav po kliknutí
+        final inToggleEchoWindow = DateTime.now().difference(_lastPlayToggleAt) <
+            const Duration(milliseconds: 420);
+        final rawNextPlaying = (args?['isPlaying'] as bool?) ?? _isPlaying;
+        final nextPlaying = inToggleEchoWindow ? _isPlaying : rawNextPlaying;
         final nextBuffering = (args?['isBuffering'] as bool?) ?? _isBuffering;
         final wasPlaying = _isPlaying;
         if (nextPlaying != _isPlaying || nextBuffering != _isBuffering) {
@@ -610,7 +643,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         break;
 
       case 'onPosition':
-        // Čistý ValueNotifier update (max 4×/s ze Swiftu) bez setState celé obrazovky
         final pos = Duration(
           milliseconds: (args?['positionMs'] as num?)?.toInt() ?? 0,
         );
@@ -828,6 +860,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     switch (call.method) {
       case 'onPipTogglePlay':
         final wantPlay = (call.arguments as Map?)?['playing'] as bool?;
+        _lastPlayToggleAt = DateTime.now();
         if (wantPlay == true) {
           setState(() => _isPlaying = true);
           await _play();
@@ -867,7 +900,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
         break;
       case 'onPipStopped':
-        // Uživatel klepl na křížek (✕) v PiP okně → video je v nativu čistě pozastaveno
         _pipWatchdogTimer?.cancel();
         _pipWatchdogTimer = null;
         _startingSystemPip = false;
@@ -881,6 +913,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           _sendTraktScrobble('stop');
         }
         if (mounted) {
+          _lastPlayToggleAt = DateTime.now();
           setState(() {
             _isSystemPipActive = false;
             _isPlaying = false;
@@ -909,10 +942,12 @@ class _PlayerScreenState extends State<PlayerScreen>
               ? Duration(seconds: widget.ctx.duration)
               : null),
       onPlay: () async {
+        _lastPlayToggleAt = DateTime.now();
         if (mounted) setState(() => _isPlaying = true);
         await _play();
       },
       onPause: () async {
+        _lastPlayToggleAt = DateTime.now();
         if (mounted) setState(() => _isPlaying = false);
         await _pause();
       },
@@ -938,6 +973,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _togglePlayPause({bool showToast = false}) async {
     AppHaptics.light();
+    _lastPlayToggleAt = DateTime.now();
     final nextPlaying = !_isPlaying;
     setState(() => _isPlaying = nextPlaying);
     if (showToast) {
@@ -1378,8 +1414,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     return d;
   }
 
-  void _showOutplayerSeekIndicator(int deltaSec, Duration target,
-      {bool autoHide = false}) {
+  void _showOutplayerSeekIndicator(
+    int deltaSec,
+    Duration target, {
+    bool autoHide = false,
+  }) {
     _seekIndicatorHideTimer?.cancel();
     _seekIndicatorDeltaNotifier.value = deltaSec;
     _seekIndicatorTargetNotifier.value = target;
@@ -1393,17 +1432,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// Okamžitý skok pro tlačítka HUD (‹10 / 10›) a dálkové ovládání
   void _seekImmediateRelative(int seconds) {
     AppHaptics.light();
-    final target = _clampDuration(_positionNotifier.value + Duration(seconds: seconds));
+    final target =
+        _clampDuration(_positionNotifier.value + Duration(seconds: seconds));
     _showOutplayerSeekIndicator(seconds, target, autoHide: true);
     unawaited(_seekTo(target));
     _syncNativePipState();
     if (_showControls) _resetHudTimer();
   }
 
-  /// Akumulační dvojklik (±5 s -> ±10 s -> ±15 s...) s debounce 450 ms
+  /// Plynulé sčítání sekund (±5 s -> ±10 s -> ±15 s -> ±20 s...) s 450ms debounce
   void _queueAccumulatingSeek(int stepSec) {
     AppHaptics.light();
     _seekDebounceBasePos ??= _positionNotifier.value;
@@ -1429,26 +1468,132 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
   }
 
-  void _handleDoubleTap() {
-    if (_isLocked || _activePopover != _ActivePopover.none || _doubleTapRejected) {
+  // Syrové zpracování tapů / dvojkliků / 3.+ klepnutí přes Listener (bez konfliktu v Gesture Arena)
+  void _handlePointerDown(PointerDownEvent e) {
+    _downPositions[e.pointer] = e.localPosition;
+    _downTimes[e.pointer] = DateTime.now();
+    if (_downPositions.length > _maxPointersInGesture) {
+      _maxPointersInGesture = _downPositions.length;
+    }
+    if (_downPositions.length == 1) {
+      _rawFirstPointerDownPos = e.localPosition;
+      _longPressFired = false;
+      _didDragInGesture = false;
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent e) {
+    final downPos = _downPositions[e.pointer];
+    if (downPos != null && (e.localPosition - downPos).distance > 14.0) {
+      _didDragInGesture = true;
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent e) {
+    final downPos = _downPositions.remove(e.pointer);
+    final downTime = _downTimes.remove(e.pointer);
+    final wasSingleFinger = _maxPointersInGesture == 1;
+    if (_downPositions.isEmpty) {
+      _maxPointersInGesture = 0;
+    }
+
+    if (!wasSingleFinger ||
+        _longPressFired ||
+        _didDragInGesture ||
+        _dragAxis != _DragAxis.none ||
+        _activePopover != _ActivePopover.none ||
+        downPos == null ||
+        downTime == null) {
       return;
     }
-    final pos = _lastDoubleTapPos;
-    final w = MediaQuery.of(context).size.width;
-    if (pos == null || w <= 0) return;
-    if (pos.dx < w / 3.0) {
-      _queueAccumulatingSeek(-5);
-    } else if (pos.dx > (w * 2.0) / 3.0) {
-      _queueAccumulatingSeek(5);
-    } else {
-      unawaited(_togglePlayPause(showToast: true));
+
+    final dist = (e.localPosition - downPos).distance;
+    final elapsedMs = DateTime.now().difference(downTime).inMilliseconds;
+    if (dist > 16.0 || elapsedMs > 280) return;
+
+    final size = MediaQuery.of(context).size;
+    if (_isBottomOrCornerRejected(downPos, size)) return;
+
+    if (_isLocked) {
+      _setHudVisible(!_showControls);
+      return;
+    }
+
+    if (downPos.dy <= _topIgnorePx) return;
+
+    final pos = e.localPosition;
+    final w = size.width;
+    if (w <= 0) return;
+    final zone = pos.dx < w / 3.0 ? -1 : (pos.dx > (w * 2.0) / 3.0 ? 1 : 0);
+
+    // 1. Pokračující série klepnutí na stejnou stranu (3., 4., 5. klepnutí = okamžité přičtení +5 s / -5 s)
+    if (_seekBurstSide != 0 &&
+        _seekBurstSide == zone &&
+        (_tapBurstResetTimer?.isActive ?? false)) {
+      _singleTapTimer?.cancel();
+      _tapBurstResetTimer?.cancel();
+      _tapBurstResetTimer = Timer(const Duration(milliseconds: 450), () {
+        _seekBurstSide = 0;
+      });
+      _queueAccumulatingSeek(_seekBurstSide * 5);
+      return;
+    }
+
+    // 2. Druhé klepnutí (dvojklik) do 270 ms od prvního
+    final prevTime = _lastTapUpTime;
+    final prevPos = _lastTapUpPos;
+    if (prevTime != null &&
+        prevPos != null &&
+        DateTime.now().difference(prevTime).inMilliseconds <= 270) {
+      final prevZone = prevPos.dx < w / 3.0
+          ? -1
+          : (prevPos.dx > (w * 2.0) / 3.0 ? 1 : 0);
+      if (zone == prevZone && (pos - prevPos).distance < 110.0) {
+        _singleTapTimer?.cancel();
+        _lastTapUpTime = null;
+        _lastTapUpPos = null;
+        if (zone == -1 || zone == 1) {
+          _seekBurstSide = zone;
+          _tapBurstResetTimer?.cancel();
+          _tapBurstResetTimer = Timer(const Duration(milliseconds: 450), () {
+            _seekBurstSide = 0;
+          });
+          _queueAccumulatingSeek(zone * 5);
+        } else {
+          _seekBurstSide = 0;
+          unawaited(_togglePlayPause(showToast: true));
+        }
+        return;
+      }
+    }
+
+    // 3. První klepnutí -> počká 250 ms na případný dvojklik, jinak přepne HUD
+    _seekBurstSide = 0;
+    _lastTapUpTime = DateTime.now();
+    _lastTapUpPos = pos;
+    _singleTapTimer?.cancel();
+    _singleTapTimer = Timer(const Duration(milliseconds: 250), () {
+      _lastTapUpTime = null;
+      _lastTapUpPos = null;
+      if (mounted && _dragAxis == _DragAxis.none) {
+        _toggleControlsImmediate();
+      }
+    });
+  }
+
+  void _handlePointerCancel(PointerCancelEvent e) {
+    _downPositions.remove(e.pointer);
+    _downTimes.remove(e.pointer);
+    if (_downPositions.isEmpty) {
+      _maxPointersInGesture = 0;
     }
   }
 
   void _onScaleStart(ScaleStartDetails details) {
     if (_isLocked || _activePopover != _ActivePopover.none) return;
     final size = MediaQuery.of(context).size;
-    _dragStartFocal = details.localFocalPoint;
+    // Kritické: kontrola okrajů používá syrové souřadnice z onPointerDown (před 18px touch slopem!)
+    _dragStartFocal = _rawFirstPointerDownPos ?? details.localFocalPoint;
     _dragRejectedByEdge =
         _isTopOrBottomOrCornerRejected(_dragStartFocal, size) &&
             details.pointerCount < 2;
@@ -1470,6 +1615,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     if ((details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) &&
         _appState.settings.enablePinchToZoom) {
+      _singleTapTimer?.cancel();
       final nextScale =
           (_pinchStartScale * details.scale).clamp(0.50, 1.40).toDouble();
       setState(() {
@@ -1488,6 +1634,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_dragAxis == _DragAxis.none) {
       if (_dragAccumDx.abs() > _horizontalDeadzonePx &&
           _dragAccumDx.abs() > _dragAccumDy.abs()) {
+        _singleTapTimer?.cancel();
         _scrubTargetNotifier.value = _dragStartPos;
         setState(() => _dragAxis = _DragAxis.horizontal);
       } else if (_dragAccumDy.abs() > 12.0 &&
@@ -1495,11 +1642,12 @@ class _PlayerScreenState extends State<PlayerScreen>
         final leftEdgeLimit = size.width * _sideZoneFraction;
         final rightEdgeStart = size.width * (1.0 - _sideZoneFraction);
         if (_dragStartFocal.dx <= leftEdgeLimit) {
+          _singleTapTimer?.cancel();
           setState(() => _dragAxis = _DragAxis.verticalLeft);
         } else if (_dragStartFocal.dx >= rightEdgeStart) {
+          _singleTapTimer?.cancel();
           setState(() => _dragAxis = _DragAxis.verticalRight);
         } else {
-          // Středních 64 % šířky ignoruje vertikální tah (bez náhodné změny jasu/hlasitosti)
           return;
         }
       } else {
@@ -1520,8 +1668,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         autoHide: false,
       );
     } else if (_dragAxis == _DragAxis.verticalLeft) {
-      // Snížená citlivost: celý rozsah přes 90 % výšky displeje
-      final delta = -(_dragAccumDy / (size.height.clamp(240.0, 1400.0) * 0.90));
+      final delta =
+          -(_dragAccumDy / (size.height.clamp(240.0, 1400.0) * 0.90));
       final nextB = (_dragStartBrightness + delta).clamp(0.0, 1.0);
       setState(() => _systemBrightness = nextB);
       unawaited(_setSystemBrightness(nextB));
@@ -2654,6 +2802,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     _seekIndicatorHideTimer?.cancel();
     _sleepTimer?.cancel();
     _pipWatchdogTimer?.cancel();
+    _singleTapTimer?.cancel();
+    _tapBurstResetTimer?.cancel();
+    _homeIndicatorTimer?.cancel();
     _hudAnimCtrl.dispose();
     _titulkyCtrl.dispose();
     _positionNotifier.dispose();
@@ -2686,9 +2837,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     StorageService.applyPreferredOrientation();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    // Čisté obnovení Liquid Glass efektu spodní navigace po návratu z přehrávače
+    // Čisté obnovení spodní navigace až po dokončení iOS rotace i pop animace (~480 ms)
     LiquidGlassRefresh.scheduleRefresh(
-      delay: const Duration(milliseconds: 220),
+      delay: const Duration(milliseconds: 480),
     );
     super.dispose();
   }
@@ -2748,54 +2899,45 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 3. Dotyková vrstva s Palm Rejection a ochranou horních 45 px (Notification Center)
+          // 3. Syrový Listener (okrajová detekce před 18px touch slopem + plynulé 2./3./4.+ klepnutí + středový dvojklik)
+          //    + GestureDetector pouze pro LongPress a Scale/Drag bez soupeření v Gesture Areně
           Positioned.fill(
-            child: GestureDetector(
+            child: Listener(
               behavior: HitTestBehavior.opaque,
-              onTapUp: (d) {
-                if (_isBottomOrCornerRejected(
-                  d.localPosition,
-                  MediaQuery.of(context).size,
-                )) {
-                  return;
-                }
-                if (_isLocked) {
-                  _setHudVisible(!_showControls);
-                } else {
-                  _toggleControlsImmediate();
-                }
-              },
-              onDoubleTapDown: (d) {
-                final size = MediaQuery.of(context).size;
-                _lastDoubleTapPos = d.localPosition;
-                _doubleTapRejected =
-                    _isTopOrBottomOrCornerRejected(d.localPosition, size);
-              },
-              onDoubleTap: _handleDoubleTap,
-              onLongPressStart: (d) async {
-                final size = MediaQuery.of(context).size;
-                if (_isLocked ||
-                    _activePopover != _ActivePopover.none ||
-                    _isTopOrBottomOrCornerRejected(d.localPosition, size)) {
-                  return;
-                }
-                AppHaptics.medium();
-                setState(() => _isSpeedBoostActive = true);
-                await _setNativeRate(2.0);
-              },
-              onLongPressEnd: (_) async {
-                if (!_isSpeedBoostActive) return;
-                setState(() => _isSpeedBoostActive = false);
-                await _setNativeRate(_playbackSpeed);
-              },
-              onScaleStart: _onScaleStart,
-              onScaleUpdate: _onScaleUpdate,
-              onScaleEnd: _onScaleEnd,
-              child: const SizedBox.expand(),
+              onPointerDown: _handlePointerDown,
+              onPointerMove: _handlePointerMove,
+              onPointerUp: _handlePointerUp,
+              onPointerCancel: _handlePointerCancel,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onLongPressStart: (d) async {
+                  final size = MediaQuery.of(context).size;
+                  final rawDown = _rawFirstPointerDownPos ?? d.localPosition;
+                  if (_isLocked ||
+                      _activePopover != _ActivePopover.none ||
+                      _isTopOrBottomOrCornerRejected(rawDown, size)) {
+                    return;
+                  }
+                  _longPressFired = true;
+                  _singleTapTimer?.cancel();
+                  AppHaptics.medium();
+                  setState(() => _isSpeedBoostActive = true);
+                  await _setNativeRate(2.0);
+                },
+                onLongPressEnd: (_) async {
+                  if (!_isSpeedBoostActive) return;
+                  setState(() => _isSpeedBoostActive = false);
+                  await _setNativeRate(_playbackSpeed);
+                },
+                onScaleStart: _onScaleStart,
+                onScaleUpdate: _onScaleUpdate,
+                onScaleEnd: _onScaleEnd,
+                child: const SizedBox.expand(),
+              ),
             ),
           ),
 
-          // 4. Podmíněný indikátor načítání (žádný skrytý 120Hz spinner přes Opacity 0)
+          // 4. Podmíněný indikátor načítání (bez neviditelné 120Hz animace)
           if (_isBuffering && _dragAxis != _DragAxis.horizontal)
             const Center(
               child: IgnorePointer(
@@ -3016,13 +3158,13 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 8. Centrální HUD (200 ms FadeTransition) — při skrytí úplně odebrán ze stromu (`Visibility maintainState: false`),
-          //    aby GPU nepočítalo žádný BackdropFilter blur během sledování filmu.
+          // 8. Centrální HUD (200 ms FadeTransition + kompletní odebrání ze stromu při skrytí)
           AnimatedBuilder(
             animation: _hudFade,
             builder: (context, _) {
-              final hudMounted =
-                  _hudFade.value > 0.0 && !_isLocked && _dragAxis == _DragAxis.none;
+              final hudMounted = _hudFade.value > 0.0 &&
+                  !_isLocked &&
+                  _dragAxis == _DragAxis.none;
               return Visibility(
                 visible: hudMounted,
                 maintainState: false,
@@ -3031,7 +3173,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Jemná horní/spodní viněta pro čitelnost tlačítek
                       IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
@@ -3180,7 +3321,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           ),
                         ),
 
-                      // Spodní lišta s drag-only časovou osou (žádné náhodné klepnutí na osu)
+                      // Spodní lišta s relativní drag-only časovou osou
                       Positioned(
                         bottom: 0,
                         left: 0,
@@ -3367,7 +3508,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             },
           ),
 
-          // 9. Popovery uvnitř téhož Stacku
+          // 9. Popovery
           _buildActivePopoverLayer(context),
 
           // 10. Tlačítko další epizody
@@ -3452,8 +3593,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 }
 
-/// Vlastní posuvník časové osy reagující VÝHRADNĚ na vědomé horizontální tažení prstem
-/// (`onHorizontalDragStart/Update/End`). Jednorázové klepnutí na lištu je zcela ignorováno.
+/// Posuvník časové osy reagující VÝHRADNĚ na horizontální tažení prstem:
+/// - Klepnutí kamkoliv na lištu je ignorováno.
+/// - Tah přímo od jezdce sleduje prst 1:1.
+/// - Tah mimo jezdec plynule posouvá relativně od aktuálního času bez náhodného skoku!
 class _DragOnlyScrubBar extends StatefulWidget {
   final double progress;
   final double buffered;
@@ -3478,6 +3621,8 @@ class _DragOnlyScrubBar extends StatefulWidget {
 class _DragOnlyScrubBarState extends State<_DragOnlyScrubBar> {
   bool _dragging = false;
   double _dragRatio = 0.0;
+  double _dragStartRatio = 0.0;
+  double _dragStartDx = 0.0;
 
   double _ratioFromDx(double dx, double width) {
     if (width <= 0) return 0.0;
@@ -3486,30 +3631,39 @@ class _DragOnlyScrubBarState extends State<_DragOnlyScrubBar> {
 
   @override
   Widget build(BuildContext context) {
-    final activeRatio = (_dragging ? _dragRatio : widget.progress).clamp(0.0, 1.0);
+    final activeRatio =
+        (_dragging ? _dragRatio : widget.progress).clamp(0.0, 1.0);
     final bufferedRatio = widget.buffered.clamp(activeRatio, 1.0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final thumbRadius = _dragging ? 8.5 : 6.5;
-        final usableWidth = (width - thumbRadius * 2).clamp(1.0, double.infinity);
+        final usableWidth =
+            (width - thumbRadius * 2).clamp(1.0, double.infinity);
         final thumbLeft = activeRatio * usableWidth;
+        final thumbCenterX = thumbLeft + thumbRadius;
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragStart: (details) {
-            final startRatio = _ratioFromDx(details.localPosition.dx, width);
+            final dx = details.localPosition.dx;
+            final nearThumb = (dx - thumbCenterX).abs() <= 28.0;
+            final startRatio =
+                nearThumb ? _ratioFromDx(dx, width) : widget.progress;
             setState(() {
               _dragging = true;
+              _dragStartDx = dx;
+              _dragStartRatio = startRatio;
               _dragRatio = startRatio;
             });
             widget.onDragStart();
             widget.onDragUpdate(startRatio);
           },
           onHorizontalDragUpdate: (details) {
-            if (!_dragging) return;
-            final nextRatio = _ratioFromDx(details.localPosition.dx, width);
+            if (!_dragging || width <= 0) return;
+            final deltaRatio = (details.localPosition.dx - _dragStartDx) / width;
+            final nextRatio = (_dragStartRatio + deltaRatio).clamp(0.0, 1.0);
             setState(() => _dragRatio = nextRatio);
             widget.onDragUpdate(nextRatio);
           },
@@ -3530,7 +3684,6 @@ class _DragOnlyScrubBarState extends State<_DragOnlyScrubBar> {
             child: Stack(
               alignment: Alignment.centerLeft,
               children: [
-                // Pozadí lišty
                 Container(
                   height: _dragging ? 5.0 : 3.8,
                   width: double.infinity,
@@ -3539,7 +3692,6 @@ class _DragOnlyScrubBarState extends State<_DragOnlyScrubBar> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                // Načtený buffer (RAM)
                 FractionallySizedBox(
                   widthFactor: bufferedRatio,
                   child: Container(
@@ -3550,7 +3702,6 @@ class _DragOnlyScrubBarState extends State<_DragOnlyScrubBar> {
                     ),
                   ),
                 ),
-                // Přehraná část
                 FractionallySizedBox(
                   widthFactor: activeRatio,
                   child: Container(
@@ -3561,7 +3712,6 @@ class _DragOnlyScrubBarState extends State<_DragOnlyScrubBar> {
                     ),
                   ),
                 ),
-                // Jezdec
                 Positioned(
                   left: thumbLeft,
                   child: AnimatedContainer(

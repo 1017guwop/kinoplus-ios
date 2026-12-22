@@ -32,7 +32,6 @@ class VideoToolboxDecode: DecodeProtocol {
 
     func decodeFrame(from packet: Packet, completionHandler: @escaping (Result<MEFrame, Error>) -> Void) {
         if needReconfig {
-            // Obnova VTDecompressionSession po návratu z pozadí bez zbytečného pádu do SW dekódování
             if let newSession = DecompressionSession(assetTrack: session.assetTrack, options: options) {
                 session = newSession
                 doFlushCodec()
@@ -65,7 +64,7 @@ class VideoToolboxDecode: DecodeProtocol {
             var flagOut = VTDecodeInfoFlags.frameDropped
             let timestamp = packet.timestamp
             let packetFlags = corePacket.flags
-            let duration = packet.duration
+            let duration = corePacket.duration
             let size = corePacket.size
             let status = VTDecompressionSessionDecodeFrame(session.decompressionSession, sampleBuffer: sampleBuffer, flags: flags, infoFlagsOut: &flagOut) { [weak self] status, infoFlags, imageBuffer, _, _ in
                 _ = packet
