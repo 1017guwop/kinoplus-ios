@@ -24,23 +24,23 @@ class HeroBillboard extends StatefulWidget {
 }
 
 class _HeroBillboardState extends State<HeroBillboard> {
+  static const Color _darkText = Color(0xFF0A0A0C);
+
   late final PageController _pageCtrl = PageController(viewportFraction: 1.0);
   int _activeIndex = 0;
-  double _pageOffset = 0.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _pageCtrl.addListener(() {
-      if (!mounted) return;
-      setState(() => _pageOffset = _pageCtrl.page ?? 0.0);
-    });
-  }
 
   @override
   void dispose() {
     _pageCtrl.dispose();
     super.dispose();
+  }
+
+  double _deltaForIndex(int idx) {
+    if (!_pageCtrl.hasClients || !_pageCtrl.position.haveDimensions) {
+      return 0.0;
+    }
+    final page = _pageCtrl.page ?? _activeIndex.toDouble();
+    return (idx - page).clamp(-1.0, 1.0).toDouble();
   }
 
   @override
@@ -66,13 +66,13 @@ class _HeroBillboardState extends State<HeroBillboard> {
                 itemCount: widget.items.length,
                 onPageChanged: (idx) {
                   AppHaptics.selection();
-                  setState(() => _activeIndex = idx);
+                  if (_activeIndex != idx && mounted) {
+                    setState(() => _activeIndex = idx);
+                  }
                 },
                 itemBuilder: (context, idx) {
                   final item = widget.items[idx];
                   final heroTag = 'hero_${idx}_${item.uniqueKey}';
-                  final delta =
-                      (idx - _pageOffset).clamp(-1.0, 1.0).toDouble();
                   final inWl = appState.isInWatchlist(item.mediaType, item.id);
                   final imgUrl = isLandscape
                       ? item.bestBackdrop
@@ -89,10 +89,15 @@ class _HeroBillboardState extends State<HeroBillboard> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
+                        // Parallax animace řízená pouze přes AnimatedBuilder (žádné 120Hz setState!)
                         Positioned.fill(
                           child: ClipRect(
-                            child: Transform.translate(
-                              offset: Offset(delta * 20.0, 0),
+                            child: AnimatedBuilder(
+                              animation: _pageCtrl,
+                              builder: (_, child) => Transform.translate(
+                                offset: Offset(_deltaForIndex(idx) * 20.0, 0),
+                                child: child,
+                              ),
                               child: Transform.scale(
                                 scale: 1.04,
                                 alignment: Alignment.center,
@@ -107,21 +112,27 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                                 ? Alignment.center
                                                 : Alignment.topCenter,
                                             memCacheWidth:
-                                                isLandscape ? 1100 : 780,
+                                                isLandscape ? 1080 : 900,
+                                            maxWidthDiskCache: 1080,
+                                            filterQuality: FilterQuality.low,
                                             fadeInDuration: const Duration(
-                                              milliseconds: 240,
+                                              milliseconds: 220,
                                             ),
                                             errorWidget: (_, __, ___) =>
                                                 Image.asset(
                                               'assets/fanart.jpg',
                                               fit: BoxFit.cover,
                                               alignment: Alignment.center,
+                                              cacheWidth: 1080,
+                                              filterQuality: FilterQuality.low,
                                             ),
                                           )
                                         : Image.asset(
                                             'assets/fanart.jpg',
                                             fit: BoxFit.cover,
                                             alignment: Alignment.center,
+                                            cacheWidth: 1080,
+                                            filterQuality: FilterQuality.low,
                                           ),
                                   ),
                                 ),
@@ -129,7 +140,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                             ),
                           ),
                         ),
-                        // Plynulý horní a spodní fade přechod do čistě černé (#000000) ve stylu Oneplay
+                        // Plynulý horní a spodní fade přechod do čistě černé
                         Positioned.fill(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -137,11 +148,11 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  Colors.black.withValues(alpha: 0.72),
-                                  Colors.black.withValues(alpha: 0.32),
+                                  Colors.black.withValues(alpha: 0.70),
+                                  Colors.black.withValues(alpha: 0.28),
                                   Colors.transparent,
                                   Colors.black.withValues(alpha: 0.20),
-                                  Colors.black.withValues(alpha: 0.70),
+                                  Colors.black.withValues(alpha: 0.72),
                                   Colors.black.withValues(alpha: 0.94),
                                   NetflixTheme.bgBlack,
                                 ],
@@ -165,20 +176,27 @@ class _HeroBillboardState extends State<HeroBillboard> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Transform.translate(
-                                offset: Offset(-delta * 12.0, 0),
+                              AnimatedBuilder(
+                                animation: _pageCtrl,
+                                builder: (_, child) => Transform.translate(
+                                  offset:
+                                      Offset(-_deltaForIndex(idx) * 12.0, 0),
+                                  child: child,
+                                ),
                                 child: item.clearlogo.isNotEmpty
                                     ? ConstrainedBox(
                                         constraints: const BoxConstraints(
-                                          maxWidth: 265,
-                                          maxHeight: 78,
+                                          maxWidth: 270,
+                                          maxHeight: 86,
                                         ),
                                         child: CachedNetworkImage(
                                           imageUrl: item.clearlogo,
                                           fit: BoxFit.contain,
-                                          memCacheWidth: 520,
+                                          memCacheWidth: 540,
+                                          maxWidthDiskCache: 600,
+                                          filterQuality: FilterQuality.medium,
                                           fadeInDuration: const Duration(
-                                            milliseconds: 220,
+                                            milliseconds: 200,
                                           ),
                                           errorWidget: (_, __, ___) =>
                                               _HeroTextFallback(item.title),
@@ -237,7 +255,9 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 14),
+                              const SizedBox(height: 16),
+                              // Sjednocená tlačítka s Detailem titulu:
+                              // plná bílá pilulka (BorderRadius 28) + hladká tmavá pilulka bez ostrého rámečku
                               Row(
                                 children: [
                                   Expanded(
@@ -249,13 +269,11 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                       },
                                       haptic: false,
                                       child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 12,
-                                        ),
+                                        height: 50,
                                         decoration: BoxDecoration(
                                           color: Colors.white,
                                           borderRadius:
-                                              BorderRadius.circular(13),
+                                              BorderRadius.circular(28),
                                         ),
                                         child: const Row(
                                           mainAxisAlignment:
@@ -263,16 +281,16 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                           children: [
                                             Icon(
                                               CupertinoIcons.play_fill,
-                                              color: Colors.black,
-                                              size: 19,
+                                              color: _darkText,
+                                              size: 18,
                                             ),
-                                            SizedBox(width: 6),
+                                            SizedBox(width: 7),
                                             Text(
                                               'Přehrát',
                                               style: TextStyle(
-                                                color: Colors.black,
+                                                color: _darkText,
                                                 fontWeight: FontWeight.w800,
-                                                fontSize: 15,
+                                                fontSize: 15.5,
                                                 letterSpacing: -0.2,
                                                 decoration: TextDecoration.none,
                                               ),
@@ -291,12 +309,14 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                         appState.toggleWatchlist(item);
                                       },
                                       haptic: false,
-                                      child: LiquidGlassContainer(
-                                        borderRadius: 13,
-                                        activeHighlight: inWl,
-                                        shadows: const [],
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 12,
+                                      child: Container(
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          color: inWl
+                                              ? const Color(0xE6282830)
+                                              : const Color(0xCC1E1E24),
+                                          borderRadius:
+                                              BorderRadius.circular(28),
                                         ),
                                         child: Row(
                                           mainAxisAlignment:
@@ -309,7 +329,7 @@ class _HeroBillboardState extends State<HeroBillboard> {
                                               color: Colors.white,
                                               size: 18,
                                             ),
-                                            const SizedBox(width: 6),
+                                            const SizedBox(width: 7),
                                             Text(
                                               inWl
                                                   ? 'V seznamu'
@@ -340,13 +360,13 @@ class _HeroBillboardState extends State<HeroBillboard> {
             ),
             if (widget.items.length > 1)
               Padding(
-                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                padding: const EdgeInsets.only(top: 4, bottom: 4),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: List.generate(widget.items.length, (i) {
                     final active = i == _activeIndex;
                     return AnimatedContainer(
-                      duration: const Duration(milliseconds: 240),
+                      duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
                       margin: const EdgeInsets.symmetric(horizontal: 3),
                       width: active ? 20 : 6,

@@ -215,12 +215,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     return Text(
       title,
       textAlign: TextAlign.center,
-      maxLines: 2,
+      maxLines: 3,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(
-        fontSize: 30,
+        fontSize: 32,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.6,
+        height: 1.08,
         color: Colors.white,
         decoration: TextDecoration.none,
         shadows: [
@@ -230,16 +231,20 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     );
   }
 
+  /// Logo bez pevného ořezu (`BoxFit.contain`, výška až `120 px`),
+  /// takže se i dvourádková loga (např. ANGER MANAGEMENT) vykreslí celá bez ořezání.
   Widget _buildLogoOrTitle(MediaItem item) {
     if (item.clearlogo.isNotEmpty) {
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 270, maxHeight: 74),
+        constraints: const BoxConstraints(maxWidth: 290, maxHeight: 120),
         child: CachedNetworkImage(
           imageUrl: item.clearlogo,
           fit: BoxFit.contain,
-          alignment: Alignment.center,
-          memCacheWidth: 540,
-          fadeInDuration: const Duration(milliseconds: 220),
+          alignment: Alignment.bottomCenter,
+          memCacheWidth: 600,
+          maxWidthDiskCache: 640,
+          filterQuality: FilterQuality.medium,
+          fadeInDuration: const Duration(milliseconds: 200),
           errorWidget: (_, __, ___) => _buildFallbackTitle(item.title),
         ),
       );
@@ -353,7 +358,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                       setState(() => _overviewExpanded = !_overviewExpanded);
                     },
                     child: Padding(
-                      padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
+                      padding:
+                          const EdgeInsets.only(left: 12, top: 2, bottom: 2),
                       child: Text(
                         _overviewExpanded ? 'Skrýt' : 'Více',
                         style: const TextStyle(
@@ -375,287 +381,302 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
 
   Widget _buildCastRow(List<PersonCredit> people) {
     if (people.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: 126,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        itemCount: people.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 14),
-        itemBuilder: (context, idx) {
-          final person = people[idx];
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              AppHaptics.selection();
-              Navigator.of(context).push(
-                CupertinoPageRoute<void>(
-                  builder: (_) => PersonScreen(
-                    personId: person.id,
-                    initialName: person.name,
-                  ),
-                ),
-              );
-            },
-            child: SizedBox(
-              width: 78,
-              child: Column(
-                children: [
-                  PersonInitialsAvatar(
-                    name: person.name,
-                    imageUrl: person.profile,
-                    size: 74,
-                    borderWidth: 0.8,
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    person.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      decoration: TextDecoration.none,
+    return RepaintBoundary(
+      child: SizedBox(
+        height: 126,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          cacheExtent: 320,
+          addRepaintBoundaries: true,
+          physics: const BouncingScrollPhysics(),
+          itemCount: people.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 14),
+          itemBuilder: (context, idx) {
+            final person = people[idx];
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                AppHaptics.selection();
+                Navigator.of(context).push(
+                  CupertinoPageRoute<void>(
+                    builder: (_) => PersonScreen(
+                      personId: person.id,
+                      initialName: person.name,
                     ),
                   ),
-                  if (person.role.isNotEmpty)
+                );
+              },
+              child: SizedBox(
+                width: 78,
+                child: Column(
+                  children: [
+                    PersonInitialsAvatar(
+                      name: person.name,
+                      imageUrl: person.profile,
+                      size: 74,
+                      borderWidth: 0.6,
+                    ),
+                    const SizedBox(height: 7),
                     Text(
-                      person.role,
+                      person.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: Color(0xFF8E8E93),
-                        fontSize: 11,
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                         decoration: TextDecoration.none,
                       ),
                     ),
-                ],
+                    if (person.role.isNotEmpty)
+                      Text(
+                        person.role,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xFF8E8E93),
+                          fontSize: 11,
+                          decoration: TextDecoration.none,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
 
   Widget _buildEpisodesSection(AppState appState, MediaItem item) {
     if (_detail?.seasons.isEmpty ?? true) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          height: 36,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            itemCount: _detail!.seasons.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, idx) {
-              final s = _detail!.seasons[idx];
-              final active = s.seasonNumber == _selectedSeason;
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  AppHaptics.selection();
-                  _loadEpisodes(s.seasonNumber);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: active ? Colors.white : _cardBg,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${s.name} (${s.episodeCount})',
-                    style: TextStyle(
-                      color: active ? _bgBlack : Colors.white,
-                      fontSize: 12.5,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                      decoration: TextDecoration.none,
+    return RepaintBoundary(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              cacheExtent: 280,
+              physics: const BouncingScrollPhysics(),
+              itemCount: _detail!.seasons.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                final s = _detail!.seasons[idx];
+                final active = s.seasonNumber == _selectedSeason;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    AppHaptics.selection();
+                    _loadEpisodes(s.seasonNumber);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: active ? Colors.white : _cardBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${s.name} (${s.episodeCount})',
+                      style: TextStyle(
+                        color: active ? _bgBlack : Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                        decoration: TextDecoration.none,
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
-        const SizedBox(height: 14),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
-          child: _loadingEpisodes
-              ? const Column(
-                  key: ValueKey('ep_loading'),
-                  children: [
-                    ShimmerSkeleton(aspectRatio: 16 / 4.5),
-                    SizedBox(height: 10),
-                    ShimmerSkeleton(aspectRatio: 16 / 4.5),
-                  ],
-                )
-              : Column(
-                  key: ValueKey('ep_list_$_selectedSeason'),
-                  children: _episodes.map((ep) {
-                    final watched = appState.isEpisodeWatched(
-                      item.id,
-                      ep.season,
-                      ep.episode,
-                    );
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _playEpisode(ep),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: SizedBox(
-                                width: 136,
-                                height: 76,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (ep.still.isNotEmpty)
-                                      CachedNetworkImage(
-                                        imageUrl: ep.still,
-                                        memCacheWidth: 340,
-                                        fit: BoxFit.cover,
-                                        fadeInDuration:
-                                            const Duration(milliseconds: 200),
-                                        errorWidget: (_, __, ___) =>
-                                            Image.asset(
+          const SizedBox(height: 14),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: _loadingEpisodes
+                ? const Column(
+                    key: ValueKey('ep_loading'),
+                    children: [
+                      ShimmerSkeleton(aspectRatio: 16 / 4.5),
+                      SizedBox(height: 10),
+                      ShimmerSkeleton(aspectRatio: 16 / 4.5),
+                    ],
+                  )
+                : Column(
+                    key: ValueKey('ep_list_$_selectedSeason'),
+                    children: _episodes.map((ep) {
+                      final watched = appState.isEpisodeWatched(
+                        item.id,
+                        ep.season,
+                        ep.episode,
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _playEpisode(ep),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: SizedBox(
+                                  width: 136,
+                                  height: 76,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (ep.still.isNotEmpty)
+                                        CachedNetworkImage(
+                                          imageUrl: ep.still,
+                                          memCacheWidth: 340,
+                                          maxWidthDiskCache: 450,
+                                          filterQuality: FilterQuality.low,
+                                          fit: BoxFit.cover,
+                                          fadeInDuration:
+                                              const Duration(milliseconds: 180),
+                                          errorWidget: (_, __, ___) =>
+                                              Image.asset(
+                                            'assets/fanart.jpg',
+                                            fit: BoxFit.cover,
+                                            cacheWidth: 340,
+                                            filterQuality: FilterQuality.low,
+                                          ),
+                                        )
+                                      else
+                                        Image.asset(
                                           'assets/fanart.jpg',
                                           fit: BoxFit.cover,
+                                          cacheWidth: 340,
+                                          filterQuality: FilterQuality.low,
                                         ),
-                                      )
-                                    else
-                                      Image.asset(
-                                        'assets/fanart.jpg',
-                                        fit: BoxFit.cover,
-                                      ),
-                                    Center(
-                                      child: Container(
-                                        padding: const EdgeInsets.all(7),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.62),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(
-                                          CupertinoIcons.play_fill,
-                                          color: Colors.white,
-                                          size: 15,
+                                      Center(
+                                        child: Container(
+                                          padding: const EdgeInsets.all(7),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.62),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            CupertinoIcons.play_fill,
+                                            color: Colors.white,
+                                            size: 15,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${ep.episode}. ${ep.name}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                              decoration: TextDecoration.none,
+                                            ),
+                                          ),
+                                        ),
+                                        if (watched)
+                                          const Padding(
+                                            padding: EdgeInsets.only(left: 6),
+                                            child: Icon(
+                                              CupertinoIcons
+                                                  .checkmark_alt_circle_fill,
+                                              size: 16,
+                                              color: Color(0xFF30D158),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    if (ep.runtimeMin > 0)
+                                      Text(
+                                        '${ep.runtimeMin} min',
+                                        style: const TextStyle(
+                                          color: Color(0xFF8E8E93),
+                                          fontSize: 12,
+                                          decoration: TextDecoration.none,
+                                        ),
+                                      ),
+                                    if (ep.overview.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
                                         child: Text(
-                                          '${ep.episode}. ${ep.name}',
+                                          ep.overview,
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 14,
+                                            color: Color(0xFF8E8E93),
+                                            fontSize: 12.5,
+                                            height: 1.35,
                                             decoration: TextDecoration.none,
                                           ),
                                         ),
                                       ),
-                                      if (watched)
-                                        const Padding(
-                                          padding: EdgeInsets.only(left: 6),
-                                          child: Icon(
-                                            CupertinoIcons
-                                                .checkmark_alt_circle_fill,
-                                            size: 16,
-                                            color: Color(0xFF30D158),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  if (ep.runtimeMin > 0)
-                                    Text(
-                                      '${ep.runtimeMin} min',
-                                      style: const TextStyle(
-                                        color: Color(0xFF8E8E93),
-                                        fontSize: 12,
-                                        decoration: TextDecoration.none,
-                                      ),
-                                    ),
-                                  if (ep.overview.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                        ep.overview,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Color(0xFF8E8E93),
-                                          fontSize: 12.5,
-                                          height: 1.35,
-                                          decoration: TextDecoration.none,
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-        ),
-      ],
+                      );
+                    }).toList(),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildSimilarGrid(bool isLandscape) {
     final similar = _detail?.similar ?? const <MediaItem>[];
     if (similar.isEmpty) return const SizedBox.shrink();
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: isLandscape ? 5 : 3,
-        childAspectRatio: 2.0 / 3.0,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 12,
-      ),
-      itemCount: similar.take(9).length,
-      itemBuilder: (context, idx) {
-        final sim = similar[idx];
-        final simTag = 'detail_sim_${widget.tmdbId}_${idx}_${sim.uniqueKey}';
-        return MediaCard(
-          item: sim,
-          portrait: true,
-          heroTag: simTag,
-          onTap: () => showTitleDetailModal(
-            context,
-            sim.mediaType,
-            sim.id,
-            fallback: sim,
+    return RepaintBoundary(
+      child: GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: isLandscape ? 5 : 3,
+          childAspectRatio: 2.0 / 3.0,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 12,
+        ),
+        itemCount: similar.take(9).length,
+        itemBuilder: (context, idx) {
+          final sim = similar[idx];
+          final simTag = 'detail_sim_${widget.tmdbId}_${idx}_${sim.uniqueKey}';
+          return MediaCard(
+            item: sim,
+            portrait: true,
             heroTag: simTag,
-          ),
-        );
-      },
+            onTap: () => showTitleDetailModal(
+              context,
+              sim.mediaType,
+              sim.id,
+              fallback: sim,
+              heroTag: simTag,
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -700,7 +721,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final isLandscape = mq.size.width > mq.size.height;
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
-    final double headerHeight = topPad + (isLandscape ? 235.0 : 355.0);
+    final double headerHeight = topPad + (isLandscape ? 230.0 : 335.0);
     final vod = item?.vodInfo;
     final isTv = (item?.mediaType ?? widget.mediaType) == 'tv';
     final hasTrailer = (_detail?.trailerKey ?? '').isNotEmpty;
@@ -737,11 +758,22 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
             fit: BoxFit.cover,
             alignment: Alignment.topCenter,
             memCacheWidth: 1080,
-            fadeInDuration: const Duration(milliseconds: 220),
-            errorWidget: (_, __, ___) =>
-                Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+            maxWidthDiskCache: 1080,
+            filterQuality: FilterQuality.low,
+            fadeInDuration: const Duration(milliseconds: 200),
+            errorWidget: (_, __, ___) => Image.asset(
+              'assets/fanart.jpg',
+              fit: BoxFit.cover,
+              cacheWidth: 1080,
+              filterQuality: FilterQuality.low,
+            ),
           )
-        : Image.asset('assets/fanart.jpg', fit: BoxFit.cover);
+        : Image.asset(
+            'assets/fanart.jpg',
+            fit: BoxFit.cover,
+            cacheWidth: 1080,
+            filterQuality: FilterQuality.low,
+          );
 
     if (widget.heroTag != null) {
       headerImg = Hero(
@@ -770,6 +802,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
             )
           else if (item != null)
             CustomScrollView(
+              cacheExtent: 500,
               physics: const BouncingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               ),
@@ -795,7 +828,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
-                              stops: [0.0, 0.20, 0.44, 0.66, 0.85, 1.0],
+                              stops: [0.0, 0.20, 0.42, 0.62, 0.82, 1.0],
                               colors: [
                                 Color(0x6B000000),
                                 Color(0x18000000),
@@ -812,24 +845,32 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                   ),
                 ),
 
-                // Logo přesně napůl přes rozhraní (2/4 na obrázku, 2/4 na čistě černé #0A0A0C)
+                // Celý spodní blok vč. neoříznutého loga zvednutý nad přechod obrázku
                 SliverToBoxAdapter(
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        color: _bgBlack,
+                  child: Container(
+                    width: double.infinity,
+                    color: _bgBlack,
+                    child: Transform.translate(
+                      offset: const Offset(0, -68),
+                      child: Padding(
                         padding: EdgeInsets.fromLTRB(
                           18,
-                          44,
+                          0,
                           18,
-                          (bottomPad > 0 ? bottomPad : 18) + 28,
+                          bottomPad > 0 ? bottomPad : 16,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Vycentrovaný metadatový řádek: TMDB 84 %  2026  145 min  Na VOD
+                            // Neoříznuté logo přirozeně usazené napůl na obrázku a napůl na čistě černé ploše
+                            Center(
+                              child: IgnorePointer(
+                                child: _buildLogoOrTitle(item),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+
+                            // Vycentrovaný metadatový řádek
                             Center(
                               child: Wrap(
                                 spacing: 10,
@@ -884,13 +925,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 16),
 
-                            // Široká bílá pilulka ▶ Přehrát / ▶ Pokračovat s tenkým progress proužkem
+                            // Široká bílá pilulka ▶ Přehrát / ▶ Pokračovat
                             LiquidGlassPressable(
                               pressedScale: 0.96,
                               onTap: () => _openPrimaryPlay(item, resumable),
                               haptic: false,
                               child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
+                                borderRadius: BorderRadius.circular(28),
                                 child: Container(
                                   width: double.infinity,
                                   height: 52,
@@ -943,7 +984,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                             child: FractionallySizedBox(
                                               widthFactor: resumeRatio,
                                               child: const ColoredBox(
-                                                color: Color(0xFF0A0A0C),
+                                                color: _bgBlack,
                                               ),
                                             ),
                                           ),
@@ -1011,7 +1052,6 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 14),
 
-                            // Zaoblená hladká karta popisu (3 řádky, žánry vlevo + Více/Skrýt vpravo)
                             _buildSynopsisCard(item),
 
                             if (isTv) ...[
@@ -1088,19 +1128,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                           ],
                         ),
                       ),
-                      // Logo přesně na rozhraní obrázku a čistě černé plochy (horních 36 px na obrázku, spodních 36 px pod ním)
-                      Positioned(
-                        top: -36,
-                        left: 24,
-                        right: 24,
-                        height: 72,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: _buildLogoOrTitle(item),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ],

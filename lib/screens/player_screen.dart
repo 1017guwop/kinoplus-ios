@@ -216,7 +216,6 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   final Completer<void> _platformViewCompleter = Completer<void>();
 
-  // Centrální AnimationController (200 ms, easeOutCubic) pro plynulý FadeTransition HUD
   late final AnimationController _hudAnimCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 200),
@@ -244,8 +243,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _seekDebounceTimer;
   Timer? _seekIndicatorHideTimer;
   Timer? _sleepTimer;
+  Timer? _singleTapTimer;
   Timer? _tapBurstResetTimer;
-  Timer? _hudRevertGuardTimer;
   Timer? _bufferingDelayTimer;
   Timer? _homeIndicatorTimer;
 
@@ -258,7 +257,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   final ValueNotifier<Duration?> _seekIndicatorTargetNotifier =
       ValueNotifier(null);
   final ValueNotifier<String> _subtitleTextNotifier = ValueNotifier('');
-  final ValueNotifier<bool> _hudRevertGuardNotifier = ValueNotifier(false);
 
   bool _showControls = true;
   bool _isLocked = false;
@@ -293,7 +291,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   double _playbackSpeed = 1.0;
   bool _isSpeedBoostActive = false;
 
-  // Systémový jas (0.0..1.0) a kombinovaná hlasitost (0..100 systém, 100..200 Audio Boost)
   double _systemBrightness = 0.7;
   double _systemVolume = 0.7;
   double _volumeGainPct = 100.0;
@@ -319,7 +316,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   double _dragStartBrightness = 0.7;
   double _dragStartCombinedVolume = 70.0;
 
-  // Sledování syrových dotyků přes Listener (okamžitá 0ms odezva + 220ms okno pro dvojklik)
+  // Vědomé klepnutí s ignorováním mikro-tahů (>= 8 px) a bez probliknutí HUD při dvojkliku
   final Map<int, Offset> _downPositions = {};
   final Map<int, DateTime> _downTimes = {};
   int _maxPointersInGesture = 0;
@@ -328,10 +325,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _didDragInGesture = false;
   DateTime? _lastTapUpTime;
   Offset? _lastTapUpPos;
-  bool? _hudVisibleBeforeFirstTap;
-  int _seekBurstSide = 0; // -1 levá třetina, 1 pravá třetina, 0 mimo sérii
+  int _seekBurstSide = 0;
 
-  // Akumulace sekund při sčítacím klepání s 450ms debounce
   int _pendingSeekDeltaSec = 0;
   Duration? _seekDebounceBasePos;
 
@@ -347,13 +342,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     Color(0xFF7DD3FC),
   ];
 
-  // Parametry gest & Palm Rejection
   static const double _topIgnorePx = 45.0;
   static const double _bottomPalmIgnorePx = 24.0;
   static const double _cornerRejectPx = 36.0;
   static const double _sideZoneFraction = 0.18;
   static const double _horizontalDeadzonePx = 12.0;
   static const double _horizontalFullWidthSec = 100.0;
+  static const double _tapSlopPx = 8.0;
 
   @override
   void initState() {
@@ -1524,7 +1519,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_showControls) _resetHudTimer();
   }
 
-  /// Plynulé sčítání sekund (±5 s -> ±10 s -> ±15 s -> ±20 s...) s 450ms debounce
   void _queueAccumulatingSeek(int stepSec) {
     AppHaptics.light();
     _seekDebounceBasePos ??= _positionNotifier.value;
@@ -1565,13 +1559,14 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _handlePointerMove(PointerMoveEvent e) {
     final downPos = _downPositions[e.pointer];
-    if (downPos != null && (e.localPosition - downPos).distance > 14.0) {
+    // Ignorujeme jakýkoli nechtěný mikro-tah (>= 8 px) – není považován za klepnutí
+    if (downPos != null && (e.localPosition - downPos).distance >= _tapSlopPx) {
       _didDragInGesture = true;
     }
   }
 
-  /// Okamžitá 0ms odezva při 1. klepnutí; přijde-li do 220 ms 2. klepnutí, vrátí stav HUD
-  /// a vykoná akci dvojkliku (±5 s sčítání na krajích, nebo Play/Pause uprostřed).
+  /// Standardní vědomé klepnutí s 240ms oknem (bez probliknutí HUD při dvojkliku
+  /// a s ignorováním nechtěných mikro-tahů pod 8 px).
   void _handlePointerUp(PointerUpEvent e) {
     final downPos = _downPositions.remove(e.pointer);
     final downTime = _downTimes.remove(e.pointer);
@@ -1592,7 +1587,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     final dist = (e.localPosition - downPos).distance;
     final elapsedMs = DateTime.now().difference(downTime).inMilliseconds;
-    if (dist > 16.0 || elapsedMs > 280) return;
+    if (dist >= _tapSlopPx || elapsedMs < 20 || elapsedMs > 260) return;
 
     final size = MediaQuery.of(context).size;
     if (_isBottomOrCornerRejected(downPos, size)) return;
@@ -1609,12 +1604,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (w <= 0) return;
     final zone = pos.dx < w / 3.0 ? -1 : (pos.dx > (w * 2.0) / 3.0 ? 1 : 0);
 
-    // 1. Pokračující série (3., 4., 5.+ klepnutí na stejnou stranu přičítá okamžitě ±5 s)
+    // Pokračující série (3., 4., 5.+ klepnutí na stejnou stranu)
     if (_seekBurstSide != 0 &&
         _seekBurstSide == zone &&
         (_tapBurstResetTimer?.isActive ?? false)) {
-      _hudRevertGuardTimer?.cancel();
-      _hudRevertGuardNotifier.value = false;
+      _singleTapTimer?.cancel();
       _tapBurstResetTimer?.cancel();
       _tapBurstResetTimer = Timer(const Duration(milliseconds: 450), () {
         _seekBurstSide = 0;
@@ -1623,24 +1617,19 @@ class _PlayerScreenState extends State<PlayerScreen>
       return;
     }
 
-    // 2. Druhé klepnutí do 220 ms od prvního -> vrátíme HUD na původní stav a vykonáme dvojklik
+    // Dvojklik do 240 ms -> zrušíme čekající single-tap (žádné probliknutí HUD)
     final prevTime = _lastTapUpTime;
     final prevPos = _lastTapUpPos;
     if (prevTime != null &&
         prevPos != null &&
-        DateTime.now().difference(prevTime).inMilliseconds <= 220) {
+        DateTime.now().difference(prevTime).inMilliseconds <= 240) {
       final prevZone = prevPos.dx < w / 3.0
           ? -1
           : (prevPos.dx > (w * 2.0) / 3.0 ? 1 : 0);
       if (zone == prevZone && (pos - prevPos).distance < 110.0) {
-        _hudRevertGuardTimer?.cancel();
-        _hudRevertGuardNotifier.value = false;
-        final revertTo = _hudVisibleBeforeFirstTap ?? false;
-        _hudVisibleBeforeFirstTap = null;
+        _singleTapTimer?.cancel();
         _lastTapUpTime = null;
         _lastTapUpPos = null;
-        _setHudVisible(revertTo, resetTimer: revertTo);
-
         if (zone == -1 || zone == 1) {
           _seekBurstSide = zone;
           _tapBurstResetTimer?.cancel();
@@ -1656,26 +1645,20 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }
 
-    // 3. První klepnutí -> okamžitě (0 ms) přepne HUD a zapamatuje si stav před klepnutím na 220 ms
+    // 1. klepnutí -> čekáme 240 ms na případný dvojklik před přepnutím HUD
     _seekBurstSide = 0;
-    _hudVisibleBeforeFirstTap = _showControls;
     _lastTapUpTime = DateTime.now();
     _lastTapUpPos = pos;
-    _toggleControlsImmediate();
-
-    _hudRevertGuardTimer?.cancel();
-    if (_showControls) {
-      _hudRevertGuardNotifier.value = true;
-      _hudRevertGuardTimer = Timer(const Duration(milliseconds: 220), () {
-        _hudRevertGuardNotifier.value = false;
-        _hudVisibleBeforeFirstTap = null;
-      });
-    } else {
-      _hudRevertGuardNotifier.value = false;
-      _hudRevertGuardTimer = Timer(const Duration(milliseconds: 220), () {
-        _hudVisibleBeforeFirstTap = null;
-      });
-    }
+    _singleTapTimer?.cancel();
+    _singleTapTimer = Timer(const Duration(milliseconds: 240), () {
+      _lastTapUpTime = null;
+      _lastTapUpPos = null;
+      if (mounted &&
+          _dragAxis == _DragAxis.none &&
+          _activePopover == _ActivePopover.none) {
+        _toggleControlsImmediate();
+      }
+    });
   }
 
   void _handlePointerCancel(PointerCancelEvent e) {
@@ -1711,6 +1694,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     if ((details.pointerCount >= 2 || _dragAxis == _DragAxis.pinch) &&
         _appState.settings.enablePinchToZoom) {
+      _singleTapTimer?.cancel();
       final nextScale =
           (_pinchStartScale * details.scale).clamp(0.50, 1.40).toDouble();
       setState(() {
@@ -1729,6 +1713,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_dragAxis == _DragAxis.none) {
       if (_dragAccumDx.abs() > _horizontalDeadzonePx &&
           _dragAccumDx.abs() > _dragAccumDy.abs()) {
+        _singleTapTimer?.cancel();
         _scrubTargetNotifier.value = _dragStartPos;
         setState(() => _dragAxis = _DragAxis.horizontal);
       } else if (_dragAccumDy.abs() > 12.0 &&
@@ -1736,8 +1721,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         final leftEdgeLimit = size.width * _sideZoneFraction;
         final rightEdgeStart = size.width * (1.0 - _sideZoneFraction);
         if (_dragStartFocal.dx <= leftEdgeLimit) {
+          _singleTapTimer?.cancel();
           setState(() => _dragAxis = _DragAxis.verticalLeft);
         } else if (_dragStartFocal.dx >= rightEdgeStart) {
+          _singleTapTimer?.cancel();
           setState(() => _dragAxis = _DragAxis.verticalRight);
         } else {
           return;
@@ -2004,8 +1991,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             const SizedBox(width: 10),
             Expanded(
               child: Container(
-                height: 0.6,
-                color: Colors.white.withValues(alpha: 0.22),
+                height: 0.5,
+                color: Colors.white.withValues(alpha: 0.14),
               ),
             ),
           ],
@@ -2083,10 +2070,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.16),
-            width: 0.6,
-          ),
         ),
         child: Row(
           children: items.map((entry) {
@@ -2104,7 +2087,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   decoration: BoxDecoration(
                     color: sel
-                        ? Colors.white.withValues(alpha: 0.88)
+                        ? Colors.white.withValues(alpha: 0.90)
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(9),
                   ),
@@ -2247,8 +2230,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                   }),
                   const SizedBox(height: 6),
                   Container(
-                    height: 0.6,
-                    color: Colors.white.withValues(alpha: 0.22),
+                    height: 0.5,
+                    color: Colors.white.withValues(alpha: 0.14),
                   ),
                   const SizedBox(height: 4),
                   GestureDetector(
@@ -2350,8 +2333,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                           color: Colors.white.withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.24),
-                            width: 0.7,
+                            color: Colors.white.withValues(alpha: 0.06),
+                            width: 0.5,
                           ),
                         ),
                         onSubmitted: (_) => _runTitulkySearch(),
@@ -2575,7 +2558,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       Expanded(
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
-                            activeTrackColor: KinoLogoStyle.coral,
+                            activeTrackColor: Colors.white,
                             inactiveTrackColor: Colors.white24,
                             thumbColor: Colors.white,
                             trackHeight: 3.5,
@@ -2643,10 +2626,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                             decoration: BoxDecoration(
                               color: _subColors[i],
                               shape: BoxShape.circle,
-                              border: Border.all(
-                                color: active ? Colors.white : Colors.white38,
-                                width: active ? 2.5 : 1.0,
-                              ),
+                              border: active
+                                  ? Border.all(
+                                      color: Colors.white,
+                                      width: 2.0,
+                                    )
+                                  : null,
                             ),
                           ),
                         );
@@ -2758,7 +2743,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _popoverHeader('Velikost obrazu · $pct %'),
                 SliderTheme(
                   data: SliderTheme.of(context).copyWith(
-                    activeTrackColor: KinoLogoStyle.coral,
+                    activeTrackColor: Colors.white,
                     inactiveTrackColor: Colors.white24,
                     thumbColor: Colors.white,
                     trackHeight: 4,
@@ -2868,8 +2853,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           color: (color ?? Colors.white).withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(5),
           border: Border.all(
-            color: (color ?? Colors.white).withValues(alpha: 0.24),
-            width: 0.7,
+            color: Colors.white.withValues(alpha: 0.06),
+            width: 0.5,
           ),
         ),
         child: Text(
@@ -2894,8 +2879,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _seekIndicatorHideTimer?.cancel();
     _sleepTimer?.cancel();
     _pipWatchdogTimer?.cancel();
+    _singleTapTimer?.cancel();
     _tapBurstResetTimer?.cancel();
-    _hudRevertGuardTimer?.cancel();
     _bufferingDelayTimer?.cancel();
     _homeIndicatorTimer?.cancel();
     _hudAnimCtrl.dispose();
@@ -2906,7 +2891,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _seekIndicatorDeltaNotifier.dispose();
     _seekIndicatorTargetNotifier.dispose();
     _subtitleTextNotifier.dispose();
-    _hudRevertGuardNotifier.dispose();
 
     unawaited(WakelockPlus.disable());
     AudioNowPlayingService.instance.clear();
@@ -2992,8 +2976,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 3. Syrový Listener (okamžitá 0ms reakce + 220ms okno pro dvojklik)
-          //    + GestureDetector pouze pro LongPress a Scale/Drag
+          // 3. Syrový Listener (vědomé klepnutí s ignorováním mikro-tahů >= 8 px a 240ms oknem)
           Positioned.fill(
             child: Listener(
               behavior: HitTestBehavior.opaque,
@@ -3012,6 +2995,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     return;
                   }
                   _longPressFired = true;
+                  _singleTapTimer?.cancel();
                   AppHaptics.medium();
                   setState(() => _isSpeedBoostActive = true);
                   await _setNativeRate(2.0);
@@ -3029,7 +3013,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // 4. Načítací indikátor (pouze před prvním snímkem nebo pokud buffering trvá > 1,5 s)
+          // 4. Načítací indikátor (pouze před 1. snímkem nebo při bufferingu > 1,5 s)
           if (_showBufferingIndicator &&
               _isBuffering &&
               _dragAxis != _DragAxis.horizontal &&
@@ -3040,7 +3024,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 5. Outplayer-style seek indikátor v levém horním rohu (pod SafeArea)
+          // 5. Outplayer-style seek indikátor v levém horním rohu
           Positioned(
             top: mq.padding.top + (controlsInteractive ? 56.0 : 14.0),
             left: mq.padding.left + 16.0,
@@ -3253,7 +3237,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 8. Centrální HUD (200 ms FadeTransition + kompletní odebrání ze stromu při skrytí)
+          // 8. Centrální HUD (200 ms FadeTransition + kompletní odebrání BackdropFilter ze stromu při skrytí)
           AnimatedBuilder(
             animation: _hudFade,
             builder: (context, _) {
@@ -3265,371 +3249,338 @@ class _PlayerScreenState extends State<PlayerScreen>
                 maintainState: false,
                 child: FadeTransition(
                   opacity: _hudFade,
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: _hudRevertGuardNotifier,
-                    builder: (_, revertGuardActive, __) {
-                      final hudBlocked =
-                          !controlsInteractive || revertGuardActive;
-                      return Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.black.withValues(alpha: 0.45),
-                                    Colors.transparent,
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.52),
-                                  ],
-                                  stops: const [0.0, 0.22, 0.76, 1.0],
-                                ),
-                              ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.45),
+                                Colors.transparent,
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.52),
+                              ],
+                              stops: const [0.0, 0.22, 0.76, 1.0],
                             ),
                           ),
+                        ),
+                      ),
 
-                          // Horní lišta
-                          Positioned(
-                            top: 0,
-                            left: 0,
-                            right: 0,
-                            child: IgnorePointer(
-                              ignoring: hudBlocked,
-                              child: SafeArea(
-                                bottom: false,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
+                      // Horní lišta
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          ignoring: !controlsInteractive,
+                          child: SafeArea(
+                            bottom: false,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  PlayerGlassIconButton(
+                                    icon: CupertinoIcons.chevron_back,
+                                    size: 36,
+                                    iconSize: 18,
+                                    onTap: () => Navigator.of(context).pop(),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      PlayerGlassIconButton(
-                                        icon: CupertinoIcons.chevron_back,
-                                        size: 36,
-                                        iconSize: 18,
-                                        onTap: () =>
-                                            Navigator.of(context).pop(),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                widget.ctx.displayTitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 15.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  decoration:
-                                                      TextDecoration.none,
-                                                ),
-                                              ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            widget.ctx.displayTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15.5,
+                                              fontWeight: FontWeight.w700,
+                                              decoration: TextDecoration.none,
                                             ),
-                                            const SizedBox(width: 8),
-                                            _badgeChip(widget.stream.resolution),
-                                            if (widget
-                                                .stream.hdrLabel.isNotEmpty) ...[
-                                              const SizedBox(width: 4),
-                                              _badgeChip(
-                                                widget.stream.hdrLabel,
-                                                color: const Color(0xFFFBBF24),
-                                              ),
-                                            ],
-                                            const SizedBox(width: 4),
-                                            _badgeChip(
-                                              widget.stream.codecShort,
-                                            ),
-                                          ],
+                                          ),
                                         ),
-                                      ),
-                                      PlayerGlassIconButton(
-                                        icon: CupertinoIcons
-                                            .rectangle_on_rectangle,
-                                        size: 36,
-                                        iconSize: 16,
-                                        onTap: _handlePipButton,
-                                      ),
-                                      const SizedBox(width: 7),
-                                      PlayerGlassIconButton(
-                                        icon: Icons.airplay_rounded,
-                                        size: 36,
-                                        iconSize: 17,
-                                        onTap: _handleAirPlayButton,
-                                      ),
-                                      const SizedBox(width: 7),
-                                      PlayerGlassIconButton(
-                                        icon: CupertinoIcons.lock_open,
-                                        size: 36,
-                                        iconSize: 16,
-                                        onTap: () {
-                                          AppHaptics.light();
-                                          setState(() {
-                                            _activePopover =
-                                                _ActivePopover.none;
-                                            _isLocked = true;
-                                          });
-                                          _setHudVisible(true,
-                                              resetTimer: true);
-                                        },
-                                      ),
-                                      const SizedBox(width: 7),
-                                      PlayerGlassIconButton(
-                                        icon: CupertinoIcons.layers,
-                                        size: 36,
-                                        iconSize: 16,
-                                        onTap: _openSourcesSheet,
-                                      ),
-                                    ],
+                                        const SizedBox(width: 8),
+                                        _badgeChip(widget.stream.resolution),
+                                        if (widget
+                                            .stream.hdrLabel.isNotEmpty) ...[
+                                          const SizedBox(width: 4),
+                                          _badgeChip(
+                                            widget.stream.hdrLabel,
+                                            color: const Color(0xFFFBBF24),
+                                          ),
+                                        ],
+                                        const SizedBox(width: 4),
+                                        _badgeChip(widget.stream.codecShort),
+                                      ],
+                                    ),
                                   ),
-                                ),
+                                  PlayerGlassIconButton(
+                                    icon: CupertinoIcons.rectangle_on_rectangle,
+                                    size: 36,
+                                    iconSize: 16,
+                                    onTap: _handlePipButton,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  PlayerGlassIconButton(
+                                    icon: Icons.airplay_rounded,
+                                    size: 36,
+                                    iconSize: 17,
+                                    onTap: _handleAirPlayButton,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  PlayerGlassIconButton(
+                                    icon: CupertinoIcons.lock_open,
+                                    size: 36,
+                                    iconSize: 16,
+                                    onTap: () {
+                                      AppHaptics.light();
+                                      setState(() {
+                                        _activePopover = _ActivePopover.none;
+                                        _isLocked = true;
+                                      });
+                                      _setHudVisible(true, resetTimer: true);
+                                    },
+                                  ),
+                                  const SizedBox(width: 7),
+                                  PlayerGlassIconButton(
+                                    icon: CupertinoIcons.layers,
+                                    size: 36,
+                                    iconSize: 16,
+                                    onTap: _openSourcesSheet,
+                                  ),
+                                ],
                               ),
                             ),
                           ),
+                        ),
+                      ),
 
-                          // Středová tlačítka (-10 s / Play-Pause / +10 s)
-                          if (_activePopover == _ActivePopover.none)
-                            Center(
-                              child: IgnorePointer(
-                                ignoring: hudBlocked,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    PlayerGlassIconButton(
-                                      icon: CupertinoIcons.gobackward_10,
-                                      size: 50,
-                                      iconSize: 23,
-                                      onTap: () => _seekImmediateRelative(-10),
-                                    ),
-                                    const SizedBox(width: 28),
-                                    PlayerGlassIconButton(
-                                      icon: _isPlaying
-                                          ? CupertinoIcons.pause_fill
-                                          : CupertinoIcons.play_fill,
-                                      size: 68,
-                                      iconSize: 32,
-                                      onTap: () =>
-                                          unawaited(_togglePlayPause()),
-                                    ),
-                                    const SizedBox(width: 28),
-                                    PlayerGlassIconButton(
-                                      icon: CupertinoIcons.goforward_10,
-                                      size: 50,
-                                      iconSize: 23,
-                                      onTap: () => _seekImmediateRelative(10),
-                                    ),
-                                  ],
+                      // Středová tlačítka (-10 s / Play-Pause / +10 s)
+                      if (_activePopover == _ActivePopover.none)
+                        Center(
+                          child: IgnorePointer(
+                            ignoring: !controlsInteractive,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                PlayerGlassIconButton(
+                                  icon: CupertinoIcons.gobackward_10,
+                                  size: 50,
+                                  iconSize: 23,
+                                  onTap: () => _seekImmediateRelative(-10),
                                 ),
-                              ),
+                                const SizedBox(width: 28),
+                                PlayerGlassIconButton(
+                                  icon: _isPlaying
+                                      ? CupertinoIcons.pause_fill
+                                      : CupertinoIcons.play_fill,
+                                  size: 68,
+                                  iconSize: 32,
+                                  onTap: () => unawaited(_togglePlayPause()),
+                                ),
+                                const SizedBox(width: 28),
+                                PlayerGlassIconButton(
+                                  icon: CupertinoIcons.goforward_10,
+                                  size: 50,
+                                  iconSize: 23,
+                                  onTap: () => _seekImmediateRelative(10),
+                                ),
+                              ],
                             ),
+                          ),
+                        ),
 
-                          // Spodní lišta s relativní drag-only časovou osou
-                          Positioned(
-                            bottom: 0,
-                            left: 0,
-                            right: 0,
-                            child: IgnorePointer(
-                              ignoring: hudBlocked,
-                              child: SafeArea(
-                                top: false,
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(18, 0, 18, 10),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      ValueListenableBuilder<Duration?>(
-                                        valueListenable: _scrubTargetNotifier,
-                                        builder: (_, scrubTarget, __) {
+                      // Spodní lišta s relativní drag-only časovou osou
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          ignoring: !controlsInteractive,
+                          child: SafeArea(
+                            top: false,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ValueListenableBuilder<Duration?>(
+                                    valueListenable: _scrubTargetNotifier,
+                                    builder: (_, scrubTarget, __) {
+                                      return ValueListenableBuilder<Duration>(
+                                        valueListenable: _positionNotifier,
+                                        builder: (_, pos, ___) {
                                           return ValueListenableBuilder<
                                               Duration>(
-                                            valueListenable: _positionNotifier,
-                                            builder: (_, pos, ___) {
-                                              return ValueListenableBuilder<
-                                                  Duration>(
-                                                valueListenable:
-                                                    _bufferedNotifier,
-                                                builder: (_, buffered, ____) {
-                                                  final shown =
-                                                      scrubTarget ?? pos;
-                                                  final maxMs = _duration
-                                                      .inMilliseconds
-                                                      .toDouble()
-                                                      .clamp(
-                                                          1.0, double.infinity);
-                                                  final progress = (shown
-                                                              .inMilliseconds
-                                                              .toDouble() /
-                                                          maxMs)
-                                                      .clamp(0.0, 1.0);
-                                                  final bufferedRatio =
-                                                      (buffered.inMilliseconds
-                                                                  .toDouble() /
-                                                              maxMs)
-                                                          .clamp(0.0, 1.0);
-                                                  final rem = _duration > shown
-                                                      ? _duration - shown
-                                                      : Duration.zero;
-                                                  return Row(
-                                                    children: [
-                                                      Text(
-                                                        _fmtDuration(shown),
-                                                        style: const TextStyle(
-                                                          color: Colors.white,
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          fontFeatures: [
-                                                            FontFeature
-                                                                .tabularFigures(),
-                                                          ],
-                                                          decoration:
-                                                              TextDecoration
-                                                                  .none,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 12),
-                                                      Expanded(
-                                                        child:
-                                                            _DragOnlyScrubBar(
-                                                          progress: progress,
-                                                          buffered:
-                                                              bufferedRatio,
-                                                          onDragStart: () {
-                                                            _hudTimer?.cancel();
-                                                            _scrubTargetNotifier
-                                                                .value = pos;
-                                                          },
-                                                          onDragUpdate: (ratio) {
-                                                            final t = Duration(
-                                                              milliseconds:
-                                                                  (ratio *
-                                                                          maxMs)
-                                                                      .round(),
-                                                            );
-                                                            _scrubTargetNotifier
-                                                                .value = t;
-                                                          },
-                                                          onDragEnd: (ratio) {
-                                                            final t = Duration(
-                                                              milliseconds:
-                                                                  (ratio *
-                                                                          maxMs)
-                                                                      .round(),
-                                                            );
-                                                            AppHaptics
-                                                                .selection();
-                                                            _scrubTargetNotifier
-                                                                .value = null;
-                                                            unawaited(
-                                                                _seekTo(t));
-                                                            _syncNativePipState();
-                                                            _resetHudTimer();
-                                                          },
-                                                          onDragCancel: () {
-                                                            _scrubTargetNotifier
-                                                                .value = null;
-                                                            _resetHudTimer();
-                                                          },
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 12),
-                                                      Text(
-                                                        '-${_fmtDuration(rem)}',
-                                                        style: const TextStyle(
-                                                          color: Colors.white70,
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          fontFeatures: [
-                                                            FontFeature
-                                                                .tabularFigures(),
-                                                          ],
-                                                          decoration:
-                                                              TextDecoration
-                                                                  .none,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  );
-                                                },
+                                            valueListenable: _bufferedNotifier,
+                                            builder: (_, buffered, ____) {
+                                              final shown = scrubTarget ?? pos;
+                                              final maxMs = _duration
+                                                  .inMilliseconds
+                                                  .toDouble()
+                                                  .clamp(1.0, double.infinity);
+                                              final progress = (shown
+                                                          .inMilliseconds
+                                                          .toDouble() /
+                                                      maxMs)
+                                                  .clamp(0.0, 1.0);
+                                              final bufferedRatio = (buffered
+                                                          .inMilliseconds
+                                                          .toDouble() /
+                                                      maxMs)
+                                                  .clamp(0.0, 1.0);
+                                              final rem = _duration > shown
+                                                  ? _duration - shown
+                                                  : Duration.zero;
+                                              return Row(
+                                                children: [
+                                                  Text(
+                                                    _fmtDuration(shown),
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      fontFeatures: [
+                                                        FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                      decoration:
+                                                          TextDecoration.none,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 12),
+                                                  Expanded(
+                                                    child: _DragOnlyScrubBar(
+                                                      progress: progress,
+                                                      buffered: bufferedRatio,
+                                                      onDragStart: () {
+                                                        _hudTimer?.cancel();
+                                                        _scrubTargetNotifier
+                                                            .value = pos;
+                                                      },
+                                                      onDragUpdate: (ratio) {
+                                                        final t = Duration(
+                                                          milliseconds:
+                                                              (ratio * maxMs)
+                                                                  .round(),
+                                                        );
+                                                        _scrubTargetNotifier
+                                                            .value = t;
+                                                      },
+                                                      onDragEnd: (ratio) {
+                                                        final t = Duration(
+                                                          milliseconds:
+                                                              (ratio * maxMs)
+                                                                  .round(),
+                                                        );
+                                                        AppHaptics.selection();
+                                                        _scrubTargetNotifier
+                                                            .value = null;
+                                                        unawaited(_seekTo(t));
+                                                        _syncNativePipState();
+                                                        _resetHudTimer();
+                                                      },
+                                                      onDragCancel: () {
+                                                        _scrubTargetNotifier
+                                                            .value = null;
+                                                        _resetHudTimer();
+                                                      },
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 12),
+                                                  Text(
+                                                    '-${_fmtDuration(rem)}',
+                                                    style: const TextStyle(
+                                                      color: Colors.white70,
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      fontFeatures: [
+                                                        FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                      decoration:
+                                                          TextDecoration.none,
+                                                    ),
+                                                  ),
+                                                ],
                                               );
                                             },
                                           );
                                         },
-                                      ),
-                                      const SizedBox(height: 8),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
                                       Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
+                                        mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              PlayerGlassPill(
-                                                label: 'Zvuk a titulky',
-                                                icon: CupertinoIcons
-                                                    .captions_bubble,
-                                                active: _activePopover ==
-                                                        _ActivePopover
-                                                            .audioSubs ||
-                                                    _activePopover ==
-                                                        _ActivePopover
-                                                            .audioSubSettings ||
-                                                    _activePopover ==
-                                                        _ActivePopover
-                                                            .titulkySearch,
-                                                onTap: () => _openPopover(
-                                                    _ActivePopover.audioSubs),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              PlayerGlassPill(
-                                                label: _sleepMinutes > 0 ||
-                                                        _sleepAtEpisodeEnd
-                                                    ? '${_playbackSpeed}x • ☾'
-                                                    : '${_playbackSpeed}x',
-                                                icon:
-                                                    CupertinoIcons.speedometer,
-                                                active: _activePopover ==
-                                                        _ActivePopover.speed ||
-                                                    _playbackSpeed != 1.0 ||
-                                                    _sleepMinutes > 0 ||
-                                                    _sleepAtEpisodeEnd,
-                                                onTap: () => _openPopover(
-                                                    _ActivePopover.speed),
-                                              ),
-                                            ],
+                                          PlayerGlassPill(
+                                            label: 'Zvuk a titulky',
+                                            icon: CupertinoIcons.captions_bubble,
+                                            active: _activePopover ==
+                                                    _ActivePopover.audioSubs ||
+                                                _activePopover ==
+                                                    _ActivePopover
+                                                        .audioSubSettings ||
+                                                _activePopover ==
+                                                    _ActivePopover
+                                                        .titulkySearch,
+                                            onTap: () => _openPopover(
+                                                _ActivePopover.audioSubs),
                                           ),
-                                          if (_appState
-                                              .settings.enablePinchToZoom)
-                                            PlayerGlassPill(
-                                              label: _zoomButtonLabel(),
-                                              icon: CupertinoIcons
-                                                  .arrow_up_left_arrow_down_right,
-                                              active: _activePopover ==
-                                                      _ActivePopover.zoom ||
-                                                  (_videoScale - 1.0).abs() >
-                                                      0.02,
-                                              onTap: () => _openPopover(
-                                                  _ActivePopover.zoom),
-                                            ),
+                                          const SizedBox(width: 8),
+                                          PlayerGlassPill(
+                                            label: _sleepMinutes > 0 ||
+                                                    _sleepAtEpisodeEnd
+                                                ? '${_playbackSpeed}x • ☾'
+                                                : '${_playbackSpeed}x',
+                                            icon: CupertinoIcons.speedometer,
+                                            active: _activePopover ==
+                                                    _ActivePopover.speed ||
+                                                _playbackSpeed != 1.0 ||
+                                                _sleepMinutes > 0 ||
+                                                _sleepAtEpisodeEnd,
+                                            onTap: () => _openPopover(
+                                                _ActivePopover.speed),
+                                          ),
                                         ],
                                       ),
+                                      if (_appState.settings.enablePinchToZoom)
+                                        PlayerGlassPill(
+                                          label: _zoomButtonLabel(),
+                                          icon: CupertinoIcons
+                                              .arrow_up_left_arrow_down_right,
+                                          active: _activePopover ==
+                                                  _ActivePopover.zoom ||
+                                              (_videoScale - 1.0).abs() > 0.02,
+                                          onTap: () =>
+                                              _openPopover(_ActivePopover.zoom),
+                                        ),
                                     ],
                                   ),
-                                ),
+                                ],
                               ),
                             ),
                           ),
-                        ],
-                      );
-                    },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -3657,22 +3608,22 @@ class _PlayerScreenState extends State<PlayerScreen>
                       vertical: 10,
                     ),
                     decoration: BoxDecoration(
-                      gradient: KinoLogoStyle.gradient,
-                      borderRadius: BorderRadius.circular(14),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(28),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(
                           CupertinoIcons.play_fill,
-                          color: Colors.white,
+                          color: Color(0xFF0A0A0C),
                           size: 15,
                         ),
                         const SizedBox(width: 7),
                         Text(
                           'Další díl • ${_nextEpisodeRemainingSec}s',
                           style: const TextStyle(
-                            color: Colors.white,
+                            color: Color(0xFF0A0A0C),
                             fontWeight: FontWeight.w800,
                             fontSize: 13.5,
                             decoration: TextDecoration.none,

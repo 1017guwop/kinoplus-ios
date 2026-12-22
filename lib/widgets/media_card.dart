@@ -74,7 +74,7 @@ class PersonInitialsAvatar extends StatelessWidget {
     required this.name,
     required this.imageUrl,
     this.size = 76,
-    this.borderWidth = 1.0,
+    this.borderWidth = 0.8,
   });
 
   static String _extractInitials(String rawName) {
@@ -110,6 +110,7 @@ class PersonInitialsAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cachePx = (size * 2.5).round().clamp(120, 320);
     return Container(
       width: size,
       height: size,
@@ -117,7 +118,7 @@ class PersonInitialsAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         color: const Color(0xFF1A1A20),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.14),
+          color: Colors.white.withValues(alpha: 0.08),
           width: borderWidth,
         ),
       ),
@@ -125,9 +126,11 @@ class PersonInitialsAvatar extends StatelessWidget {
         child: imageUrl.isNotEmpty
             ? CachedNetworkImage(
                 imageUrl: imageUrl,
-                memCacheWidth: (size * 3).round(),
+                memCacheWidth: cachePx,
+                maxWidthDiskCache: cachePx + 80,
+                filterQuality: FilterQuality.low,
                 fit: BoxFit.cover,
-                fadeInDuration: const Duration(milliseconds: 200),
+                fadeInDuration: const Duration(milliseconds: 180),
                 placeholder: (_, __) => _initialsFallback(),
                 errorWidget: (_, __, ___) => _initialsFallback(),
               )
@@ -166,6 +169,12 @@ class MediaCard extends StatefulWidget {
 class _MediaCardState extends State<MediaCard> {
   bool _pressed = false;
 
+  void _setPressed(bool next) {
+    if (_pressed != next && mounted) {
+      setState(() => _pressed = next);
+    }
+  }
+
   String _remainingText(MediaItem item) {
     if (item.resumeDurationSec <= 0) return '';
     final remMin =
@@ -178,7 +187,12 @@ class _MediaCardState extends State<MediaCard> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.asset('assets/fanart.jpg', fit: BoxFit.cover),
+        Image.asset(
+          'assets/fanart.jpg',
+          fit: BoxFit.cover,
+          cacheWidth: 450,
+          filterQuality: FilterQuality.low,
+        ),
         Container(
           color: Colors.black.withValues(alpha: 0.35),
         ),
@@ -197,13 +211,17 @@ class _MediaCardState extends State<MediaCard> {
     final aspect = widget.portrait ? (2 / 3) : (16 / 9);
     final hasRank = widget.rankNumber != null;
     final showVodBadge = item.showCatalogVodBadge && !isCsfd;
+    final memWidth = widget.portrait ? 340 : 450;
+    final diskWidth = widget.portrait ? 450 : 600;
 
     Widget imageWidget = imgUrl.isNotEmpty
         ? CachedNetworkImage(
             imageUrl: imgUrl,
             fit: BoxFit.cover,
-            fadeInDuration: const Duration(milliseconds: 220),
-            memCacheWidth: widget.portrait ? 340 : 560,
+            filterQuality: FilterQuality.low,
+            fadeInDuration: const Duration(milliseconds: 180),
+            memCacheWidth: memWidth,
+            maxWidthDiskCache: diskWidth,
             placeholder: (_, __) => Container(color: NetflixTheme.bgCard),
             errorWidget: (_, __, ___) => _buildFallbackPoster(),
           )
@@ -222,9 +240,9 @@ class _MediaCardState extends State<MediaCard> {
 
     return RepaintBoundary(
       child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTapUp: (_) => setState(() => _pressed = false),
+        onTapDown: (_) => _setPressed(true),
+        onTapCancel: () => _setPressed(false),
+        onTapUp: (_) => _setPressed(false),
         onTap: () {
           AppHaptics.light();
           widget.onTap();
@@ -237,7 +255,7 @@ class _MediaCardState extends State<MediaCard> {
               },
         child: AnimatedScale(
           scale: _pressed ? 0.96 : 1.0,
-          duration: const Duration(milliseconds: 120),
+          duration: const Duration(milliseconds: 110),
           curve: Curves.easeOutCubic,
           child: SizedBox(
             width: hasRank ? widget.width + 24 : widget.width,
@@ -364,12 +382,8 @@ class _MediaCardState extends State<MediaCard> {
                                   width: 40,
                                   height: 40,
                                   decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.62),
+                                    color: Colors.black.withValues(alpha: 0.58),
                                     shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Colors.white70,
-                                      width: 1.2,
-                                    ),
                                   ),
                                   child: const Icon(
                                     CupertinoIcons.play_fill,
@@ -406,6 +420,7 @@ class _MediaCardState extends State<MediaCard> {
                                               height: 11,
                                               memCacheWidth: 80,
                                               fit: BoxFit.contain,
+                                              filterQuality: FilterQuality.low,
                                               errorWidget: (_, __, ___) =>
                                                   const SizedBox.shrink(),
                                             ),

@@ -25,7 +25,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final ScrollController _homeScroll = ScrollController();
   final ScrollController _gridScroll = ScrollController();
-  bool _headerVisible = true;
+  // Oddělený ValueNotifier pro skrytí/zobrazení horní lišty (žádný setState celé obrazovky při scrollu!)
+  final ValueNotifier<bool> _headerVisibleNotifier = ValueNotifier<bool>(true);
   double _lastScrollOffset = 0.0;
 
   List<MediaItem> _gridItems = [];
@@ -52,6 +53,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _homeScroll.dispose();
     _gridScroll.dispose();
+    _headerVisibleNotifier.dispose();
     super.dispose();
   }
 
@@ -76,17 +78,17 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!ctrl.hasClients) return;
     final offset = ctrl.position.pixels;
     if (offset <= 24) {
-      if (!_headerVisible) setState(() => _headerVisible = true);
+      if (!_headerVisibleNotifier.value) _headerVisibleNotifier.value = true;
       _lastScrollOffset = offset;
       return;
     }
     final dir = ctrl.position.userScrollDirection;
     if (dir == ScrollDirection.reverse && offset - _lastScrollOffset > 14) {
-      if (_headerVisible) setState(() => _headerVisible = false);
+      if (_headerVisibleNotifier.value) _headerVisibleNotifier.value = false;
       _lastScrollOffset = offset;
     } else if (dir == ScrollDirection.forward &&
         _lastScrollOffset - offset > 8) {
-      if (!_headerVisible) setState(() => _headerVisible = true);
+      if (!_headerVisibleNotifier.value) _headerVisibleNotifier.value = true;
       _lastScrollOffset = offset;
     } else {
       _lastScrollOffset = offset;
@@ -104,9 +106,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _selectFilter(String? filter) async {
     AppHaptics.selection();
     final next = _activeFilter == filter ? null : filter;
+    _headerVisibleNotifier.value = true;
     setState(() {
       _activeFilter = next;
-      _headerVisible = true;
       _lastScrollOffset = 0.0;
       _gridItems = [];
       _gridPage = 1;
@@ -249,132 +251,139 @@ class _HomeScreenState extends State<HomeScreen> {
           else
             _buildFilteredBody(appState, topPad, bottomPad),
 
-          // Čistší horní clona pod stavovým řádkem, aby text sekcí neprolínal hodiny při skryté horní liště
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: _headerVisible ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 200),
-                child: Container(
-                  height: topPad + 28.0,
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xFF000000),
-                        Color(0xEE000000),
-                        Color(0x99000000),
-                        Color(0x00000000),
-                      ],
-                      stops: [0.0, 0.45, 0.72, 1.0],
+          // Horní clona a hlavička řízená jen přes ValueListenableBuilder (nulový rebuild obsahu při scrollu!)
+          ValueListenableBuilder<bool>(
+            valueListenable: _headerVisibleNotifier,
+            builder: (_, visible, __) => Stack(
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: visible ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Container(
+                        height: topPad + 28.0,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0xFF000000),
+                              Color(0xEE000000),
+                              Color(0x99000000),
+                              Color(0x00000000),
+                            ],
+                            stops: [0.0, 0.45, 0.72, 1.0],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            top: _headerVisible ? 0.0 : -headerHeight,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: Container(
-                height: headerHeight + 18.0,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0xCC000000),
-                      Color(0x66000000),
-                      Color(0x00000000),
-                    ],
-                    stops: [0.0, 0.58, 1.0],
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            top: _headerVisible ? 0.0 : -headerHeight,
-            left: 0,
-            right: 0,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16, topPad + 6.0, 14, 10),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      if (_activeFilter == null)
-                        Image.asset(
-                          'assets/logo.png',
-                          height: 26,
-                          fit: BoxFit.contain,
-                        )
-                      else
-                        LiquidGlassIconButton(
-                          icon: CupertinoIcons.chevron_back,
-                          label: _filterTitle(_activeFilter),
-                          iconSize: 16,
-                          onTap: () => _selectFilter(null),
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  top: visible ? 0.0 : -headerHeight,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Container(
+                      height: headerHeight + 18.0,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0xCC000000),
+                            Color(0x66000000),
+                            Color(0x00000000),
+                          ],
+                          stops: [0.0, 0.58, 1.0],
                         ),
-                      const ProfileHeaderActions(),
-                    ],
-                  ),
-                  const SizedBox(height: 9),
-                  SizedBox(
-                    height: 35,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(),
-                      clipBehavior: Clip.none,
-                      children: [
-                        LiquidGlassPill(
-                          label: 'Filmy',
-                          active: _activeFilter == 'movies',
-                          onTap: () => _selectFilter('movies'),
-                        ),
-                        const SizedBox(width: 8),
-                        LiquidGlassPill(
-                          label: 'Seriály',
-                          active: _activeFilter == 'tv',
-                          onTap: () => _selectFilter('tv'),
-                        ),
-                        const SizedBox(width: 8),
-                        LiquidGlassPill(
-                          label: 'Novinky dabované',
-                          active: _activeFilter == 'dubbed',
-                          onTap: () => _selectFilter('dubbed'),
-                        ),
-                        const SizedBox(width: 8),
-                        LiquidGlassPill(
-                          label: 'ČSFD tipy',
-                          active: _activeFilter == 'csfd',
-                          onTap: () => _selectFilter('csfd'),
-                        ),
-                        const SizedBox(width: 8),
-                        LiquidGlassPill(
-                          label: 'Žánry',
-                          active: _activeFilter == 'genres',
-                          onTap: () => _selectFilter('genres'),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ],
-              ),
+                ),
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  top: visible ? 0.0 : -headerHeight,
+                  left: 0,
+                  right: 0,
+                  child: RepaintBoundary(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(16, topPad + 6.0, 14, 10),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              if (_activeFilter == null)
+                                Image.asset(
+                                  'assets/logo.png',
+                                  height: 26,
+                                  fit: BoxFit.contain,
+                                )
+                              else
+                                LiquidGlassIconButton(
+                                  icon: CupertinoIcons.chevron_back,
+                                  label: _filterTitle(_activeFilter),
+                                  iconSize: 16,
+                                  onTap: () => _selectFilter(null),
+                                ),
+                              const ProfileHeaderActions(),
+                            ],
+                          ),
+                          const SizedBox(height: 9),
+                          SizedBox(
+                            height: 35,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              clipBehavior: Clip.none,
+                              children: [
+                                LiquidGlassPill(
+                                  label: 'Filmy',
+                                  active: _activeFilter == 'movies',
+                                  onTap: () => _selectFilter('movies'),
+                                ),
+                                const SizedBox(width: 8),
+                                LiquidGlassPill(
+                                  label: 'Seriály',
+                                  active: _activeFilter == 'tv',
+                                  onTap: () => _selectFilter('tv'),
+                                ),
+                                const SizedBox(width: 8),
+                                LiquidGlassPill(
+                                  label: 'Novinky dabované',
+                                  active: _activeFilter == 'dubbed',
+                                  onTap: () => _selectFilter('dubbed'),
+                                ),
+                                const SizedBox(width: 8),
+                                LiquidGlassPill(
+                                  label: 'ČSFD tipy',
+                                  active: _activeFilter == 'csfd',
+                                  onTap: () => _selectFilter('csfd'),
+                                ),
+                                const SizedBox(width: 8),
+                                LiquidGlassPill(
+                                  label: 'Žánry',
+                                  active: _activeFilter == 'genres',
+                                  onTap: () => _selectFilter('genres'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -431,10 +440,6 @@ class _HomeScreenState extends State<HomeScreen> {
               decoration: BoxDecoration(
                 color: const Color(0xFF141418),
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: const Color(0x14FFFFFF),
-                  width: 0.5,
-                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -471,26 +476,26 @@ class _HomeScreenState extends State<HomeScreen> {
                     haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 11,
+                        horizontal: 20,
+                        vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE50914),
-                        borderRadius: BorderRadius.circular(11),
+                        color: const Color(0xFFFFFFFF),
+                        borderRadius: BorderRadius.circular(28),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
                             CupertinoIcons.gear_solid,
-                            color: Color(0xFFFFFFFF),
+                            color: Color(0xFF0A0A0C),
                             size: 17,
                           ),
                           SizedBox(width: 8),
                           Text(
                             'Otevřít Nastavení',
                             style: TextStyle(
-                              color: Color(0xFFFFFFFF),
+                              color: Color(0xFF0A0A0C),
                               fontWeight: FontWeight.w700,
                               fontSize: 14.5,
                               decoration: TextDecoration.none,
@@ -546,17 +551,17 @@ class _HomeScreenState extends State<HomeScreen> {
                     haptic: false,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 11,
+                        horizontal: 22,
+                        vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE50914),
-                        borderRadius: BorderRadius.circular(11),
+                        color: const Color(0xFFFFFFFF),
+                        borderRadius: BorderRadius.circular(28),
                       ),
                       child: const Text(
                         'Zkusit znovu',
                         style: TextStyle(
-                          color: Color(0xFFFFFFFF),
+                          color: Color(0xFF0A0A0C),
                           fontWeight: FontWeight.w700,
                           decoration: TextDecoration.none,
                         ),
@@ -581,6 +586,7 @@ class _HomeScreenState extends State<HomeScreen> {
       color: const Color(0xFF000000),
       child: CustomScrollView(
         controller: _homeScroll,
+        cacheExtent: 500,
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
@@ -590,30 +596,32 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           if (heroItems.isNotEmpty)
             SliverToBoxAdapter(
-              child: HeroBillboard(
-                items: heroItems,
-                onPlay: (item, heroTag) {
-                  if (item.mediaType == 'tv') {
-                    showTitleDetailModal(
-                      context,
-                      item.mediaType,
-                      item.id,
-                      fallback: item,
-                      heroTag: heroTag,
-                    );
-                  } else {
-                    showStreamPickerSheet(
-                      context,
-                      PlayContext.fromMediaItem(item),
-                    );
-                  }
-                },
-                onInfo: (item, heroTag) => showTitleDetailModal(
-                  context,
-                  item.mediaType,
-                  item.id,
-                  fallback: item,
-                  heroTag: heroTag,
+              child: RepaintBoundary(
+                child: HeroBillboard(
+                  items: heroItems,
+                  onPlay: (item, heroTag) {
+                    if (item.mediaType == 'tv') {
+                      showTitleDetailModal(
+                        context,
+                        item.mediaType,
+                        item.id,
+                        fallback: item,
+                        heroTag: heroTag,
+                      );
+                    } else {
+                      showStreamPickerSheet(
+                        context,
+                        PlayContext.fromMediaItem(item),
+                      );
+                    }
+                  },
+                  onInfo: (item, heroTag) => showTitleDetailModal(
+                    context,
+                    item.mediaType,
+                    item.id,
+                    fallback: item,
+                    heroTag: heroTag,
+                  ),
                 ),
               ),
             )
@@ -718,6 +726,8 @@ class _HomeScreenState extends State<HomeScreen> {
               height: listHeight,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
+                cacheExtent: 450,
+                addRepaintBoundaries: true,
                 physics: const BouncingScrollPhysics(),
                 clipBehavior: rankedTop10 ? Clip.none : Clip.hardEdge,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -828,6 +838,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 height: 36,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
+                  cacheExtent: 350,
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   itemCount: genres.length,
@@ -883,6 +894,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       )
                     : GridView.builder(
                         controller: _gridScroll,
+                        cacheExtent: 450,
+                        addRepaintBoundaries: true,
                         physics: const BouncingScrollPhysics(),
                         padding: EdgeInsets.fromLTRB(16, 12, 16, gridBottomPad),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

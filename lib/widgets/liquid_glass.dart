@@ -53,7 +53,7 @@ class KinoLogoStyle {
   );
 }
 
-/// Skleněný kontejner postavený na skutečném Impeller shaderu (`GlassSurface`).
+/// Skleněný kontejner postavený na Impeller shaderu (`GlassSurface`).
 class LiquidGlassContainer extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -95,8 +95,8 @@ class LiquidGlassContainer extends StatelessWidget {
       shadows: shadows ??
           const [
             BoxShadow(
-              color: Color(0x36000000),
-              blurRadius: 18,
+              color: Color(0x30000000),
+              blurRadius: 16,
               offset: Offset(0, 6),
             ),
           ],
@@ -112,9 +112,8 @@ class LiquidGlassContainer extends StatelessWidget {
   }
 }
 
-/// Čistě průhledný skleněný povrch nad nativním video `UiKitView` bez neprůhledného bílého nánosu.
-/// Používá přímý `ClipRRect` + `BackdropFilter(ImageFilter.blur)`, aby iOS compositor správně
-/// napojil nativní průhledný blur bez zbytečných mezivrstev a šedých artefaktů.
+/// Čistý, lehký průhledný skleněný povrch pro přehrávač nad `UiKitView`:
+/// nižší blur (`sigma 8`) pro 60/120 Hz ProMotion a bez ostrých bílých obrysů.
 class PlayerGlassSurface extends StatelessWidget {
   final Widget child;
   final double borderRadius;
@@ -140,24 +139,24 @@ class PlayerGlassSurface extends StatelessWidget {
     return ClipRRect(
       borderRadius: br,
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
         child: Container(
           padding: padding,
           decoration: BoxDecoration(
             borderRadius: br,
             color: fillColor ??
-                Colors.black.withValues(alpha: active ? 0.24 : 0.16),
+                Colors.black.withValues(alpha: active ? 0.28 : 0.20),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Colors.white.withValues(alpha: active ? 0.20 : 0.14),
-                Colors.white.withValues(alpha: active ? 0.05 : 0.02),
+                Colors.white.withValues(alpha: active ? 0.16 : 0.10),
+                Colors.white.withValues(alpha: active ? 0.04 : 0.02),
               ],
             ),
             border: Border.all(
-              color: Colors.white.withValues(alpha: active ? 0.40 : 0.26),
-              width: 1.0,
+              color: Colors.white.withValues(alpha: active ? 0.14 : 0.06),
+              width: 0.5,
             ),
           ),
           child: child,
@@ -167,7 +166,7 @@ class PlayerGlassSurface extends StatelessWidget {
   }
 }
 
-/// Průhledné kulaté nebo textové skleněné tlačítko pro HUD přehrávače nad `UiKitView`.
+/// Jemné kulaté nebo textové skleněné tlačítko pro HUD přehrávače (sigma 8, bez ostrých linek).
 class PlayerGlassIconButton extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
@@ -207,14 +206,14 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.92 : 1.0,
-        duration: const Duration(milliseconds: 120),
+        duration: const Duration(milliseconds: 110),
         curve: Curves.easeOutCubic,
         child: ClipRRect(
           borderRadius: br,
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
+              duration: const Duration(milliseconds: 110),
               curve: Curves.easeOutCubic,
               width: hasLabel ? null : widget.size,
               height: hasLabel ? null : widget.size,
@@ -223,18 +222,18 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
                   : EdgeInsets.zero,
               decoration: BoxDecoration(
                 borderRadius: br,
-                color: Colors.black.withValues(alpha: _pressed ? 0.24 : 0.14),
+                color: Colors.black.withValues(alpha: _pressed ? 0.30 : 0.18),
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    Colors.white.withValues(alpha: _pressed ? 0.22 : 0.14),
-                    Colors.white.withValues(alpha: _pressed ? 0.06 : 0.02),
+                    Colors.white.withValues(alpha: _pressed ? 0.18 : 0.10),
+                    Colors.white.withValues(alpha: _pressed ? 0.05 : 0.02),
                   ],
                 ),
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: _pressed ? 0.42 : 0.26),
-                  width: 1.0,
+                  color: Colors.white.withValues(alpha: _pressed ? 0.14 : 0.06),
+                  width: 0.5,
                 ),
               ),
               alignment: Alignment.center,
@@ -290,7 +289,7 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
   }
 }
 
-/// Průhledná skleněná pilulka pro HUD přehrávače nad `UiKitView`.
+/// Jemná skleněná pilulka pro HUD přehrávače (sigma 8, bez ostrých bílých linek).
 class PlayerGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -330,38 +329,38 @@ class _PlayerGlassPillState extends State<PlayerGlassPill> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 120),
+        duration: const Duration(milliseconds: 110),
         curve: Curves.easeOutCubic,
         child: ClipRRect(
           borderRadius: br,
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
+              duration: const Duration(milliseconds: 130),
               curve: Curves.easeOutCubic,
               padding: widget.padding,
               decoration: BoxDecoration(
                 borderRadius: br,
                 color: Colors.black.withValues(
-                  alpha: active ? 0.24 : (_pressed ? 0.20 : 0.14),
+                  alpha: active ? 0.30 : (_pressed ? 0.26 : 0.18),
                 ),
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
                     Colors.white.withValues(
-                      alpha: active ? 0.24 : (_pressed ? 0.20 : 0.14),
+                      alpha: active ? 0.18 : (_pressed ? 0.16 : 0.10),
                     ),
                     Colors.white.withValues(
-                      alpha: active ? 0.08 : (_pressed ? 0.05 : 0.02),
+                      alpha: active ? 0.06 : (_pressed ? 0.04 : 0.02),
                     ),
                   ],
                 ),
                 border: Border.all(
                   color: Colors.white.withValues(
-                    alpha: active ? 0.48 : (_pressed ? 0.38 : 0.26),
+                    alpha: active ? 0.18 : (_pressed ? 0.14 : 0.06),
                   ),
-                  width: 1.0,
+                  width: 0.5,
                 ),
               ),
               child: Row(
@@ -513,7 +512,7 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 130),
+        duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
@@ -525,15 +524,15 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
             edge: false,
             shadows: const [
               BoxShadow(
-                color: Color(0x30000000),
-                blurRadius: 16,
-                offset: Offset(0, 5),
+                color: Color(0x2A000000),
+                blurRadius: 14,
+                offset: Offset(0, 4),
               ),
             ],
             padding: EdgeInsets.zero,
             child: hasLabel
                 ? ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.14),
+                    color: Colors.black.withValues(alpha: 0.20),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -567,7 +566,7 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
                     height: widget.size,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.black.withValues(alpha: 0.14),
+                      color: Colors.black.withValues(alpha: 0.22),
                     ),
                     alignment: Alignment.center,
                     child: Icon(
@@ -615,7 +614,7 @@ class LiquidGlassLensButton extends StatelessWidget {
   }
 }
 
-/// Plovoucí skleněná pilulka nad `GlassSurface`.
+/// Plovoucí skleněná pilulka bez ostrých bílých rámečků.
 class LiquidGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -653,7 +652,7 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
       },
       child: AnimatedScale(
         scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 130),
+        duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(999),
@@ -665,18 +664,19 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
             edge: false,
             shadows: const [
               BoxShadow(
-                color: Color(0x2E000000),
-                blurRadius: 14,
+                color: Color(0x28000000),
+                blurRadius: 12,
                 offset: Offset(0, 4),
               ),
             ],
             padding: EdgeInsets.zero,
             child: ColoredBox(
               color: active
-                  ? const Color(0xCC0A0A0E)
-                  : Colors.black.withValues(alpha: 0.14),
+                  ? const Color(0xE0141418)
+                  : Colors.black.withValues(alpha: 0.20),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
