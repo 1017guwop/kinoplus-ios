@@ -61,7 +61,7 @@ private final class HomeIndicatorController {
 }
 
 extension FlutterViewController {
-    private static func swizzleMethod(_ originalSel: Selector, with swizzledSel: Selector) {
+    private static func swizzleMethod(_ originalSel: Selector, _ swizzledSel: Selector) {
         guard let originalMethod = class_getInstanceMethod(FlutterViewController.self, originalSel),
               let swizzledMethod = class_getInstanceMethod(FlutterViewController.self, swizzledSel)
         else {
@@ -403,8 +403,6 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
     }
 
     @objc private func handleDidBecomeActive() {
-        // Při zavření Oznamovacího centra (`willResignActive` -> `didBecomeActive`) nebyla aplikace v pozadí:
-        // nikdy nesmíme sahat na AVAudioSession ani flushovat AVSampleBufferDisplayLayer!
         guard wasInBackground else { return }
         wasInBackground = false
         recoverAudioSessionAndDisplay(resumeIfDesired: false)
@@ -889,7 +887,6 @@ final class KSPlayerPlatformView: NSObject, FlutterPlatformView, KSPlayerLayerDe
                 isPlaying = true
             }
         case .paused:
-            // Opožděná `willSet` notifikace `.paused` krátce po příkazu `play` se ignoruje
             if desiredPlaying, inEchoWindow {
                 return
             }

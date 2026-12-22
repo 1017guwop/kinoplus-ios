@@ -199,7 +199,7 @@ jobs:
           }
 
           extension FlutterViewController {
-              private static func swizzleMethod(_ originalSel: Selector, with swizzledSel: Selector) {
+              private static func swizzleMethod(_ originalSel: Selector, _ swizzledSel: Selector) {
                   guard let originalMethod = class_getInstanceMethod(FlutterViewController.self, originalSel),
                         let swizzledMethod = class_getInstanceMethod(FlutterViewController.self, swizzledSel)
                   else {
