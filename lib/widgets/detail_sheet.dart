@@ -99,10 +99,12 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       _didInitDeps = true;
       final appState = AppStateScope.of(context);
       if (appState.storage.loadShowCsfdRating()) {
+        // Zobrazíme veřejnou cache okamžitě v 0 ms (hvězdičky se případně dotáhnou v _loadDetail)
         final cached = CsfdService.instance.getCachedTitle(
           appState.storage,
           mediaType: widget.mediaType,
           tmdbId: widget.tmdbId,
+          requireAuth: false,
         );
         if (cached != null) {
           _csfdInfo = cached;
@@ -139,7 +141,6 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         season: widget.mediaType == 'tv' ? _selectedSeason : null,
         episode: widget.mediaType == 'tv' ? 1 : null,
       );
-      // Tiché předvyhledání streamů na pozadí pouze na Wi-Fi do mezipaměti AppState
       unawaited(
         appState
             .searchAllStreams(playCtx)
@@ -148,11 +149,17 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     });
   }
 
+  bool _needsCsfdRefresh(AppState appState) {
+    if (_csfdInfo == null) return true;
+    final csfdLogged = CsfdService.instance.isLoggedIn(appState.storage);
+    return csfdLogged && !_csfdInfo!.fetchedWithAuth;
+  }
+
   Future<void> _loadDetail() async {
     final appState = AppStateScope.of(context);
     final showCsfd = appState.storage.loadShowCsfdRating();
 
-    if (widget.fallback != null && showCsfd && _csfdInfo == null) {
+    if (widget.fallback != null && showCsfd && _needsCsfdRefresh(appState)) {
       unawaited(_loadCsfdInfo(appState, widget.fallback!));
     }
 
@@ -171,7 +178,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
           _selectedSeason = det.seasons.first.seasonNumber;
         }
       });
-      if (showCsfd) {
+      if (showCsfd && _needsCsfdRefresh(appState)) {
         unawaited(_loadCsfdInfo(appState, det.item));
       }
       if (widget.mediaType == 'tv' && det.seasons.isNotEmpty) {
@@ -550,7 +557,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
+                    horizontal: 10,
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
@@ -573,11 +580,15 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                           children: [
                             GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () => _submitCsfdRating(appState, item, 0),
+                              onTap: () => _submitCsfdRating(
+                                appState,
+                                item,
+                                currentStars == 0 ? -1 : 0,
+                              ),
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 160),
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
+                                  horizontal: 9,
                                   vertical: 7,
                                 ),
                                 decoration: BoxDecoration(
@@ -610,11 +621,11 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                   onTap: () => _submitCsfdRating(
                                     appState,
                                     item,
-                                    starVal,
+                                    currentStars == starVal ? -1 : starVal,
                                   ),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
+                                      horizontal: 4,
                                       vertical: 4,
                                     ),
                                     child: AnimatedScale(
@@ -635,25 +646,54 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                 );
                               }),
                             ),
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                AppHaptics.light();
-                                setState(() => _ratingBarOpen = false);
-                              },
-                              child: Container(
-                                width: 30,
-                                height: 30,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.10),
-                                  shape: BoxShape.circle,
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (currentStars != null) ...[
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => _submitCsfdRating(
+                                      appState,
+                                      item,
+                                      -1,
+                                    ),
+                                    child: Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0x33FF453A),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        CupertinoIcons.trash,
+                                        color: Color(0xFFFF6961),
+                                        size: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    AppHaptics.light();
+                                    setState(() => _ratingBarOpen = false);
+                                  },
+                                  child: Container(
+                                    width: 30,
+                                    height: 30,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.10),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      CupertinoIcons.xmark,
+                                      color: Colors.white70,
+                                      size: 14,
+                                    ),
+                                  ),
                                 ),
-                                child: const Icon(
-                                  CupertinoIcons.xmark,
-                                  color: Colors.white70,
-                                  size: 14,
-                                ),
-                              ),
+                              ],
                             ),
                           ],
                         ),

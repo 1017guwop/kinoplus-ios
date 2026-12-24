@@ -1762,6 +1762,7 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
   bool _showPass = false;
   bool _busy = false;
   bool _loggedIn = false;
+  String _savedUsername = '';
   bool _init = false;
 
   @override
@@ -1771,7 +1772,8 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
     _init = true;
     final st = AppStateScope.of(context).storage;
     _starRatingEnabled = st.loadCsfdStarRatingEnabled();
-    _userCtrl = TextEditingController(text: st.loadCsfdUsername());
+    _savedUsername = st.loadCsfdUsername();
+    _userCtrl = TextEditingController(text: _savedUsername);
     _passCtrl = TextEditingController(text: st.loadCsfdPassword());
     _loggedIn = CsfdService.instance.isLoggedIn(st);
   }
@@ -1801,7 +1803,8 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
         setState(() {
           _busy = false;
           _starRatingEnabled = true;
-          _loggedIn = true;
+          _loggedIn = CsfdService.instance.isLoggedIn(st);
+          _savedUsername = st.loadCsfdUsername();
         });
         NetflixTheme.showIosToast(context, 'Přihlášeno na ČSFD.cz');
       } else {
@@ -1832,7 +1835,10 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
     await CsfdService.instance.logout(st);
     if (!mounted) return;
     _passCtrl.clear();
-    setState(() => _loggedIn = false);
+    setState(() {
+      _loggedIn = false;
+      _savedUsername = st.loadCsfdUsername();
+    });
     NetflixTheme.showIosToast(context, 'Odhlášeno z ČSFD.cz');
   }
 
@@ -1840,7 +1846,9 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
   Widget build(BuildContext context) {
     final st = AppStateScope.of(context).storage;
     final mq = MediaQuery.of(context);
-    final userDisplay = _userCtrl.text.trim();
+    final userDisplay = _savedUsername.isNotEmpty
+        ? _savedUsername
+        : _userCtrl.text.trim();
 
     return _SettingsTheme.scaffold(
       context: context,
@@ -1915,6 +1923,19 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
                 ],
               ),
             ),
+            if (!_starRatingEnabled)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(6, 8, 6, 0),
+                child: Text(
+                  'Pro zobrazení tlačítka „Hodnotit“ v detailu filmu zapněte přepínač výše.',
+                  style: TextStyle(
+                    fontFamily: NetflixTheme.bodyFont,
+                    color: _SettingsTheme.textMuted,
+                    fontSize: 12.5,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ),
           ],
           _SettingsTheme.sectionHeading('Přihlášení ČSFD.cz', top: 20),
           _SettingsTheme.floatingLabelInput(
@@ -1935,7 +1956,8 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
           ),
           const SizedBox(height: 20),
           _SettingsTheme.primaryButton(
-            label: _loggedIn ? 'Obnovit přihlášení na ČSFD' : 'Přihlásit se na ČSFD',
+            label:
+                _loggedIn ? 'Obnovit přihlášení na ČSFD' : 'Přihlásit se na ČSFD',
             loading: _busy,
             onTap: _login,
           ),
@@ -2937,12 +2959,12 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ),
           ),
 
-          // Samostatná sekce „Hodnocení“ se dvěma nezávislými přepínači (TMDB % a ČSFD %)
           _SettingsTheme.sectionHeading('Hodnocení', top: 24),
           _SettingsTheme.switchCard(
             icon: CupertinoIcons.chart_bar_alt_fill,
             title: 'Zobrazit hodnocení TMDB (%)',
-            subtitle: 'Zobrazí procentuální hodnocení a shodu z The Movie Database',
+            subtitle:
+                'Zobrazí procentuální hodnocení a shodu z The Movie Database',
             value: showTmdb,
             onChanged: (v) async {
               await appState.storage.saveShowTmdbRating(v);
