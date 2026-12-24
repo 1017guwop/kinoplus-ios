@@ -1,0 +1,47 @@
+name: kinoplus
+description: KinoPlus nativní iOS streamovací aplikace (bez serveru).
+publish_to: "none"
+version: 1.9.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  dio: ^5.7.0
+  shared_preferences: ^2.3.3
+  crypto: ^3.0.6
+  convert: ^3.1.2
+  xml: ^6.5.0
+  archive: ^3.6.1
+  cached_network_image: ^3.4.1
+  url_launcher: ^6.3.1
+  path_provider: ^2.1.5
+  palette_generator: ^0.3.3+4
+  wakelock_plus: ^1.2.8
+  audio_session: ^0.1.21
+  audio_service: ^0.18.15
+  webview_flutter: ^4.10.0
+  webview_flutter_wkwebview: ^3.16.0
+  liquid_glass_shader: ^0.4.1
+  image_picker: ^1.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: false
+  ios: true
+  image_path: "assets/icon.png"
+  remove_alpha_ios: true
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon.png
+    - assets/fanart.jpg
+    - assets/logo.png
