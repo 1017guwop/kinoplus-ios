@@ -1,11 +1,9 @@
-import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
-import '../services/csfd_service.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
 import '../widgets/hero_billboard.dart';
@@ -33,7 +31,6 @@ class _HomeScreenState extends State<HomeScreen> {
   // Dynamické ztmavení horní lišty při scrollování: nahoře slabý/krátký fade, dole neprůhledná clona pod KINO+
   final ValueNotifier<double> _headerFadeNotifier = ValueNotifier<double>(0.0);
   double _lastScrollOffset = 0.0;
-  String _lastCsfdPrefetchSig = '';
 
   List<MediaItem> _gridItems = [];
   int _gridPage = 1;
@@ -248,32 +245,6 @@ class _HomeScreenState extends State<HomeScreen> {
       if (seen.add(it.id)) list.add(it);
     }
     return list;
-  }
-
-  void _scheduleCsfdPrefetch(AppState appState, List<MediaItem> heroItems) {
-    if (appState.loadingHome || !appState.storage.loadShowCsfdRating()) return;
-
-    final targets = <MediaItem>[
-      ...heroItems,
-      ...appState.trending.take(8),
-      ...appState.newReleases.take(6),
-    ];
-    if (targets.isEmpty) return;
-
-    final sig = targets.map((e) => e.uniqueKey).take(14).join(',');
-    if (sig.isEmpty || sig == _lastCsfdPrefetchSig) return;
-    _lastCsfdPrefetchSig = sig;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      unawaited(
-        CsfdService.instance.prefetchCsfdRatings(
-          appState.storage,
-          targets,
-          maxItems: 14,
-        ),
-      );
-    });
   }
 
   @override
@@ -617,8 +588,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final heroItems = _buildHeroItems(appState);
-    _scheduleCsfdPrefetch(appState, heroItems);
-
     final double feedBottomHeight =
         ((bottomPad > 0.0 ? bottomPad : 12.0) + 88.0).toDouble();
 
@@ -630,10 +599,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       slivers: [
         CupertinoSliverRefreshControl(
-          onRefresh: () {
-            _lastCsfdPrefetchSig = '';
-            return appState.loadHome(forceRefresh: true);
-          },
+          onRefresh: () => appState.loadHome(forceRefresh: true),
         ),
         if (heroItems.isNotEmpty)
           SliverToBoxAdapter(
@@ -641,6 +607,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: HeroBillboard(
                 items: heroItems,
                 onPlay: (item, heroTag) {
+                  // Přímé spuštění výběru streamu bez dodatečného ČSFD požadavku
                   if (item.mediaType == 'tv') {
                     showTitleDetailModal(
                       context,

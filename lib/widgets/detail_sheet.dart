@@ -99,7 +99,6 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       _didInitDeps = true;
       final appState = AppStateScope.of(context);
       if (appState.storage.loadShowCsfdRating()) {
-        // Zobrazíme veřejnou cache okamžitě v 0 ms (hvězdičky se případně dotáhnou v _loadDetail)
         final cached = CsfdService.instance.getCachedTitle(
           appState.storage,
           mediaType: widget.mediaType,
@@ -513,7 +512,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                     transitionBuilder: (child, anim) => FadeTransition(
                       opacity: anim,
                       child: ScaleTransition(
-                        scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
+                        scale:
+                            Tween<double>(begin: 0.92, end: 1.0).animate(anim),
                         child: child,
                       ),
                     ),
@@ -630,7 +630,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                     ),
                                     child: AnimatedScale(
                                       scale: filled ? 1.12 : 1.0,
-                                      duration: const Duration(milliseconds: 180),
+                                      duration:
+                                          const Duration(milliseconds: 180),
                                       curve: Curves.easeOutBack,
                                       child: Icon(
                                         filled
@@ -660,8 +661,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                     child: Container(
                                       width: 30,
                                       height: 30,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0x33FF453A),
+                                      decoration: const BoxDecoration(
+                                        color: Color(0x33FF453A),
                                         shape: BoxShape.circle,
                                       ),
                                       child: const Icon(
@@ -683,7 +684,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                     width: 30,
                                     height: 30,
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.10),
+                                      color:
+                                          Colors.white.withValues(alpha: 0.10),
                                       shape: BoxShape.circle,
                                     ),
                                     child: const Icon(
@@ -1148,7 +1150,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final isLandscape = mq.size.width > mq.size.height;
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
-    final double backdropHeight = topPad + (isLandscape ? 210.0 : 260.0);
+    // Posun obrázku a obsahu níž o ~30 px pro více prostoru v horní části scény
+    final double backdropHeight = topPad + (isLandscape ? 240.0 : 290.0);
     final double contentTop = backdropHeight - 64.0;
     final vod = item?.vodInfo;
     final isTv = (item?.mediaType ?? widget.mediaType) == 'tv';
@@ -1201,7 +1204,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         ? CachedNetworkImage(
             imageUrl: bgUrl,
             fit: BoxFit.cover,
-            alignment: Alignment.center,
+            alignment: const Alignment(0.0, -0.35),
             memCacheWidth: 900,
             maxWidthDiskCache: 900,
             filterQuality: FilterQuality.low,
@@ -1209,6 +1212,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
             errorWidget: (_, __, ___) => Image.asset(
               'assets/fanart.jpg',
               fit: BoxFit.cover,
+              alignment: const Alignment(0.0, -0.35),
               cacheWidth: 900,
               filterQuality: FilterQuality.low,
             ),
@@ -1216,6 +1220,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         : Image.asset(
             'assets/fanart.jpg',
             fit: BoxFit.cover,
+            alignment: const Alignment(0.0, -0.35),
             cacheWidth: 900,
             filterQuality: FilterQuality.low,
           );
@@ -1266,9 +1271,9 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                 gradient: LinearGradient(
                                   begin: Alignment.topCenter,
                                   end: Alignment.bottomCenter,
-                                  stops: [0.0, 0.24, 0.48, 0.72, 0.90, 1.0],
+                                  stops: [0.0, 0.16, 0.50, 0.74, 0.91, 1.0],
                                   colors: [
-                                    Color(0x55000000),
+                                    Color(0x28000000),
                                     Color(0x00000000),
                                     Color(0x00000000),
                                     Color(0x750A0A0C),
@@ -1588,25 +1593,24 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
               ],
             ),
 
-          // Pevný horní ochranný tmavý gradient pod SafeArea proti najíždění tlačítek do hodin
+          // Jemný a kratší horní gradient pod stavovým řádkem (~50 % světlejší než dříve)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
             child: IgnorePointer(
               child: Container(
-                height: topPad + 60.0,
-                decoration: const BoxDecoration(
+                height: topPad + 24.0,
+                decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0xFF0A0A0C),
-                      Color(0xF50A0A0C),
-                      Color(0xB80A0A0C),
-                      Color(0x000A0A0C),
+                      Colors.black.withValues(alpha: 0.42),
+                      Colors.black.withValues(alpha: 0.18),
+                      Colors.transparent,
                     ],
-                    stops: [0.0, 0.52, 0.78, 1.0],
+                    stops: const [0.0, 0.58, 1.0],
                   ),
                 ),
               ),
