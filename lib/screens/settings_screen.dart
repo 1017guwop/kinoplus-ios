@@ -77,7 +77,7 @@ class _SettingsTheme {
                   children: [
                     Align(
                       alignment: Alignment.centerLeft,
-                      // Lehké kulaté tlačítko bez Impeller shader readbacku proti JANK_CRIT v nečinnosti
+                      // Rychlé kulaté tlačítko bez náročného shaderu / blur filtru v nečinnosti
                       child: _Pressable(
                         onTap: () => Navigator.of(context).pop(),
                         child: Container(
@@ -1876,7 +1876,7 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
             icon: CupertinoIcons.star_fill,
             title: 'Povolit hodnocení hvězdičkami na ČSFD',
             subtitle:
-                'Zobrazí hvězdičkovou dlaždici přímo v detailu titulu (výchozí vypnuto)',
+                'Zobrazí hvězdičkovou dlaždici pro udělování hodnocení v detailu titulu (výchozí vypnuto)',
             value: _starRatingEnabled,
             onChanged: (v) async {
               await st.saveCsfdStarRatingEnabled(v);
@@ -2984,7 +2984,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             icon: CupertinoIcons.star_fill,
             title: 'Povolit hodnocení hvězdičkami na ČSFD',
             subtitle:
-                'Zobrazí hvězdičkovou dlaždici pro udělování hodnocení v detailu titulu',
+                'Zobrazí hvězdičkovou dlaždici pro udělování hodnocení v detailu titulu (výchozí vypnuto)',
             value: csfdStarEnabled,
             onChanged: (v) async {
               await appState.storage.saveCsfdStarRatingEnabled(v);
@@ -3128,6 +3128,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ),
           ),
           const SizedBox(height: 10),
+          // RepaintBoundary zabrání zbytečnému překreslování okolních widgetů
           RepaintBoundary(
             child: Container(
               decoration: BoxDecoration(
@@ -3421,78 +3422,82 @@ class _SubtitlesSettingsPageState extends State<SubtitlesSettingsPage> {
       title: 'Titulky',
       child: ListView(
         physics: const BouncingScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(
-          16,
-          mq.padding.top + 66,
-          16,
-          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
-        ),
+        // RepaintBoundary izoluje statický náhled a posuvník od scrollovacího listu
         children: [
-          _SettingsTheme.sectionHeading('Živý náhled', top: 8),
-          Container(
-            height: 186,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Stack(
-              fit: StackFit.expand,
+          RepaintBoundary(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Image.asset(
-                  'assets/fanart.jpg',
-                  fit: BoxFit.cover,
-                  cacheWidth: 720,
-                  filterQuality: FilterQuality.low,
-                  opacity: const AlwaysStoppedAnimation(0.5),
-                ),
-                const DecoratedBox(
+                _SettingsTheme.sectionHeading('Živý náhled', top: 8),
+                Container(
+                  height: 186,
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0x22000000), Color(0xAA000000)],
-                    ),
+                    borderRadius: BorderRadius.circular(18),
                   ),
-                ),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, 10, 16, previewPadBottom),
-                    child: Container(
-                      padding: s.subBgPreset == 0
-                          ? EdgeInsets.zero
-                          : const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                      decoration: BoxDecoration(
-                        color: previewBg,
-                        borderRadius: BorderRadius.circular(6),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.asset(
+                        'assets/fanart.jpg',
+                        fit: BoxFit.cover,
+                        cacheWidth: 720,
+                        filterQuality: FilterQuality.low,
+                        opacity: const AlwaysStoppedAnimation(0.5),
                       ),
-                      child: Text(
-                        'Takhle budou vypadat vaše titulky ve filmu.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: previewSize,
-                          height: 1.3,
-                          color: previewColor,
-                          fontWeight: s.subFontPreset == 1
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          fontFamily: s.subFontPreset == 2 ? 'Georgia' : null,
-                          shadows: s.subBgPreset == 0
-                              ? const [
-                                  Shadow(
-                                    color: Colors.black,
-                                    blurRadius: 8,
-                                    offset: Offset(0, 1.5),
-                                  ),
-                                ]
-                              : null,
-                          decoration: TextDecoration.none,
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x22000000), Color(0xAA000000)],
+                          ),
                         ),
                       ),
-                    ),
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding:
+                              EdgeInsets.fromLTRB(16, 10, 16, previewPadBottom),
+                          child: Container(
+                            padding: s.subBgPreset == 0
+                                ? EdgeInsets.zero
+                                : const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                            decoration: BoxDecoration(
+                              color: previewBg,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Takhle budou vypadat vaše titulky ve filmu.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: previewSize,
+                                height: 1.3,
+                                color: previewColor,
+                                fontWeight: s.subFontPreset == 1
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                fontFamily:
+                                    s.subFontPreset == 2 ? 'Georgia' : null,
+                                shadows: s.subBgPreset == 0
+                                    ? const [
+                                        Shadow(
+                                          color: Colors.black,
+                                          blurRadius: 8,
+                                          offset: Offset(0, 1.5),
+                                        ),
+                                      ]
+                                    : null,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],

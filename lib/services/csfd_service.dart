@@ -74,6 +74,7 @@ class _ParsedForm {
   final int csrfTokenLen;
   final String? permanentFieldName;
   final String permanentValue;
+  final String ratingFieldName;
 
   const _ParsedForm({
     required this.actionUrl,
@@ -85,6 +86,7 @@ class _ParsedForm {
     required this.csrfTokenLen,
     this.permanentFieldName,
     this.permanentValue = '1',
+    this.ratingFieldName = 'rating',
   });
 }
 
@@ -107,6 +109,10 @@ class CsfdService {
   );
   static final RegExp _inputTagRe = RegExp(
     r'<input\b([^>]*?)/?>',
+    caseSensitive: false,
+  );
+  static final RegExp _selectTagRe = RegExp(
+    r'<select\b([^>]*)>',
     caseSensitive: false,
   );
   static final RegExp _buttonTagRe = RegExp(
@@ -138,6 +144,10 @@ class CsfdService {
   );
   static final RegExp _scriptStyleRe = RegExp(
     r'<(?:script|style)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _secureHandleRe = RegExp(
+    r'secureHandle-form-stars-add=([A-Za-z0-9_=-]+)',
     caseSensitive: false,
   );
   static final RegExp _wsRe = RegExp(r'\s+');
@@ -173,7 +183,6 @@ class CsfdService {
   Future<({bool solved, int status, String html, Map<String, String> jar, String finalUrl})?>?
       _anubisInFlight;
 
-  /// Normalizuje jakoukoliv URL filmu/seriálu (např. `/recenze/` nebo `/`) na `/prehled/`.
   static String _normalizePrehledUrl(String rawUrl) {
     final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null || uri.path.isEmpty) return rawUrl;
@@ -197,7 +206,6 @@ class CsfdService {
     return HtmlUtils.unescape(raw).trim();
   }
 
-  /// Přesná kontrola celého CSS class tokenu (zabrání falešné shodě `inactive` vs `active`).
   static bool _hasCssClass(String attrs, String className) {
     final cls = _getAttr(attrs, 'class');
     if (cls == null || cls.isEmpty) return false;
@@ -364,7 +372,6 @@ class CsfdService {
     return '[${names.join(', ')}]';
   }
 
-  /// Spolehlivé parsování `%` pro červené, modré i šedé filmy na stránce `/prehled/`.
   static int? _parseAveragePct(String html) {
     final cleaned = _removeScriptAndStyle(html);
     for (final marker in const ['film-rating-average', 'rating-average']) {
@@ -375,7 +382,8 @@ class CsfdService {
         final gt = cleaned.indexOf('>', idx);
         if (gt >= 0) {
           final sliceEnd = (gt + 180).clamp(0, cleaned.length);
-          final plain = _stripTagsFast(cleaned.substring(gt + 1, sliceEnd), maxLen: 60);
+          final plain =
+              _stripTagsFast(cleaned.substring(gt + 1, sliceEnd), maxLen: 60);
           final m = _percentNumRe.firstMatch(plain);
           if (m != null) {
             final pct = int.tryParse(m.group(1) ?? '');
@@ -388,10 +396,10 @@ class CsfdService {
     return null;
   }
 
-  /// Vyřízne přesný HTML blok `.my-rating` pro čtení i extrakci `href` odkazů hvězdiček.
   static String _extractMyRatingSlice(String html) {
     final low = html.toLowerCase();
     for (final marker in const [
+      'form-stars-add',
       'id="my-rating"',
       "id='my-rating'",
       'class="my-rating',
@@ -403,30 +411,44 @@ class CsfdService {
     ]) {
       final idx = low.indexOf(marker);
       if (idx < 0) continue;
-      final start = (idx - 60).clamp(0, html.length);
+      final start = (idx - 350).clamp(0, html.length);
       final end = (idx + 5000).clamp(0, html.length);
       return html.substring(start, end);
     }
     return '';
   }
 
-  /// Vrací `null` pro nehodnocený titul; `0` vrací POUZE při skutečně uděleném *Odpad!*
-  /// (nikdy nebere `data-rating="0"` z neaktivního tlačítka ani `inactive` CSS třídu).
+  /// Vytáhne prvních ~400 znaků HTML kolem `form-stars-add` / `.my-rating` pro diagnostiku.
+  static String _extractFormStarsSnippet400(String html) {
+    final low = html.toLowerCase();
+    for (final marker in const [
+      'form-stars-add',
+      'securehandle-form-stars-add',
+      'my-rating',
+    ]) {
+      final idx = low.indexOf(marker);
+      if (idx < 0) continue;
+      final start = (idx - 120).clamp(0, html.length);
+      final end = (start + 400).clamp(0, html.length);
+      return html.substring(start, end).replaceAll(_wsRe, ' ').trim();
+    }
+    return 'none';
+  }
+
   static int? _parseUserStars(String html) {
     final scope = _extractMyRatingSlice(html);
     if (scope.isEmpty) return null;
 
-    // 1. Checked radio input (pokud formulář obsahuje radio buttony)
     for (final inp in _inputTagRe.allMatches(scope)) {
       final attrs = inp.group(1) ?? '';
       final name = (_getAttr(attrs, 'name') ?? '').toLowerCase();
-      if (name == 'rating' && attrs.toLowerCase().contains('checked')) {
+      if ((name == 'rating' || name == 'stars') &&
+          attrs.toLowerCase().contains('checked')) {
         final val = int.tryParse(_getAttr(attrs, 'value') ?? '');
         if (val != null && val >= 0 && val <= 5) return val;
       }
     }
 
-    // 2. Explicitní data-my-rating / data-user-rating na obalovém tagu (nikoliv data-rating na <a> hvězdě!)
     final wrapRe = RegExp(
       r'''data-(?:my|user)-rating\s*=\s*["']?([0-5])(?:["'\s>]|$)''',
       caseSensitive: false,
@@ -437,7 +459,6 @@ class CsfdService {
       if (val != null && val >= 0 && val <= 5) return val;
     }
 
-    // 3. Přesná kontrola aktivních <a> elementů hvězdiček & Odpad! uvnitř .my-rating
     int activeStarCount = 0;
     int? highestActiveDataRating;
     bool odpadIsActive = false;
@@ -452,7 +473,8 @@ class CsfdService {
 
       final clsLow = (_getAttr(attrs, 'class') ?? '').toLowerCase();
       final titleLow = (_getAttr(attrs, 'title') ?? '').toLowerCase();
-      final dataRatingStr = _getAttr(attrs, 'data-rating');
+      final dataRatingStr =
+          _getAttr(attrs, 'data-rating') ?? _getAttr(attrs, 'data-value');
       final dataRating =
           dataRatingStr != null ? int.tryParse(dataRatingStr) : null;
 
@@ -476,7 +498,6 @@ class CsfdService {
     if (highestActiveDataRating != null) return highestActiveDataRating;
     if (activeStarCount >= 1 && activeStarCount <= 5) return activeStarCount;
 
-    // 4. Třída stars-1 .. stars-5 na vlastním bloku .my-rating (nikdy stars-0!)
     final openTagEnd = scope.indexOf('>');
     if (openTagEnd > 0) {
       final openCls = _getAttr(scope.substring(0, openTagEnd), 'class') ?? '';
@@ -487,13 +508,11 @@ class CsfdService {
       }
     }
 
-    // Neaktivní / nehodnocený titul vždy vrací null
     return null;
   }
 
-  /// Vytáhne skutečný `href` odkaz hvězdičky přímo z HTML widgetu `.my-rating`
-  /// (`stars`: `0` = Odpad!, `1..5` = hvězdička, `-1` = smazání hodnocení).
-  static String? _extractStarHrefFromHtml(
+  /// Vytáhne skutečnou HTTP URL hvězdičky z `.my-rating` (IGNORUJE hash fragmenty `#secureHandle-...`!).
+  static String? _extractRealStarHref(
     String html,
     String pageUrl,
     int stars,
@@ -502,14 +521,15 @@ class CsfdService {
     if (scope.isEmpty) return null;
 
     final pageUri = Uri.parse(pageUrl);
-    String? candidate;
-
     for (final am in _anchorTagRe.allMatches(scope)) {
       final attrs = am.group(1) ?? '';
-      final rawHref = _getAttr(attrs, 'href');
-      if (rawHref == null ||
-          rawHref.isEmpty ||
-          rawHref == '#' ||
+      final rawHref =
+          _getAttr(attrs, 'data-url') ??
+          _getAttr(attrs, 'data-href') ??
+          _getAttr(attrs, 'href');
+      if (rawHref == null || rawHref.isEmpty) continue;
+      // Nikdy nebereme holé #fragmenty (Dio je při HTTP dotazu odřízne!) ani javascript:
+      if (rawHref.startsWith('#') ||
           rawHref.toLowerCase().startsWith('javascript:')) {
         continue;
       }
@@ -525,7 +545,6 @@ class CsfdService {
 
       final resolved = pageUri.resolve(rawHref);
       if (!resolved.host.toLowerCase().contains('csfd.cz')) continue;
-      // Nikdy nebereme holý kořenový odkaz bez cesty nebo query parametrů
       if ((resolved.path.isEmpty || resolved.path == '/') &&
           resolved.queryParameters.isEmpty) {
         continue;
@@ -540,8 +559,7 @@ class CsfdService {
             clsLow.contains('remove') ||
             titleLow.contains('smazat') ||
             titleLow.contains('zrušit')) {
-          candidate = resolved.toString();
-          break;
+          return resolved.toString();
         }
       } else if (stars == 0) {
         if (dataRating == 0 ||
@@ -550,22 +568,19 @@ class CsfdService {
             clsLow.contains('odpad') ||
             titleLow.contains('odpad') ||
             innerLow.contains('odpad')) {
-          candidate = resolved.toString();
-          break;
+          return resolved.toString();
         }
       } else {
         final qpRating = resolved.queryParameters['rating'];
         if (dataRating == stars ||
             qpRating == '$stars' ||
             hrefLow.contains('rating=$stars') ||
-            (clsLow.contains('star-$stars'))) {
-          candidate = resolved.toString();
-          break;
+            clsLow.contains('star-$stars')) {
+          return resolved.toString();
         }
       }
     }
-
-    return candidate;
+    return null;
   }
 
   static _ParsedForm _parseForm(
@@ -582,16 +597,17 @@ class CsfdService {
     int csrfTokenLen = 0;
     String? permanentField;
     String permanentValue = '1';
+    String ratingFieldName = 'rating';
 
     final searchSpace = isLoginForm ? html : _extractMyRatingSlice(html);
     RegExpMatch? chosen;
-    int count = 0;
-    for (final fm in _formRe.allMatches(searchSpace)) {
-      if (++count > 8) break;
-      final attrsLow = (fm.group(1) ?? '').toLowerCase();
-      final innerLow = (fm.group(2) ?? '').toLowerCase();
 
-      if (isLoginForm) {
+    if (isLoginForm) {
+      int count = 0;
+      for (final fm in _formRe.allMatches(searchSpace)) {
+        if (++count > 8) break;
+        final attrsLow = (fm.group(1) ?? '').toLowerCase();
+        final innerLow = (fm.group(2) ?? '').toLowerCase();
         if (attrsLow.contains('frm-loginform') ||
             attrsLow.contains('cas.csfd.cz') ||
             innerLow.contains('loginform-submit') ||
@@ -605,24 +621,49 @@ class CsfdService {
         if (chosen == null && innerLow.contains('password')) {
           chosen = fm;
         }
-      } else {
-        if (attrsLow.contains('rating') ||
-            innerLow.contains('ratingform') ||
-            innerLow.contains('name="rating"') ||
-            innerLow.contains("name='rating'") ||
-            innerLow.contains('name=rating')) {
-          chosen = fm;
-          break;
+      }
+    } else {
+      // Hledáme formulář hodnocení v bloku `.my-rating` i v celém HTML kolem `form-stars-add`
+      for (final space in [if (searchSpace.isNotEmpty) searchSpace, html]) {
+        for (final fm in _formRe.allMatches(space)) {
+          final attrsLow = (fm.group(1) ?? '').toLowerCase();
+          final innerLow = (fm.group(2) ?? '').toLowerCase();
+          if (attrsLow.contains('form-stars-add') ||
+              attrsLow.contains('rating') ||
+              attrsLow.contains('hodnoceni') ||
+              innerLow.contains('form-stars') ||
+              innerLow.contains('ratingform') ||
+              innerLow.contains('name="rating"') ||
+              innerLow.contains("name='rating'") ||
+              innerLow.contains('name=rating') ||
+              innerLow.contains('name="stars"') ||
+              innerLow.contains('securehandle')) {
+            chosen = fm;
+            break;
+          }
         }
+        if (chosen != null) break;
       }
     }
 
     if (chosen != null) {
       final attrs = chosen.group(1) ?? '';
       final inner = chosen.group(2) ?? '';
-      final rawAct = _getAttr(attrs, 'action');
-      if (rawAct != null && rawAct.isNotEmpty) {
+      final rawAct = _getAttr(attrs, 'action') ??
+          _getAttr(attrs, 'data-action') ??
+          _getAttr(attrs, 'data-url');
+      if (rawAct != null && rawAct.isNotEmpty && !rawAct.startsWith('#')) {
         actionUrl = Uri.parse(pageUrl).resolve(rawAct).toString();
+      }
+
+      for (final sel in _selectTagRe.allMatches(inner)) {
+        final sName = _getAttr(sel.group(1) ?? '', 'name');
+        if (sName != null &&
+            (sName.toLowerCase().contains('rating') ||
+                sName.toLowerCase().contains('star'))) {
+          ratingFieldName = sName;
+          break;
+        }
       }
 
       for (final inp in _inputTagRe.allMatches(inner)) {
@@ -650,6 +691,11 @@ class CsfdService {
             (nameLow.contains('permanent') || nameLow.contains('remember'))) {
           permanentField = name;
           permanentValue = val.isNotEmpty ? val : '1';
+        } else if (!isLoginForm &&
+            (nameLow == 'rating' ||
+                nameLow == 'stars' ||
+                nameLow.contains('rating'))) {
+          ratingFieldName = name;
         }
       }
 
@@ -679,6 +725,7 @@ class CsfdService {
       csrfTokenLen: csrfTokenLen,
       permanentFieldName: permanentField,
       permanentValue: permanentValue,
+      ratingFieldName: ratingFieldName,
     );
   }
 
@@ -1125,7 +1172,7 @@ class CsfdService {
       final resolved = Uri.parse(curUrl).resolve(nextLoc).toString();
       LogService.instance.log(
         'CSFD',
-        'LOGIN redirect hop ${hop + 1}: GET $resolved | cookies=${_formatCookieNames(jar)}',
+        'Redirect hop ${hop + 1}: GET $resolved | cookies=${_formatCookieNames(jar)}',
       );
       final res = await _request(
         'GET',
@@ -1528,7 +1575,6 @@ class CsfdService {
         return null;
       }
 
-      // Vždy stahujeme `/prehled/` (obsahuje widget `.my-rating` i spolehlivé `%` pro všechny filmy)
       final prehledUrl = _normalizePrehledUrl(filmUrl);
       final (detSt, filmHtml, jar2, resolvedFilmUrl, detAnubis) =
           await _getWithAnubis(storage, prehledUrl, cookies);
@@ -1581,15 +1627,40 @@ class CsfdService {
     }
   }
 
-  /// Hromadné přednačítání při startu je vypnuto (bezpečný no-op).
   Future<void> prefetchCsfdRatings(
     StorageService storage,
     List<MediaItem> items, {
     int maxItems = 12,
   }) async {}
 
+  /// Zpracuje odpověď (případně Nette JSON `{snippets: ...}`) a zjistí aktuální hvězdičky.
+  static (String htmlForParse, int? parsedPct, int? parsedStars)
+      _inspectRateResponse(String rawBody) {
+    var htmlScope = rawBody;
+    try {
+      final decoded = jsonDecode(rawBody);
+      if (decoded is Map) {
+        final buf = StringBuffer();
+        if (decoded['snippets'] is Map) {
+          for (final v in (decoded['snippets'] as Map).values) {
+            if (v != null) buf.write(v.toString());
+          }
+        }
+        if (decoded['html'] != null) buf.write(decoded['html'].toString());
+        if (buf.isNotEmpty) htmlScope = buf.toString();
+      }
+    } catch (_) {}
+
+    final pct = _parseAveragePct(htmlScope);
+    final stars = _extractMyRatingSlice(htmlScope).isNotEmpty
+        ? _parseUserStars(htmlScope)
+        : null;
+    return (htmlScope, pct, stars);
+  }
+
   /// Odešle hodnocení na ČSFD (`0` = Odpad!, `1`..`5` = hvězdičky, `-1` = smazat)
-  /// pomocí skutečné `href` URL hvězdičky vytažené přímo z `.my-rating` na `/prehled/`.
+  /// pomocí skutečného Nette formuláře (`form-stars-add`) / AJAX endpointu (bez `#` fragmentů)
+  /// a následně na `/prehled/` skutečně ověří, zda se hodnocení uložilo (`userStars == stars`).
   Future<CsfdTitleInfo> rateTitle(
     StorageService storage,
     String csfdUrl,
@@ -1645,9 +1716,30 @@ class CsfdService {
         }
       }
 
+      // Diagnostika přesného HTML kolem `form-stars-add` / `.my-rating` (400 znaků)
+      final formSnippet = _extractFormStarsSnippet400(filmHtml);
+      LogService.instance.log(
+        'CSFD',
+        'RATE HTML snippet (form-stars-add): $formSnippet',
+      );
+
+      final myRatingSlice = _extractMyRatingSlice(filmHtml);
+      if (myRatingSlice.isEmpty && !filmHtml.contains('form-stars-add')) {
+        sw.stop();
+        LogService.instance.log(
+          'CSFD',
+          'RATE nedostupné: titul nemá na ČSFD aktivní formulář hodnocení',
+        );
+        throw Exception('Titul zatím nelze na ČSFD hodnotit.');
+      }
+
       final originUrl = Uri.parse(effectivePageUrl).origin;
-      final extractedStarHref =
-          _extractStarHrefFromHtml(filmHtml, effectivePageUrl, stars);
+      final ratingForm =
+          _parseForm(filmHtml, effectivePageUrl, isLoginForm: false);
+      final realStarHref =
+          _extractRealStarHref(filmHtml, effectivePageUrl, stars);
+      final secureMatch = _secureHandleRe.firstMatch(filmHtml);
+      final secureHandleVal = secureMatch?.group(1) ?? '';
 
       int postSt;
       String postHtml;
@@ -1656,74 +1748,25 @@ class CsfdService {
       List<String> sentCookies;
       String targetUrlUsed;
 
-      if (extractedStarHref != null && extractedStarHref.isNotEmpty) {
-        targetUrlUsed = extractedStarHref;
-        LogService.instance.log(
-          'CSFD',
-          'RATE star href vytažen: method=GET | target=$targetUrlUsed | stars=$stars | referer=$effectivePageUrl',
-        );
-        var res = await _request(
-          'GET',
-          targetUrlUsed,
-          cookies: cookies,
-          followRedirects: false,
-          headers: {
-            'Origin': originUrl,
-            'Referer': effectivePageUrl,
-            'X-Requested-With': 'XMLHttpRequest',
-            'Accept': 'application/json, text/javascript, */*; q=0.01',
-          },
-        );
-        if (res.status == 405) {
-          LogService.instance.log(
-            'CSFD',
-            'RATE HTTP 405 na GET – opakuji jako POST na stejný href',
-          );
-          res = await _request(
-            'POST',
-            targetUrlUsed,
-            cookies: res.jar,
-            followRedirects: false,
-            headers: {
-              'Origin': originUrl,
-              'Referer': effectivePageUrl,
-              'X-Requested-With': 'XMLHttpRequest',
-              'Accept': 'application/json, text/javascript, */*; q=0.01',
-            },
-          );
-        }
-        postSt = res.status;
-        postHtml = res.html;
-        jarAfter = res.jar;
-        redirectLoc = res.location;
-        sentCookies = res.sentCookieNames;
-      } else {
-        // Fallback: skutečný <form> uvnitř .my-rating (nikdy naslepo slepená URL!)
-        final ratingForm =
-            _parseForm(filmHtml, effectivePageUrl, isLoginForm: false);
-        final hasValidForm = ratingForm.hiddenFields.isNotEmpty ||
-            ratingForm.actionUrl != effectivePageUrl;
-        if (!hasValidForm) {
-          sw.stop();
-          LogService.instance.log(
-            'CSFD',
-            'RATE chyba: v HTML /prehled/ nenalezen odkaz hvězdičky ani formulář .my-rating',
-          );
-          LogService.instance.logApi(
-            'CSFD',
-            'rate',
-            null,
-            sw.elapsedMilliseconds,
-            error: 'Chybí href hvězdičky v .my-rating',
-          );
-          throw Exception('Na stránce ČSFD nebylo nalezeno ovládání hodnocení.');
-        }
+      final hasRealFormAction = ratingForm.actionUrl != effectivePageUrl ||
+          ratingForm.hiddenFields.isNotEmpty;
 
+      if (hasRealFormAction) {
         final payload = <String, dynamic>{...ratingForm.hiddenFields};
+        if (secureHandleVal.isNotEmpty &&
+            !payload.containsKey('secureHandle')) {
+          // Přidáme jen pokud formulář nemá vlastní token/handle nebo pro Nette handle
+          if (ratingForm.hiddenFields.containsKey('secure_handle')) {
+            payload['secure_handle'] = secureHandleVal;
+          }
+        }
         if (stars < 0) {
           payload['delete'] = '1';
+          if (payload.containsKey(ratingForm.ratingFieldName)) {
+            payload.remove(ratingForm.ratingFieldName);
+          }
         } else {
-          payload['rating'] = stars.clamp(0, 5).toString();
+          payload[ratingForm.ratingFieldName] = stars.clamp(0, 5).toString();
         }
         if (ratingForm.submitName.isNotEmpty) {
           payload[ratingForm.submitName] = ratingForm.submitValue;
@@ -1732,7 +1775,8 @@ class CsfdService {
 
         LogService.instance.log(
           'CSFD',
-          'RATE POST form fallback: action=$targetUrlUsed | hidden=${ratingForm.hiddenNames} | '
+          'RATE POST form: action=$targetUrlUsed | hidden=${ratingForm.hiddenNames} | '
+              'ratingField=${ratingForm.ratingFieldName} | secureHandle=${secureHandleVal.isNotEmpty} | '
               'csrfFound=${ratingForm.hasCsrfToken} (len=${ratingForm.csrfTokenLen}) | '
               'payloadKeys=${payload.keys.toList()} | stars=$stars',
         );
@@ -1755,6 +1799,85 @@ class CsfdService {
         jarAfter = res.jar;
         redirectLoc = res.location;
         sentCookies = res.sentCookieNames;
+      } else if (realStarHref != null && realStarHref.isNotEmpty) {
+        targetUrlUsed = realStarHref;
+        LogService.instance.log(
+          'CSFD',
+          'RATE star href (non-hash): target=$targetUrlUsed | stars=$stars',
+        );
+        var res = await _request(
+          'GET',
+          targetUrlUsed,
+          cookies: cookies,
+          followRedirects: false,
+          headers: {
+            'Origin': originUrl,
+            'Referer': effectivePageUrl,
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json, text/javascript, */*; q=0.01',
+          },
+        );
+        if (res.status == 405) {
+          res = await _request(
+            'POST',
+            targetUrlUsed,
+            cookies: res.jar,
+            followRedirects: false,
+            headers: {
+              'Origin': originUrl,
+              'Referer': effectivePageUrl,
+              'X-Requested-With': 'XMLHttpRequest',
+              'Accept': 'application/json, text/javascript, */*; q=0.01',
+            },
+          );
+        }
+        postSt = res.status;
+        postHtml = res.html;
+        jarAfter = res.jar;
+        redirectLoc = res.location;
+        sentCookies = res.sentCookieNames;
+      } else if (secureHandleVal.isNotEmpty) {
+        // Fallback při novém Nette signálu form-stars-add s `secureHandle`
+        final targetUri = Uri.parse(effectivePageUrl).replace(
+          queryParameters: {
+            'do': 'ratingForm-submit',
+            'secureHandle': secureHandleVal,
+          },
+        );
+        targetUrlUsed = targetUri.toString();
+        final payload = <String, dynamic>{
+          if (stars < 0) 'delete': '1' else 'rating': stars.clamp(0, 5).toString(),
+          'secureHandle': secureHandleVal,
+        };
+        LogService.instance.log(
+          'CSFD',
+          'RATE POST secureHandle fallback: action=$targetUrlUsed | payloadKeys=${payload.keys.toList()} | stars=$stars',
+        );
+        final res = await _request(
+          'POST',
+          targetUrlUsed,
+          cookies: cookies,
+          formData: payload,
+          followRedirects: false,
+          headers: {
+            'Origin': originUrl,
+            'Referer': effectivePageUrl,
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json, text/javascript, */*; q=0.01',
+          },
+        );
+        postSt = res.status;
+        postHtml = res.html;
+        jarAfter = res.jar;
+        redirectLoc = res.location;
+        sentCookies = res.sentCookieNames;
+      } else {
+        sw.stop();
+        LogService.instance.log(
+          'CSFD',
+          'RATE chyba: nenalezen platný formulář ani non-hash endpoint pro hodnocení',
+        );
+        throw Exception('Titul zatím nelze na ČSFD hodnotit.');
       }
 
       LogService.instance.log(
@@ -1779,34 +1902,77 @@ class CsfdService {
         jarAfter = followJar;
       }
 
+      if (postSt >= 400) {
+        sw.stop();
+        LogService.instance.logApi(
+          'CSFD',
+          'rate',
+          postSt,
+          sw.elapsedMilliseconds,
+          error: 'HTTP $postSt',
+        );
+        throw Exception('Odeslání hodnocení na ČSFD selhalo (HTTP $postSt).');
+      }
+
+      if (jarAfter.isNotEmpty) {
+        await _saveSharedCookies(storage, jarAfter, saveAuth: true);
+      }
+
+      final int? expectedStars = stars < 0 ? null : stars.clamp(0, 5);
+      var (_, parsedPct, verifiedStars) = _inspectRateResponse(postHtml);
+      var confirmedByServer = (stars < 0 && postHtml.contains('my-rating') && verifiedStars == null) ||
+          (expectedStars != null && verifiedStars == expectedStars);
+
+      // Skutečné ověření z čerstvě staženého `/prehled/`, pokud to JSON/POST odpověď přímo nepotvrdila
+      if (!confirmedByServer) {
+        final (vSt, vHtml, vJar, _, _) = await _getWithAnubis(
+          storage,
+          effectivePageUrl,
+          jarAfter,
+          referer: effectivePageUrl,
+        );
+        if (vJar.isNotEmpty) {
+          jarAfter = vJar;
+          await _saveSharedCookies(storage, jarAfter, saveAuth: true);
+        }
+        if (vSt < 400) {
+          parsedPct = _parseAveragePct(vHtml) ?? parsedPct;
+          verifiedStars = _parseUserStars(vHtml);
+          confirmedByServer = verifiedStars == expectedStars;
+          LogService.instance.log(
+            'CSFD',
+            'RATE ověření na /prehled/: HTTP $vSt | expected=$expectedStars | '
+                'actual=$verifiedStars | confirmed=$confirmedByServer',
+          );
+        }
+      } else {
+        LogService.instance.log(
+          'CSFD',
+          'RATE potvrzeno přímo z odpovědi: expected=$expectedStars | actual=$verifiedStars',
+        );
+      }
+
       sw.stop();
       LogService.instance.logApi(
         'CSFD',
         'rate',
         postSt,
         sw.elapsedMilliseconds,
-        error: postSt >= 400 ? 'HTTP $postSt' : null,
+        error: confirmedByServer ? null : 'Hodnocení se nepropsalo na ČSFD',
       );
 
-      if (postSt >= 400) {
-        throw Exception('Odeslání hodnocení na ČSFD selhalo (HTTP $postSt).');
-      }
-      if (jarAfter.isNotEmpty) {
-        await _saveSharedCookies(storage, jarAfter, saveAuth: true);
+      if (!confirmedByServer) {
+        throw Exception(
+          'Hodnocení se na ČSFD nepotvrdilo (zkontrolujte přihlášení nebo diagnostický log).',
+        );
       }
 
-      // Po AJAX požadavku zkontrolujeme, zda odpověď nese nové `%` / hvězdičky; jinak ponecháme odeslanou hodnotu
-      final avgPct = _parseAveragePct(postHtml) ?? _parseAveragePct(filmHtml);
-      final parsedStarsAfter =
-          postHtml.contains('my-rating') ? _parseUserStars(postHtml) : null;
-      final finalUserStars = stars < 0
-          ? null
-          : (parsedStarsAfter ?? stars.clamp(0, 5));
+      final finalAvgPct = parsedPct ?? _parseAveragePct(filmHtml);
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final updated = CsfdTitleInfo(
         csfdUrl: effectivePageUrl,
-        ratingPct: avgPct,
-        userStars: finalUserStars,
+        ratingPct: finalAvgPct,
+        userStars: verifiedStars,
         expiresAtSec: nowSec + _cacheTtlSec,
         fetchedWithAuth: true,
       );

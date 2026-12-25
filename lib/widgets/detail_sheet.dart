@@ -78,6 +78,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   bool _csfdFetchInFlight = false;
   bool _ratingBarOpen = false;
   bool _ratingBusy = false;
+  int? _dragPreviewStars;
   bool _didInitDeps = false;
   Timer? _prewarmTimer;
 
@@ -225,7 +226,10 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final info = _csfdInfo;
     if (info == null || _ratingBusy) return;
     AppHaptics.medium();
-    setState(() => _ratingBusy = true);
+    setState(() {
+      _ratingBusy = true;
+      _dragPreviewStars = null;
+    });
     try {
       final updated = await CsfdService.instance.rateTitle(
         appState.storage,
@@ -295,7 +299,6 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     return null;
   }
 
-  /// Bezpečná kontrola, aby budoucí nebo čerstvě kinové filmy nikdy nezobrazovaly `Na VOD`.
   bool _shouldShowVodLabel(MediaItem item, VodInfo? vod) {
     if (vod == null || vod.vodLabel.isEmpty) return false;
     if (!vod.isOnVod) return true;
@@ -319,7 +322,6 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       if (relDt != null) {
         final normalizedRel = DateTime(relDt.year, relDt.month, relDt.day);
         if (normalizedRel.isAfter(today)) return false;
-        // Čerstvě v kinech bez potvrzeného budoucího VOD data
         if (vod.vodDate.isEmpty && today.difference(normalizedRel).inDays < 45) {
           return false;
         }
@@ -562,8 +564,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                       transitionBuilder: (child, anim) => FadeTransition(
                         opacity: anim,
                         child: ScaleTransition(
-                          scale: Tween<double>(begin: 0.92, end: 1.0)
-                              .animate(anim),
+                          scale:
+                              Tween<double>(begin: 0.92, end: 1.0).animate(anim),
                           child: child,
                         ),
                       ),
@@ -583,8 +585,16 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     );
   }
 
+  int _starFromDragDx(double dx, double totalWidth) {
+    if (totalWidth <= 0) return 1;
+    final ratio = (dx / totalWidth).clamp(0.0, 0.9999);
+    return (ratio * 5).floor() + 1;
+  }
+
   Widget _buildCsfdRatingBar(AppState appState, MediaItem item) {
     final currentStars = _csfdInfo?.userStars;
+    final shownStars = _dragPreviewStars ?? currentStars;
+
     return AnimatedSize(
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOutCubic,
@@ -643,7 +653,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                   vertical: 7,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: currentStars == 0
+                                  color: shownStars == 0
                                       ? Colors.white
                                       : Colors.white.withValues(alpha: 0.10),
                                   borderRadius: BorderRadius.circular(10),
@@ -651,7 +661,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                 child: Text(
                                   'Odpad!',
                                   style: TextStyle(
-                                    color: currentStars == 0
+                                    color: shownStars == 0
                                         ? _bgBlack
                                         : Colors.white70,
                                     fontSize: 12,
@@ -661,42 +671,84 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                 ),
                               ),
                             ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: List.generate(5, (idx) {
-                                final starVal = idx + 1;
-                                final filled = currentStars != null &&
-                                    currentStars >= starVal;
-                                return GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => _submitCsfdRating(
-                                    appState,
-                                    item,
-                                    currentStars == starVal ? -1 : starVal,
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 4,
+                            // Řada 5 celých hvězdiček s klepnutím i plynulým tažením prstem
+                            Expanded(
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final rowWidth = constraints.maxWidth;
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onHorizontalDragStart: (d) {
+                                      final next = _starFromDragDx(
+                                          d.localPosition.dx, rowWidth);
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _dragPreviewStars = next);
+                                    },
+                                    onHorizontalDragUpdate: (d) {
+                                      final next = _starFromDragDx(
+                                          d.localPosition.dx, rowWidth);
+                                      if (next != _dragPreviewStars) {
+                                        HapticFeedback.selectionClick();
+                                        setState(
+                                            () => _dragPreviewStars = next);
+                                      }
+                                    },
+                                    onHorizontalDragEnd: (_) {
+                                      final chosen = _dragPreviewStars;
+                                      if (chosen != null) {
+                                        _submitCsfdRating(
+                                            appState, item, chosen);
+                                      }
+                                    },
+                                    onHorizontalDragCancel: () {
+                                      if (_dragPreviewStars != null) {
+                                        setState(
+                                            () => _dragPreviewStars = null);
+                                      }
+                                    },
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: List.generate(5, (idx) {
+                                        final starVal = idx + 1;
+                                        final filled = shownStars != null &&
+                                            shownStars >= starVal;
+                                        return GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () => _submitCsfdRating(
+                                            appState,
+                                            item,
+                                            currentStars == starVal
+                                                ? -1
+                                                : starVal,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4.5,
+                                              vertical: 4,
+                                            ),
+                                            child: AnimatedScale(
+                                              scale: filled ? 1.12 : 1.0,
+                                              duration: const Duration(
+                                                  milliseconds: 140),
+                                              curve: Curves.easeOutBack,
+                                              child: Icon(
+                                                filled
+                                                    ? CupertinoIcons.star_fill
+                                                    : CupertinoIcons.star,
+                                                color: filled
+                                                    ? Colors.white
+                                                    : Colors.white60,
+                                                size: 24,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }),
                                     ),
-                                    child: AnimatedScale(
-                                      scale: filled ? 1.12 : 1.0,
-                                      duration:
-                                          const Duration(milliseconds: 180),
-                                      curve: Curves.easeOutBack,
-                                      child: Icon(
-                                        filled
-                                            ? CupertinoIcons.star_fill
-                                            : CupertinoIcons.star,
-                                        color: filled
-                                            ? Colors.white
-                                            : Colors.white60,
-                                        size: 23,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }),
+                                  );
+                                },
+                              ),
                             ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
@@ -729,7 +781,10 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () {
                                     AppHaptics.light();
-                                    setState(() => _ratingBarOpen = false);
+                                    setState(() {
+                                      _dragPreviewStars = null;
+                                      _ratingBarOpen = false;
+                                    });
                                   },
                                   child: Container(
                                     width: 30,
@@ -1222,14 +1277,12 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final csfdLogged = CsfdService.instance.isLoggedIn(appState.storage);
     final csfdPct = _csfdInfo?.ratingPct;
 
-    // 4. dlaždice se zobrazí vždy, když je povoleno ČSFD hodnocení, uživatel je přihlášený a má nalezenou URL
     final showCsfdRateTile = csfdStarEnabled &&
         csfdLogged &&
         _csfdInfo != null &&
         _csfdInfo!.csfdUrl.isNotEmpty &&
         item != null;
     final userStars = _csfdInfo?.userStars;
-    // Nehodnoceno: prázdná hvězda bez textu. Ohodnoceno: plná hvězda + `Odpad!` nebo `1`..`5`.
     final String? rateTileLabel = userStars == null
         ? null
         : (userStars == 0 ? 'Odpad!' : '$userStars');
