@@ -220,8 +220,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     }
   }
 
-  Future<void> _loadCsfdInfo(AppState appState, MediaItem item) async {
-    if (_csfdFetchInFlight) return;
+  /// Synchronizuje stav ČSFD (včetně smazaného hodnocení z PC, kdy server vrátí `null`).
+  Future<void> _loadCsfdInfo(
+    AppState appState,
+    MediaItem item, {
+    bool forceRefresh = false,
+  }) async {
+    if (_csfdFetchInFlight && !forceRefresh) return;
     _csfdFetchInFlight = true;
     try {
       final info = await CsfdService.instance.lookupTitle(
@@ -231,20 +236,28 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         year: item.year,
         mediaType: item.mediaType,
         tmdbId: item.id,
+        forceRefresh: forceRefresh,
       );
-      if (mounted && info != null) {
-        setState(() {
-          _csfdInfo = info;
-          if (info.isRatingLocked) {
-            _ratingBarOpen = false;
-          }
-        });
-        if (item.mediaType == 'tv' &&
-            appState.storage.loadCsfdStarRatingEnabled() &&
-            CsfdService.instance.isLoggedIn(appState.storage) &&
-            _episodes.isNotEmpty) {
-          unawaited(_loadSeasonEpisodeRatings(appState, _selectedSeason));
+      if (!mounted || info == null) return;
+      setState(() {
+        // ČSFD.cz je hlavní zdroj pravdy: pokud web vrátí `userRating100 == null`,
+        // okamžitě přepíšeme lokální stav zpět na prázdnou hvězdu „Hodnocení“.
+        _csfdInfo = info;
+        if (info.isRatingLocked) {
+          _ratingBarOpen = false;
         }
+      });
+      if (item.mediaType == 'tv' &&
+          appState.storage.loadCsfdStarRatingEnabled() &&
+          CsfdService.instance.isLoggedIn(appState.storage) &&
+          _episodes.isNotEmpty) {
+        unawaited(
+          _loadSeasonEpisodeRatings(
+            appState,
+            _selectedSeason,
+            forceRefresh: forceRefresh,
+          ),
+        );
       }
     } catch (_) {
     } finally {
@@ -252,7 +265,38 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     }
   }
 
-  Future<void> _loadSeasonEpisodeRatings(AppState appState, int seasonNum) async {
+  /// Ruční stažení detailu prstem dolů (`CupertinoSliverRefreshControl`) – čerstvý stav z ČSFD.
+  Future<void> _onPullToRefresh() async {
+    final appState = AppStateScope.of(context);
+    final item = _detail?.item ?? widget.fallback;
+    if (item == null) return;
+    AppHaptics.light();
+    final wantCsfd = appState.storage.loadShowCsfdRating() ||
+        appState.storage.loadCsfdStarRatingEnabled();
+    if (!wantCsfd) return;
+    await _loadCsfdInfo(appState, item, forceRefresh: true);
+    if (mounted &&
+        item.mediaType == 'tv' &&
+        appState.storage.loadCsfdStarRatingEnabled() &&
+        CsfdService.instance.isLoggedIn(appState.storage) &&
+        _csfdInfo != null &&
+        _csfdInfo!.csfdUrl.isNotEmpty) {
+      await _loadSeasonEpisodeRatings(
+        appState,
+        _selectedSeason,
+        forceRefresh: true,
+      );
+    }
+  }
+
+  Future<void> _loadSeasonEpisodeRatings(
+    AppState appState,
+    int seasonNum, {
+    bool forceRefresh = false,
+  }) async {
+    if (forceRefresh) {
+      _loadedSeasonRatings.remove(seasonNum);
+    }
     if (_loadedSeasonRatings.contains(seasonNum)) return;
     final csfdUrl = _csfdInfo?.csfdUrl ?? '';
     if (csfdUrl.isEmpty) return;
@@ -267,13 +311,20 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         seriesCsfdUrl: csfdUrl,
         tmdbId: widget.tmdbId,
         season: seasonNum,
+        forceRefresh: forceRefresh,
       );
-      if (!mounted || ratings.isEmpty) return;
-      setState(() {
-        for (final entry in ratings.entries) {
-          _episodeCsfdRatings['s${seasonNum}e${entry.key}'] = entry.value;
-        }
-      });
+      if (!mounted) return;
+      if (ratings.isNotEmpty || forceRefresh) {
+        setState(() {
+          if (forceRefresh) {
+            final prefix = 's${seasonNum}e';
+            _episodeCsfdRatings.removeWhere((k, _) => k.startsWith(prefix));
+          }
+          for (final entry in ratings.entries) {
+            _episodeCsfdRatings['s${seasonNum}e${entry.key}'] = entry.value;
+          }
+        });
+      }
     } catch (_) {
       _loadedSeasonRatings.remove(seasonNum);
     }
@@ -683,6 +734,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     );
   }
 
+  /// Všechny akční dlaždice mají pevné boxy pro ikonu (22 px) i popisek (15 px),
+  /// aby byly *Můj seznam*, *Hodnocení* / *Zamčeno*, *Trailer* a *Zdroje* vždy srovnané na stejnou výšku.
   Widget _buildActionTile({
     required IconData icon,
     required String label,
@@ -691,27 +744,39 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     bool disabled = false,
     bool animateToggle = false,
   }) {
-    final Widget iconWidget = Icon(
-      icon,
-      color: Colors.white,
-      size: 20,
+    final Widget iconWidget = SizedBox(
+      width: 24,
+      height: 22,
+      child: Center(
+        child: Icon(
+          icon,
+          color: Colors.white,
+          size: 20,
+        ),
+      ),
     );
-    final Widget labelWidget = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 11.5,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        decoration: TextDecoration.none,
+    final Widget labelWidget = SizedBox(
+      height: 15,
+      child: Center(
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11.5,
+            height: 1.1,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.15,
+            decoration: TextDecoration.none,
+          ),
+        ),
       ),
     );
 
     return Expanded(
       child: Opacity(
-        opacity: disabled ? 0.42 : 1.0,
+        opacity: disabled ? 0.48 : 1.0,
         child: LiquidGlassPressable(
           pressedScale: 0.95,
           onTap: onTap,
@@ -726,6 +791,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 if (animateToggle)
                   AnimatedSwitcher(
@@ -1474,6 +1540,28 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                 parent: AlwaysScrollableScrollPhysics(),
               ),
               slivers: [
+                CupertinoSliverRefreshControl(
+                  onRefresh: _onPullToRefresh,
+                  builder: (
+                    context,
+                    refreshState,
+                    pulledExtent,
+                    refreshTriggerPullDistance,
+                    refreshIndicatorExtent,
+                  ) {
+                    return Padding(
+                      padding: EdgeInsets.only(top: topPad + 8),
+                      child: CupertinoSliverRefreshControl
+                          .buildRefreshIndicator(
+                        context,
+                        refreshState,
+                        pulledExtent,
+                        refreshTriggerPullDistance,
+                        refreshIndicatorExtent,
+                      ),
+                    );
+                  },
+                ),
                 SliverToBoxAdapter(
                   child: Stack(
                     clipBehavior: Clip.none,
@@ -1693,7 +1781,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 10),
 
-                            // 3 dlaždice (nebo 4 se zarovnaným popiskem „Hodnocení“ mezi Můj seznam a Trailer)
+                            // 3 dlaždice (nebo 4 se zarovnanými ikonami i popisky „Hodnocení“ / „Zamčeno“)
                             AnimatedSize(
                               duration: const Duration(milliseconds: 220),
                               curve: Curves.easeOutCubic,
@@ -1911,8 +1999,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
               ],
             ),
 
-          // Dynamická ochrana stavového řádku iPhonu (hodiny / 5G / baterie):
-          // nahoře jemný stín, při scrollování plně neprůhledný tmavý podklad pod SafeArea.
+          // Dynamická ochrana stavového řádku iPhonu (hodiny / 5G / baterie)
           Positioned(
             top: 0,
             left: 0,
@@ -2110,7 +2197,6 @@ class _CsfdStarPickerBarState extends State<_CsfdStarPickerBar> {
                         ),
                       ),
                     ),
-                    // Přesná šířka 5 hvězdiček pro přesné tažení i klepnutí na levou/pravou polovinu
                     SizedBox(
                       width: _starCellWidth * 5,
                       height: 36,
@@ -2152,9 +2238,8 @@ class _CsfdStarPickerBarState extends State<_CsfdStarPickerBar> {
                             final fullVal = (idx + 1) * 20;
                             final halfVal = fullVal - 10;
                             final isFull = shown != null && shown >= fullVal;
-                            final isHalf = !isFull &&
-                                shown != null &&
-                                shown >= halfVal;
+                            final isHalf =
+                                !isFull && shown != null && shown >= halfVal;
                             return GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onTapUp: (details) {

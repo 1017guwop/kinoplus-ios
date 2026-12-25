@@ -173,6 +173,13 @@ class _ParsedForm {
   });
 }
 
+typedef _EpisodeCandidate = ({
+  String url,
+  String title,
+  int? epNum,
+  int? inlineRating100,
+});
+
 class CsfdService {
   CsfdService._();
   static final CsfdService instance = CsfdService._();
@@ -187,6 +194,22 @@ class CsfdService {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
       'AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/125.0.0.0 Safari/537.36';
+
+  static const Set<String> _nonPrehledFilmTabs = {
+    'recenze',
+    'komentare',
+    'videa',
+    'galerie',
+    'zajimavosti',
+    'oceneni',
+    'diskuze',
+    'tvurci',
+    'epizody',
+    'filmoteka',
+    'bazar',
+    'souvisejici',
+    'podobne',
+  };
 
   static final RegExp _formRe = RegExp(
     r'<form\b([^>]*)>(.*?)</form>',
@@ -213,11 +236,6 @@ class CsfdService {
   static final RegExp _openContainerTagRe = RegExp(
     r'<(?:div|span)\b([^>]*)>',
     caseSensitive: false,
-  );
-  static final RegExp _liOrTrBlockRe = RegExp(
-    r'<(?:li|tr)\b[^>]*>(.*?)</(?:li|tr)>',
-    caseSensitive: false,
-    dotAll: true,
   );
   static final RegExp _percentNumRe = RegExp(r'\b(\d{1,3})\s*%');
   static final RegExp _starItemClassRe = RegExp(
@@ -258,6 +276,14 @@ class CsfdService {
     caseSensitive: false,
   );
   static final RegExp _numericSegRe = RegExp(r'^\d+');
+  static final RegExp _seasonUrlMarkerRe = RegExp(
+    r'-(?:serie|season)-\d+(?:-|/|$)',
+    caseSensitive: false,
+  );
+  static final RegExp _seasonOnlyTextRe = RegExp(
+    r'^\s*(?:(?:série|serie|season)\s*\d+|\d+\.\s*(?:série|serie|řada|rada))\s*(?:\(\d{4}(?:[–-]\d{4})?\))?\s*$',
+    caseSensitive: false,
+  );
   static final RegExp _seasonEpisodeCodeRe = RegExp(
     r'\bS(\d{1,2})\s*E(\d{1,3})\b',
     caseSensitive: false,
@@ -270,10 +296,15 @@ class CsfdService {
     r'\bE(\d{1,3})\b',
     caseSensitive: false,
   );
+  static final RegExp _episodeParensNumRe = RegExp(
+    r'\(\s*(?:E|díl\s*|ep\.\s*)?0*(\d{1,3})\s*\)',
+    caseSensitive: false,
+  );
   static final RegExp _episodeUrlNumRe = RegExp(
     r'(?:epizoda|episode|dil)-0*(\d{1,3})(?:-|/|$)',
     caseSensitive: false,
   );
+  static final RegExp _leadingOrderNumRe = RegExp(r'^\s*(\d{1,3})\s*[.)]\s+\S');
   static final RegExp _wsRe = RegExp(r'\s+');
 
   static const Set<String> _cookieAttrNames = {
@@ -306,9 +337,10 @@ class CsfdService {
   /// Trvalá RAM mapa `mediaType:tmdbId -> csfdUrl` po celou relaci (šetří `/hledat/`).
   final Map<String, String> _ramUrlMap = {};
 
-  /// RAM mapy URL sérií a epizod (`tv:tmdbId:sN`, `tv:tmdbId:sNeM`).
+  /// RAM mapy URL sérií, seznamu epizod a konkrétních epizod.
   final Map<String, String> _ramSeasonUrlMap = {};
   final Map<String, String> _ramEpisodeUrlMap = {};
+  final Map<String, List<_EpisodeCandidate>> _ramSeasonEpisodeListMap = {};
 
   /// LRU RAM cache detailů filmů/seriálů (max 120 položek, 0 MB zápisu na disk při přednačítání).
   final LinkedHashMap<String, CsfdTitleInfo> _ramTitleCache = LinkedHashMap();
@@ -369,6 +401,19 @@ class CsfdService {
       }
     }
     return rawUrl;
+  }
+
+  static bool _isNonPrehledFilmTabUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null) return false;
+    final segs = uri.path.split('/').where((s) => s.isNotEmpty).toList();
+    if (segs.length < 2 || segs[0].toLowerCase() != 'film') return false;
+    for (int i = 1; i < segs.length; i++) {
+      if (_numericSegRe.hasMatch(segs[i])) continue;
+      final tab = segs[i].toLowerCase();
+      return _nonPrehledFilmTabs.contains(tab);
+    }
+    return false;
   }
 
   static int _countNumericFilmSegments(String rawUrl) {
@@ -816,7 +861,8 @@ class CsfdService {
         odpadIsActive = true;
       } else if (rawRating != null && rawRating >= 10 && rawRating <= 100) {
         final norm = _normalizeScale100(rawRating);
-        if (norm != null && (highestActiveRaw == null || norm > highestActiveRaw)) {
+        if (norm != null &&
+            (highestActiveRaw == null || norm > highestActiveRaw)) {
           highestActiveRaw = norm;
         }
       }
@@ -825,7 +871,6 @@ class CsfdService {
     if (highestActiveRaw != null) return highestActiveRaw;
     if (odpadIsActive) return 0;
 
-    // 2. Checked `<input name="rating" checked value="...">`
     for (final inp in _inputTagRe.allMatches(scope)) {
       final attrs = inp.group(1) ?? '';
       final name = (_getAttr(attrs, 'name') ?? '').toLowerCase();
@@ -839,7 +884,6 @@ class CsfdService {
       }
     }
 
-    // 3. `data-my-rating` / `data-user-rating` (stupnice 0..100)
     final wm = _dataMyRatingRe.firstMatch(scope);
     if (wm != null) {
       final val = int.tryParse(wm.group(1) ?? '');
@@ -847,7 +891,6 @@ class CsfdService {
       if (norm != null) return norm;
     }
 
-    // 4. Obalující `<div/span class="stars stars-XX">`
     for (final cm in _openContainerTagRe.allMatches(scope)) {
       final attrs = cm.group(1) ?? '';
       final cls = _getAttr(attrs, 'class') ?? '';
@@ -870,8 +913,7 @@ class CsfdService {
     return null;
   }
 
-  /// Vytáhne zakódovaný token za `#secureHandle-form-stars-add=` pro přesnou hodnotu `data-rating="XX"`
-  /// (`0` -> `ZN`, `10` -> `ZGN`, `20` -> `ZwN`, `30` -> `ZmN`, ..., `100` -> 5 ★).
+  /// Vytáhne zakódovaný token za `#secureHandle-form-stars-add=` pro přesnou hodnotu `data-rating="XX"`.
   static String _extractEncodedValueForRating(String html, int csfdRating100) {
     final slice = _extractMyRatingSlice(html);
     final spaces = [if (slice.isNotEmpty) slice, html];
@@ -924,7 +966,6 @@ class CsfdService {
     return '';
   }
 
-  /// Vytáhne případný token pro smazání hodnocení z bloku `.my-rating`.
   static String _extractDeleteToken(String html) {
     final slice = _extractMyRatingSlice(html);
     if (slice.isEmpty) return '';
@@ -1327,6 +1368,7 @@ class CsfdService {
         continue;
       }
       final resolved = pageUri.resolve(rawHref).toString();
+      if (_isNonPrehledFilmTabUrl(resolved)) continue;
       if (_extractPrimaryNumericId(resolved, 0) != seriesId) continue;
       if (_countNumericFilmSegments(resolved) != 2) continue;
 
@@ -1352,7 +1394,6 @@ class CsfdService {
     return bestUrl;
   }
 
-  /// Vytáhne inline hodnocení uživatele pro epizodu z řádku seznamu epizod (pokud ho ČSFD zobrazuje).
   static int? _parseInlineUserRating100(String rowHtml) {
     final low = rowHtml.toLowerCase();
     for (final marker in const [
@@ -1378,32 +1419,68 @@ class CsfdService {
     return null;
   }
 
-  /// Naparsuje všechny epizody na stránce série (nebo přímo seriálu) včetně případného inline hodnocení.
-  static Map<int, ({String url, String title, int? inlineRating100})>
-      _parseEpisodesFromPage(
+  /// Vytáhne ohraničený kontext kolem odkazu na epizodu (nepřeteče do sousedního `<li>`/`<tr>`/`<article>`).
+  static String _extractAnchorContext(String html, int startIdx, int endIdx) {
+    final low = html.toLowerCase();
+    int left = (startIdx - 180).clamp(0, html.length);
+    for (final boundary in const ['<li', '<tr', '<article', '</li>', '</tr>']) {
+      final b = low.lastIndexOf(boundary, startIdx);
+      if (b >= left && b < startIdx) {
+        left = b;
+      }
+    }
+    int right = (endIdx + 300).clamp(0, html.length);
+    for (final boundary in const ['</li>', '</tr>', '</article>']) {
+      final b = low.indexOf(boundary, endIdx);
+      if (b >= endIdx && b < right) {
+        right = b + boundary.length;
+      }
+    }
+    return html.substring(left, right);
+  }
+
+  /// Univerzální extraktor epizod ze stránky série nebo seriálu na ČSFD.
+  /// Podporuje 2-segmentové i 3-segmentové URL, vnořené `<li>`/`<tr>`/`<article>` i řazení podle pořadí a názvu.
+  static List<_EpisodeCandidate> _parseEpisodeCandidatesFromPage(
     String html,
     String pageUrl, {
     required String seriesCsfdUrl,
     required int targetSeason,
   }) {
     final seriesId = _extractPrimaryNumericId(seriesCsfdUrl, 0);
-    if (seriesId == null) return const {};
+    if (seriesId == null) return const [];
 
     final pageUri = Uri.parse(pageUrl);
-    final seasonSegCount = _countNumericFilmSegments(pageUrl);
     final normPageUrl = _normalizeEpisodeOrSeasonUrl(pageUrl);
     final normSeriesUrl = _normalizePrehledUrl(seriesCsfdUrl);
-    final result =
-        <int, ({String url, String title, int? inlineRating100})>{};
 
-    // Procházíme `<li>` / `<tr>` řádky (typický seznam epizod na ČSFD)
-    for (final rowM in _liOrTrBlockRe.allMatches(html)) {
-      final rowHtml = rowM.group(1) ?? '';
-      if (!rowHtml.toLowerCase().contains('/film/')) continue;
+    // Snažíme se přednostně číst uvnitř bloku epizod, pokud existuje; při nízkém počtu naskenujeme celé HTML
+    final low = html.toLowerCase();
+    String preferredScope = html;
+    final epListIdx = low.indexOf('film-episodes-list');
+    if (epListIdx >= 0) {
+      final sStart = (epListIdx - 80).clamp(0, html.length);
+      int sEnd = (epListIdx + 80000).clamp(0, html.length);
+      for (final stopMarker in const [
+        'class="box-rating',
+        'id="reviews"',
+        'id="comments"',
+        'class="tabs ',
+        '</main>',
+      ]) {
+        final idx = low.indexOf(stopMarker, epListIdx + 120);
+        if (idx > sStart && idx < sEnd) {
+          sEnd = idx;
+        }
+      }
+      preferredScope = html.substring(sStart, sEnd);
+    }
 
-      String? epUrl;
-      String epTitle = '';
-      for (final am in _anchorTagRe.allMatches(rowHtml)) {
+    List<_EpisodeCandidate> scanScope(String scope) {
+      final byUrl = <String, _EpisodeCandidate>{};
+      final orderedUrls = <String>[];
+
+      for (final am in _anchorTagRe.allMatches(scope)) {
         final attrs = am.group(1) ?? '';
         final rawHref = _getAttr(attrs, 'href');
         if (rawHref == null ||
@@ -1412,67 +1489,125 @@ class CsfdService {
             !rawHref.toLowerCase().contains('/film/')) {
           continue;
         }
+
         final resolved = pageUri.resolve(rawHref).toString();
+        if (_isNonPrehledFilmTabUrl(resolved)) continue;
         if (_extractPrimaryNumericId(resolved, 0) != seriesId) continue;
 
         final segCount = _countNumericFilmSegments(resolved);
-        final normUrl = _normalizeEpisodeOrSeasonUrl(resolved);
-        final resLow = resolved.toLowerCase();
-        if (normUrl == normPageUrl || normUrl == normSeriesUrl) continue;
-        if (resLow.contains('-serie-') && segCount <= 2) continue;
         if (segCount < 2) continue;
-        if (seasonSegCount >= 2 && segCount <= seasonSegCount) continue;
 
-        final text = _stripTagsFast(am.group(2) ?? '', maxLen: 160);
-        if (text.isEmpty) continue;
-        epUrl = normUrl;
-        epTitle = text;
-        break;
-      }
-      if (epUrl == null) continue;
+        final normUrl = _normalizeEpisodeOrSeasonUrl(resolved);
+        if (normUrl == normPageUrl || normUrl == normSeriesUrl) continue;
 
-      final plain = _stripTagsFast(rowHtml, maxLen: 360);
-      int? epNum;
+        final linkText = _stripTagsFast(am.group(2) ?? '', maxLen: 160);
+        final titleAttr = _getAttr(attrs, 'title') ?? '';
+        final cleanTitle = linkText.isNotEmpty ? linkText : titleAttr;
+        final resLow = resolved.toLowerCase();
 
-      final seM = _seasonEpisodeCodeRe.firstMatch(plain);
-      if (seM != null) {
-        final s = int.tryParse(seM.group(1) ?? '');
-        final e = int.tryParse(seM.group(2) ?? '');
-        if (s == targetSeason && e != null && e > 0) epNum = e;
-      }
-      if (epNum == null) {
-        final sxM = _seasonXEpisodeCodeRe.firstMatch(plain);
-        if (sxM != null) {
-          final s = int.tryParse(sxM.group(1) ?? '');
-          final e = int.tryParse(sxM.group(2) ?? '');
-          if (s == targetSeason && e != null && e > 0) epNum = e;
+        // Vyřadíme odkazy na celé série (`-serie-2/` nebo text `Série 2`)
+        if (segCount == 2 && _seasonUrlMarkerRe.hasMatch(resLow)) continue;
+        if (_seasonOnlyTextRe.hasMatch(cleanTitle)) continue;
+
+        final rowContext = _extractAnchorContext(scope, am.start, am.end);
+        final plain = _stripTagsFast(rowContext, maxLen: 360);
+        final inlineRating = _parseInlineUserRating100(rowContext);
+
+        int? epNum;
+        bool belongsToOtherSeason = false;
+
+        final seM = _seasonEpisodeCodeRe.firstMatch(plain) ??
+            _seasonEpisodeCodeRe.firstMatch(cleanTitle);
+        if (seM != null) {
+          final s = int.tryParse(seM.group(1) ?? '');
+          final e = int.tryParse(seM.group(2) ?? '');
+          if (s != null && s != targetSeason) {
+            belongsToOtherSeason = true;
+          } else if (e != null && e > 0) {
+            epNum = e;
+          }
+        }
+        if (belongsToOtherSeason) continue;
+
+        if (epNum == null) {
+          final sxM = _seasonXEpisodeCodeRe.firstMatch(plain) ??
+              _seasonXEpisodeCodeRe.firstMatch(cleanTitle);
+          if (sxM != null) {
+            final s = int.tryParse(sxM.group(1) ?? '');
+            final e = int.tryParse(sxM.group(2) ?? '');
+            if (s != null && s != targetSeason) {
+              belongsToOtherSeason = true;
+            } else if (e != null && e > 0) {
+              epNum = e;
+            }
+          }
+        }
+        if (belongsToOtherSeason) continue;
+
+        if (epNum == null) {
+          final eM = _episodeOnlyCodeRe.firstMatch(plain) ??
+              _episodeOnlyCodeRe.firstMatch(cleanTitle);
+          if (eM != null) {
+            final e = int.tryParse(eM.group(1) ?? '');
+            if (e != null && e > 0) epNum = e;
+          }
+        }
+        if (epNum == null) {
+          final urlM = _episodeUrlNumRe.firstMatch(resolved);
+          if (urlM != null) {
+            final e = int.tryParse(urlM.group(1) ?? '');
+            if (e != null && e > 0) epNum = e;
+          }
+        }
+        if (epNum == null) {
+          final pM = _episodeParensNumRe.firstMatch(plain);
+          if (pM != null) {
+            final e = int.tryParse(pM.group(1) ?? '');
+            if (e != null && e > 0 && e <= 99) epNum = e;
+          }
+        }
+        if (epNum == null) {
+          final ordM = _leadingOrderNumRe.firstMatch(plain);
+          if (ordM != null) {
+            final e = int.tryParse(ordM.group(1) ?? '');
+            if (e != null && e > 0 && e <= 99) epNum = e;
+          }
+        }
+
+        final existing = byUrl[normUrl];
+        if (existing == null) {
+          orderedUrls.add(normUrl);
+          byUrl[normUrl] = (
+            url: normUrl,
+            title: cleanTitle,
+            epNum: epNum,
+            inlineRating100: inlineRating,
+          );
+        } else {
+          // Doplníme chybějící název / číslo dílu / inline hodnocení (např. když první odkaz byl prázdný thumbnail)
+          byUrl[normUrl] = (
+            url: normUrl,
+            title: existing.title.isNotEmpty ? existing.title : cleanTitle,
+            epNum: existing.epNum ?? epNum,
+            inlineRating100: existing.inlineRating100 ?? inlineRating,
+          );
         }
       }
-      if (epNum == null) {
-        final eM = _episodeOnlyCodeRe.firstMatch(plain);
-        if (eM != null) {
-          final e = int.tryParse(eM.group(1) ?? '');
-          if (e != null && e > 0) epNum = e;
-        }
-      }
-      if (epNum == null) {
-        final urlM = _episodeUrlNumRe.firstMatch(epUrl);
-        if (urlM != null) {
-          final e = int.tryParse(urlM.group(1) ?? '');
-          if (e != null && e > 0) epNum = e;
-        }
-      }
 
-      if (epNum != null && !result.containsKey(epNum)) {
-        result[epNum] = (
-          url: epUrl,
-          title: epTitle,
-          inlineRating100: _parseInlineUserRating100(rowHtml),
-        );
-      }
+      return orderedUrls
+          .map((u) => byUrl[u]!)
+          .where((c) => c.title.isNotEmpty || c.epNum != null)
+          .toList();
     }
 
-    return result;
+    var candidates = scanScope(preferredScope);
+    if (candidates.length < 2 && !identical(preferredScope, html)) {
+      final fullScan = scanScope(html);
+      if (fullScan.length > candidates.length) {
+        candidates = fullScan;
+      }
+    }
+    return candidates;
   }
 
   static ({String id, String randomData, int difficulty})?
@@ -1634,7 +1769,10 @@ class CsfdService {
     }
   }
 
-  CsfdTitleInfo? _getRamEpisodeCache(String epKey, {required bool requireAuth}) {
+  CsfdTitleInfo? _getRamEpisodeCache(
+    String epKey, {
+    required bool requireAuth,
+  }) {
     final cached = _ramEpisodeRatingCache[epKey];
     if (cached == null) return null;
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -1664,8 +1802,10 @@ class CsfdService {
 
   CsfdTitleInfo? getCachedEpisodeRating(int tmdbId, int season, int episode) {
     if (tmdbId <= 0) return null;
-    return _getRamEpisodeCache('tv:$tmdbId:s${season}e$episode',
-        requireAuth: false);
+    return _getRamEpisodeCache(
+      'tv:$tmdbId:s${season}e$episode',
+      requireAuth: false,
+    );
   }
 
   Future<
@@ -2309,6 +2449,7 @@ class CsfdService {
             tmdbId: tmdbId,
             persistToDisk: persistToDisk,
             isBackgroundPrefetch: false,
+            forceRefresh: false,
             knownFilmUrl: _ramUrlMap[cacheKey],
           );
         });
@@ -2334,6 +2475,7 @@ class CsfdService {
       knownFilmUrl: knownUrl,
       persistToDisk: persistToDisk,
       isBackgroundPrefetch: false,
+      forceRefresh: forceRefresh,
     );
   }
 
@@ -2348,6 +2490,7 @@ class CsfdService {
     String? knownFilmUrl,
     required bool persistToDisk,
     required bool isBackgroundPrefetch,
+    required bool forceRefresh,
   }) {
     late final Future<CsfdTitleInfo?> future;
     future = _lookupTitleInternal(
@@ -2361,6 +2504,7 @@ class CsfdService {
       persistToDisk: persistToDisk,
       isBackgroundPrefetch: isBackgroundPrefetch,
       allowAutoRelogin: !isBackgroundPrefetch,
+      forceRefresh: forceRefresh,
     ).whenComplete(() {
       if (identical(_inFlightLookups[cacheKey], future)) {
         _inFlightLookups.remove(cacheKey);
@@ -2382,6 +2526,7 @@ class CsfdService {
     bool persistToDisk = true,
     bool isBackgroundPrefetch = false,
     bool allowAutoRelogin = true,
+    bool forceRefresh = false,
   }) async {
     final cacheKey = '$mediaType:$tmdbId';
     final query = titleCs.trim().isNotEmpty ? titleCs.trim() : titleOrig.trim();
@@ -2411,6 +2556,7 @@ class CsfdService {
           storage,
           searchUri,
           cookies,
+          noCache: forceRefresh,
           allowAnubisSolve: !isBackgroundPrefetch,
         );
         cookies = jar1;
@@ -2464,6 +2610,7 @@ class CsfdService {
         storage,
         prehledUrl,
         cookies,
+        noCache: forceRefresh,
         allowAnubisSolve: !isBackgroundPrefetch,
       );
 
@@ -2482,7 +2629,7 @@ class CsfdService {
         final searchUri =
             '$baseUrl/hledat/?q=${Uri.encodeQueryComponent(query)}';
         final (sSt, sHtml, sJar, sFinalUrl, _) =
-            await _getWithAnubis(storage, searchUri, jar2);
+            await _getWithAnubis(storage, searchUri, jar2, noCache: forceRefresh);
         cookies = sJar;
         if (sSt < 400) {
           final redirUrl = sFinalUrl.contains('/film/')
@@ -2497,7 +2644,12 @@ class CsfdService {
           if (redirUrl != null && redirUrl.isNotEmpty) {
             prehledUrl = _normalizePrehledUrl(redirUrl);
             (detSt, filmHtml, jar2, resolvedFilmUrl, detAnubis) =
-                await _getWithAnubis(storage, prehledUrl, cookies);
+                await _getWithAnubis(
+              storage,
+              prehledUrl,
+              cookies,
+              noCache: forceRefresh,
+            );
           }
         }
       }
@@ -2505,7 +2657,9 @@ class CsfdService {
       sw.stop();
       LogService.instance.logApi(
         'CSFD',
-        isBackgroundPrefetch ? 'prefetch' : (usedKnownUrl ? 'detail' : 'search'),
+        isBackgroundPrefetch
+            ? 'prefetch'
+            : (forceRefresh ? 'refresh' : (usedKnownUrl ? 'detail' : 'search')),
         detSt,
         sw.elapsedMilliseconds,
       );
@@ -2515,6 +2669,7 @@ class CsfdService {
       final loggedIn = _isHtmlLoggedIn(filmHtml);
       final ratingLocked = _isRatingLocked(filmHtml);
       final ratingPct = _parseAveragePct(filmHtml);
+      // ČSFD.cz je hlavní zdroj pravdy: při odemčeném formuláři `null` přepíše i starší lokální cache
       final userRating100 =
           (loggedIn && !ratingLocked) ? _parseUserRating100(filmHtml) : null;
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -2534,7 +2689,7 @@ class CsfdService {
 
       LogService.instance.log(
         'CSFD',
-        '${isBackgroundPrefetch ? "PREFETCH" : "DETAIL"} parsed: url=$normalizedFinal | '
+        '${isBackgroundPrefetch ? "PREFETCH" : (forceRefresh ? "REFRESH" : "DETAIL")} parsed: url=$normalizedFinal | '
             'urlFromRam=$usedKnownUrl | anubis=$detAnubis | loggedIn=$loggedIn | '
             'locked=$ratingLocked | avg=${ratingPct ?? "null"}% | '
             'userRating100=${userRating100 ?? "null"} | userStars=${info.userStars ?? "null"}',
@@ -2542,10 +2697,17 @@ class CsfdService {
 
       _putRamTitleCache(cacheKey, info);
 
-      if (persistToDisk) {
+      if (persistToDisk || (loggedIn && !ratingLocked && userRating100 == null)) {
         final cache = storage.loadCsfdMatchCache();
-        cache[cacheKey] = info.toJson();
-        await storage.saveCsfdMatchCache(cache);
+        if (persistToDisk) {
+          cache[cacheKey] = info.toJson();
+          await storage.saveCsfdMatchCache(cache);
+        } else if (cache.containsKey(cacheKey)) {
+          // Pokud bylo hodnocení smazáno na PC a tento titul už byl dříve na disku,
+          // vymažeme zastaralé lokální hodnocení i tam.
+          cache[cacheKey] = info.toJson();
+          await storage.saveCsfdMatchCache(cache);
+        }
       }
       return info;
     } catch (e) {
@@ -2649,6 +2811,7 @@ class CsfdService {
           knownFilmUrl: _ramUrlMap[cacheKey],
           persistToDisk: false,
           isBackgroundPrefetch: true,
+          forceRefresh: false,
         );
 
         if (_prefetchHitAnubis) {
@@ -2665,7 +2828,7 @@ class CsfdService {
     }
   }
 
-  /// Načte mapu epizod (`episodeNum -> CsfdTitleInfo`) pro danou sérii a uloží URL epizod do RAM.
+  /// Načte mapu epizod (`episodeNum -> CsfdTitleInfo`) pro danou sérii a uloží URL všech dílů do RAM.
   Future<Map<int, CsfdTitleInfo>> getSeasonEpisodeRatings(
     StorageService storage, {
     required String seriesCsfdUrl,
@@ -2710,7 +2873,14 @@ class CsfdService {
       final seasonMapKey = 'tv:$tmdbId:s$season';
       var cookies = await _ensureSessionCookies(storage);
 
+      if (forceRefresh) {
+        final prefix = 'tv:$tmdbId:s$season' 'e';
+        _ramEpisodeRatingCache.removeWhere((k, _) => k.startsWith(prefix));
+      }
+
       String? seasonUrl = forceRefresh ? null : _ramSeasonUrlMap[seasonMapKey];
+      String seriesHtml = '';
+      String realSeriesUrl = normSeriesUrl;
       String seasonHtml = '';
       String effectiveSeasonUrl = normSeriesUrl;
 
@@ -2723,14 +2893,14 @@ class CsfdService {
         );
         cookies = sJar;
         if (sSt >= 400) return const {};
-        final realSeriesUrl = _normalizePrehledUrl(resolvedSeriesUrl);
+        seriesHtml = sHtml;
+        realSeriesUrl = _normalizePrehledUrl(resolvedSeriesUrl);
         final foundSeasonUrl = _findSeasonUrl(sHtml, realSeriesUrl, season);
 
         if (foundSeasonUrl != null && foundSeasonUrl.isNotEmpty) {
           seasonUrl = foundSeasonUrl;
           _ramSeasonUrlMap[seasonMapKey] = seasonUrl;
         } else {
-          // Jednosériový / minisérie titul může vypisovat díly přímo na `/prehled/`
           seasonUrl = realSeriesUrl;
           seasonHtml = sHtml;
           effectiveSeasonUrl = realSeriesUrl;
@@ -2745,33 +2915,73 @@ class CsfdService {
           referer: normSeriesUrl,
           noCache: forceRefresh,
         );
-        if (st >= 400) return const {};
-        seasonHtml = html;
-        effectiveSeasonUrl = _normalizeEpisodeOrSeasonUrl(resolvedUrl);
+        cookies = jar;
+        if (st < 400) {
+          seasonHtml = html;
+          effectiveSeasonUrl = _normalizeEpisodeOrSeasonUrl(resolvedUrl);
+        }
       }
 
-      final parsed = _parseEpisodesFromPage(
-        seasonHtml,
-        effectiveSeasonUrl,
-        seriesCsfdUrl: normSeriesUrl,
-        targetSeason: season,
-      );
+      var candidates = seasonHtml.isNotEmpty
+          ? _parseEpisodeCandidatesFromPage(
+              seasonHtml,
+              effectiveSeasonUrl,
+              seriesCsfdUrl: normSeriesUrl,
+              targetSeason: season,
+            )
+          : <_EpisodeCandidate>[];
 
-      final loggedIn = _isHtmlLoggedIn(seasonHtml);
+      // Pokud stránka série nic (nebo málo) nenašla, zkusíme dohledat díly i na hlavní stránce seriálu
+      if (candidates.length < 2) {
+        if (seriesHtml.isEmpty && effectiveSeasonUrl != normSeriesUrl) {
+          final (sSt, sHtml, _, sResUrl, _) = await _getWithAnubis(
+            storage,
+            normSeriesUrl,
+            cookies,
+            noCache: forceRefresh,
+          );
+          if (sSt < 400) {
+            seriesHtml = sHtml;
+            realSeriesUrl = _normalizePrehledUrl(sResUrl);
+          }
+        }
+        if (seriesHtml.isNotEmpty && effectiveSeasonUrl != realSeriesUrl) {
+          final fromSeries = _parseEpisodeCandidatesFromPage(
+            seriesHtml,
+            realSeriesUrl,
+            seriesCsfdUrl: normSeriesUrl,
+            targetSeason: season,
+          );
+          if (fromSeries.length > candidates.length) {
+            candidates = fromSeries;
+          } else if (fromSeries.isNotEmpty) {
+            final seenUrls = candidates.map((c) => c.url).toSet();
+            candidates = [
+              ...candidates,
+              ...fromSeries.where((c) => seenUrls.add(c.url)),
+            ];
+          }
+        }
+      }
+
+      _ramSeasonEpisodeListMap[seasonMapKey] = candidates;
+
+      final loggedIn = _isHtmlLoggedIn(seasonHtml.isNotEmpty ? seasonHtml : seriesHtml);
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final out = <int, CsfdTitleInfo>{};
 
-      for (final entry in parsed.entries) {
-        final epNum = entry.key;
-        final epData = entry.value;
+      for (int i = 0; i < candidates.length; i++) {
+        final cand = candidates[i];
+        // Pokud díl nemá explicitní kód `SxxExx`/`Exx`, použijeme jeho pořadí v seznamu série
+        final epNum = cand.epNum ?? (i + 1);
         final epKey = 'tv:$tmdbId:s${season}e$epNum';
-        _ramEpisodeUrlMap[epKey] = epData.url;
+        _ramEpisodeUrlMap[epKey] = cand.url;
 
-        if (epData.inlineRating100 != null) {
+        if (cand.inlineRating100 != null) {
           final info = CsfdTitleInfo(
-            csfdUrl: epData.url,
-            userRating100: epData.inlineRating100,
-            userStars: _rating100ToWholeStars(epData.inlineRating100),
+            csfdUrl: cand.url,
+            userRating100: cand.inlineRating100,
+            userStars: _rating100ToWholeStars(cand.inlineRating100),
             expiresAtSec: nowSec + _cacheTtlSec,
             fetchedWithAuth: loggedIn,
           );
@@ -2787,8 +2997,8 @@ class CsfdService {
 
       LogService.instance.log(
         'CSFD',
-        'SEASON episodes parsed: tv=$tmdbId S$season | foundUrls=${parsed.length} | '
-            'inlineRatings=${out.length}',
+        'SEASON episodes parsed: tv=$tmdbId S$season | seasonUrl=$effectiveSeasonUrl | '
+            'foundUrls=${candidates.length} | inlineRatings=${out.length}',
       );
       return out;
     } catch (e) {
@@ -2806,7 +3016,9 @@ class CsfdService {
     String episodeTitle = '',
     bool forceRefresh = false,
   }) async {
+    final seasonMapKey = 'tv:$tmdbId:s$season';
     final epKey = 'tv:$tmdbId:s${season}e$episode';
+
     if (!forceRefresh) {
       final cached = _ramEpisodeUrlMap[epKey];
       if (cached != null && cached.isNotEmpty) return cached;
@@ -2819,40 +3031,48 @@ class CsfdService {
       season: season,
       forceRefresh: forceRefresh,
     );
-    final resolved = _ramEpisodeUrlMap[epKey];
-    if (resolved != null && resolved.isNotEmpty) return resolved;
 
-    // Fallback: zkusit dohledat podle názvu epizody na stránce série
-    final seasonUrl = _ramSeasonUrlMap['tv:$tmdbId:s$season'];
-    if (episodeTitle.trim().isNotEmpty &&
-        seasonUrl != null &&
-        seasonUrl.isNotEmpty) {
-      final cookies = await _ensureSessionCookies(storage);
-      final (st, html, _, finalUrl, _) =
-          await _getWithAnubis(storage, seasonUrl, cookies);
-      if (st < 400) {
-        final targetNorm = StreamParser.normalizeCompareTitle(episodeTitle);
-        final pageUri = Uri.parse(finalUrl);
-        final seriesId = _extractPrimaryNumericId(seriesCsfdUrl, 0);
-        for (final am in _anchorTagRe.allMatches(html)) {
-          final rawHref = _getAttr(am.group(1) ?? '', 'href');
-          if (rawHref == null ||
-              rawHref.isEmpty ||
-              !rawHref.toLowerCase().contains('/film/')) {
-            continue;
-          }
-          final candidate = pageUri.resolve(rawHref).toString();
-          if (_extractPrimaryNumericId(candidate, 0) != seriesId) continue;
-          if (_countNumericFilmSegments(candidate) < 2) continue;
-          final linkTitle = _stripTagsFast(am.group(2) ?? '', maxLen: 140);
-          if (StreamParser.normalizeCompareTitle(linkTitle) == targetNorm &&
-              targetNorm.isNotEmpty) {
-            final normEp = _normalizeEpisodeOrSeasonUrl(candidate);
-            _ramEpisodeUrlMap[epKey] = normEp;
-            return normEp;
+    final candidates = _ramSeasonEpisodeListMap[seasonMapKey] ?? const [];
+
+    // 1. Přesná shoda podle názvu epizody (má prioritu nad odhadovaným pořadím)
+    final targetNorm = StreamParser.normalizeCompareTitle(episodeTitle);
+    if (targetNorm.isNotEmpty && candidates.isNotEmpty) {
+      for (final cand in candidates) {
+        final candNorm = StreamParser.normalizeCompareTitle(cand.title);
+        if (candNorm.isNotEmpty && candNorm == targetNorm) {
+          _ramEpisodeUrlMap[epKey] = cand.url;
+          return cand.url;
+        }
+      }
+      if (targetNorm.length >= 5) {
+        for (final cand in candidates) {
+          final candNorm = StreamParser.normalizeCompareTitle(cand.title);
+          if (candNorm.isNotEmpty &&
+              (candNorm.contains(targetNorm) || targetNorm.contains(candNorm))) {
+            _ramEpisodeUrlMap[epKey] = cand.url;
+            return cand.url;
           }
         }
       }
+    }
+
+    // 2. Přesná shoda podle čísla epizody (`S01E01`, `E01`, `1x01`)
+    for (final cand in candidates) {
+      if (cand.epNum == episode) {
+        _ramEpisodeUrlMap[epKey] = cand.url;
+        return cand.url;
+      }
+    }
+
+    // 3. Přímá mapa z `_loadSeasonEpisodesInternal`
+    final mapped = _ramEpisodeUrlMap[epKey];
+    if (mapped != null && mapped.isNotEmpty) return mapped;
+
+    // 4. Pořadí v seznamu epizod dané série (`index == episode - 1`)
+    if (episode >= 1 && episode <= candidates.length) {
+      final urlByOrder = candidates[episode - 1].url;
+      _ramEpisodeUrlMap[epKey] = urlByOrder;
+      return urlByOrder;
     }
 
     return null;
@@ -2932,7 +3152,6 @@ class CsfdService {
     return info;
   }
 
-  /// Zpracuje odpověď (případně Nette JSON `{snippets: ...}`) a zjistí aktuální hodnotu `0..100`.
   static (String htmlForParse, int? parsedPct, int? parsedRating100)
       _inspectRateResponse(String rawBody) {
     var htmlScope = rawBody;
@@ -2957,8 +3176,7 @@ class CsfdService {
     return (htmlScope, pct, rating100);
   }
 
-  /// Odešle hodnocení filmu/seriálu na ČSFD stupnicí `0–100` (včetně půlhvězdiček:
-  /// `0` = Odpad!, `10` = 0,5, `20` = 1, ..., `90` = 4,5, `100` = 5, `-1` = smazat)
+  /// Odešle hodnocení filmu/seriálu na ČSFD stupnicí `0–100` (včetně půlhvězdiček)
   /// vložením kódu z `#secureHandle-form-stars-add=` do skrytého pole `_value_`.
   Future<CsfdTitleInfo> rateTitle(
     StorageService storage,
@@ -3224,7 +3442,6 @@ class CsfdService {
         redirectLoc = res.location;
         sentCookies = res.sentCookieNames;
       } else if (addForm.found && addForm.hiddenFields.containsKey('_value_')) {
-        // Skutečný ČSFD Nette formulář: posíláme POUZE originální skrytá pole `_token_`, `_value_`, `_do`!
         if (csfdRating100 >= 0 && encodedValue.isEmpty) {
           sw.stop();
           LogService.instance.log(
@@ -3237,7 +3454,7 @@ class CsfdService {
         }
 
         final payload = <String, dynamic>{...addForm.hiddenFields};
-        payload['_value_'] = csfdRating100 < 0 ? encodedValue : encodedValue;
+        payload['_value_'] = encodedValue;
         targetUrlUsed = addForm.actionUrl;
 
         LogService.instance.log(

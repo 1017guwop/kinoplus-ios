@@ -14,6 +14,7 @@ class LogService {
   LogService._();
   static final LogService instance = LogService._();
 
+  static const String appVersion = '2.2.0';
   static const int maxLines = 3000;
   static const int maxFileBytes = 600 * 1024;
   static const MethodChannel _mediaChannel =
@@ -117,7 +118,7 @@ class LogService {
           file.writeAsStringSync(trimmed, mode: FileMode.write, flush: true);
         }
         final sessionMarker =
-            '\n--- Nová relace: ${DateTime.now().toIso8601String()} | Kondice baterie: $_batteryHealthPct % ---';
+            '\n--- Nová relace: ${DateTime.now().toIso8601String()} | Verze: $appVersion | Kondice baterie: $_batteryHealthPct % ---';
         _appendLineImmediate(sessionMarker);
       }
     } catch (_) {}
@@ -210,7 +211,7 @@ class LogService {
       _startActiveMonitors();
       log(
         'SYS',
-        'Telemetrie spuštěna | Kondice baterie: $_batteryHealthPct % | OS: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+        'Telemetrie spuštěna | Verze: $appVersion | Kondice baterie: $_batteryHealthPct % | OS: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
       );
       if (!_paused) {
         await captureDeviceSnapshot(reason: 'startup');
@@ -296,6 +297,7 @@ class LogService {
     final now = DateTime.now().toIso8601String();
     return [
       '=== KinoPlus Diagnostický Log ===',
+      'Verze aplikace: $appVersion',
       'Generováno: $now',
       'OS: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
       'Zadaná maximální kapacita baterie (kondice): $_batteryHealthPct %',

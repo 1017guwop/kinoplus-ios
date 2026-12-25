@@ -82,7 +82,6 @@ class _SettingsTheme {
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
-                        // Rychlé kulaté tlačítko bez náročného shaderu / blur filtru
                         child: _Pressable(
                           onTap: () => Navigator.of(context).pop(),
                           child: Container(
@@ -3176,7 +3175,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          // RepaintBoundary zabrání zbytečnému překreslování okolních widgetů
           RepaintBoundary(
             child: Container(
               decoration: BoxDecoration(
@@ -3313,6 +3311,20 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 28),
+          const Center(
+            child: Text(
+              'KinoPlus ${LogService.appVersion}',
+              style: TextStyle(
+                fontFamily: NetflixTheme.bodyFont,
+                color: Colors.white30,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.2,
+                decoration: TextDecoration.none,
+              ),
+            ),
           ),
         ],
       ),
@@ -3476,7 +3488,6 @@ class _SubtitlesSettingsPageState extends State<SubtitlesSettingsPage> {
           16,
           (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
         ),
-        // RepaintBoundary izoluje statický náhled od scrollovacího listu
         children: [
           RepaintBoundary(
             child: Column(

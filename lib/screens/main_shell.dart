@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -27,7 +26,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   );
 
   int _tabIndex = 0;
-  int? _pendingTabIndex;
 
   bool _pipControlsVisible = true;
   bool _pipTop = false;
@@ -40,25 +38,34 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   bool _isInBackground = false;
   Timer? _startupTraktTimer;
 
-  static const List<IconData> _idleIcons = [
-    CupertinoIcons.house,
-    CupertinoIcons.flame,
-    CupertinoIcons.search,
-    CupertinoIcons.person,
-  ];
-
-  static const List<IconData> _activeIcons = [
-    CupertinoIcons.house_fill,
-    CupertinoIcons.flame_fill,
-    CupertinoIcons.search,
-    CupertinoIcons.person_fill,
-  ];
-
   static const List<String> _tabLabels = [
     'Domů',
     'Novinky',
     'Hledat',
     'Můj profil',
+  ];
+
+  static const List<LiquidGlassTabItem> _navItems = [
+    LiquidGlassTabItem(
+      icon: CupertinoIcons.house,
+      activeIcon: CupertinoIcons.house_fill,
+      label: 'Domů',
+    ),
+    LiquidGlassTabItem(
+      icon: CupertinoIcons.flame,
+      activeIcon: CupertinoIcons.flame_fill,
+      label: 'Novinky',
+    ),
+    LiquidGlassTabItem(
+      icon: CupertinoIcons.search,
+      activeIcon: CupertinoIcons.search,
+      label: 'Hledat',
+    ),
+    LiquidGlassTabItem(
+      icon: CupertinoIcons.person,
+      activeIcon: CupertinoIcons.person_fill,
+      label: 'Můj profil',
+    ),
   ];
 
   @override
@@ -147,16 +154,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   }
 
   void _switchTab(int idx) {
-    if (_tabIndex == idx || _pendingTabIndex == idx) return;
-    _pendingTabIndex = idx;
-    AppHaptics.light();
-    // Bezpečný post-frame callback zabraňující pádu uvnitř _LiquidTabBarState._release
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _pendingTabIndex = null;
-      if (!mounted || _tabIndex == idx) return;
-      LogService.instance.setScreen(_tabLabels[idx]);
-      setState(() => _tabIndex = idx);
-    });
+    if (_tabIndex == idx) return;
+    LogService.instance.setScreen(_tabLabels[idx]);
+    setState(() => _tabIndex = idx);
   }
 
   Future<void> _maximizePip() async {
@@ -238,8 +238,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 width: pipW,
                 height: pipH,
                 child: GestureDetector(
-                  onTap: () =>
-                      setState(() => _pipControlsVisible = !_pipControlsVisible),
+                  onTap: () => setState(
+                    () => _pipControlsVisible = !_pipControlsVisible,
+                  ),
                   onPanStart: (_) {
                     setState(() => _pipDragOffset = Offset(curX, curY));
                   },
@@ -292,7 +293,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                         else
                           Center(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
                               child: Text(
                                 pipSession.ctx.displayTitle,
                                 maxLines: 2,
@@ -361,87 +363,18 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               ),
 
             Positioned(
-              left: 16,
-              right: 16,
-              bottom: (bottomPad > 0.0 ? bottomPad : 12.0).toDouble(),
+              left: 0,
+              right: 0,
+              bottom: 0,
               child: RepaintBoundary(
                 key: _navBarBoundaryKey,
-                child: ValueListenableBuilder<int>(
-                  valueListenable: LiquidGlassRefresh.epoch,
-                  builder: (context, epoch, _) {
-                    return GlassScope(
-                      key: ValueKey('tab_glass_scope_$epoch'),
-                      style: GlassStyle.clear,
-                      theme: GlassThemeData.dark(),
-                      child: LiquidTabBar(
-                        key: ValueKey('liquid_tab_bar_$epoch'),
-                        tabCount: 4,
-                        selectedIndex: _tabIndex,
-                        onSelected: _switchTab,
-                        style: GlassStyle.clear,
-                        shareBackdrop: false,
-                        rim: false,
-                        edge: false,
-                        shadows: const [
-                          BoxShadow(
-                            color: Color(0x45000000),
-                            blurRadius: 24,
-                            offset: Offset(0, 8),
-                          ),
-                        ],
-                        metrics: LiquidTabBarMetrics.stacked.copyWith(
-                          thickness: 62,
-                          tabExtent: double.infinity,
-                        ),
-                        lens: const LiquidTabBarLens(
-                          tint: Color(0x4D0A0A0E),
-                          specular: 0.0,
-                          magnification: 1.15,
-                          liftedExtent: 1.15,
-                        ),
-                        motion: LiquidTabBarMotion.standard,
-                        onTick: (_) => AppHaptics.light(),
-                        tabBuilder: (context, index, active) {
-                          final color =
-                              active ? Colors.white : const Color(0xFF9A9AA2);
-                          return AnimatedScale(
-                            scale: active ? 1.04 : 1.0,
-                            duration: const Duration(milliseconds: 180),
-                            curve: Curves.easeOutBack,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  active
-                                      ? _activeIcons[index]
-                                      : _idleIcons[index],
-                                  color: color,
-                                  size: 22,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  _tabLabels[index],
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: TextStyle(
-                                    fontFamily: NetflixTheme.bodyFont,
-                                    color: color,
-                                    fontSize: 10.5,
-                                    fontWeight: active
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                    letterSpacing: -0.2,
-                                    decoration: TextDecoration.none,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    );
-                  },
+                child: LiquidGlassTabBar(
+                  items: _navItems,
+                  currentIndex: _tabIndex,
+                  onChanged: _switchTab,
+                  height: 62,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  includeBottomFade: true,
                 ),
               ),
             ),

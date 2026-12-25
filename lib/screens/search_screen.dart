@@ -294,25 +294,38 @@ class _SearchScreenState extends State<SearchScreen> {
                 bottomPad,
               ),
             ),
+            // 100% neprůhledný tmavý podklad pod SafeArea (hodiny / 5G) plynule navazující na hlavičku
             Positioned(
               top: 0,
               left: 0,
               right: 0,
               child: IgnorePointer(
-                child: Container(
-                  height: headerHeight + 18.0,
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xFF18191E),
-                        Color(0xEE18191E),
-                        Color(0x9918191E),
-                        Color(0x0018191E),
-                      ],
-                      stops: [0.0, 0.54, 0.82, 1.0],
-                    ),
+                child: RepaintBoundary(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        height: topPad + 4.0,
+                        child: const ColoredBox(color: Color(0xFF18191E)),
+                      ),
+                      Container(
+                        height: (headerHeight - topPad) + 20.0,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0xFF18191E),
+                              Color(0xF518191E),
+                              Color(0xB318191E),
+                              Color(0x0018191E),
+                            ],
+                            stops: [0.0, 0.48, 0.78, 1.0],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -321,110 +334,112 @@ class _SearchScreenState extends State<SearchScreen> {
               top: 0,
               left: 0,
               right: 0,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(16, topPad + 10.0, 16, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: CupertinoSearchTextField(
-                            controller: _ctrl,
-                            placeholder: 'Hledat filmy, seriály, herce...',
-                            placeholderStyle: const TextStyle(
-                              fontFamily: NetflixTheme.bodyFont,
-                              color: Color(0xFF8E8E93),
-                              fontSize: 15,
-                            ),
-                            style: const TextStyle(
-                              fontFamily: NetflixTheme.bodyFont,
-                              color: Color(0xFFFFFFFF),
-                              fontSize: 15,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 10,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                            backgroundColor: const Color(0xCC14141A),
-                            itemColor: const Color(0xFF8E8E93),
-                            onChanged: _onQueryChanged,
-                            onSubmitted: (_) {
-                              _debounce?.cancel();
-                              _runSearch(append: false, recordHistory: true);
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        const ProfileHeaderActions(),
-                      ],
-                    ),
-                  ),
-                  if (_activeGenre != null)
+              child: RepaintBoundary(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: GestureDetector(
-                        onTap: () {
-                          AppHaptics.light();
-                          setState(() {
-                            _activeGenre = null;
-                            _mediaResults = [];
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                CupertinoIcons.chevron_back,
-                                color: Color(0xFF0A0A0C),
-                                size: 15,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                _activeGenre!.name,
-                                style: const TextStyle(
-                                  fontFamily: NetflixTheme.displayFont,
-                                  color: Color(0xFF0A0A0C),
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                  decoration: TextDecoration.none,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    SizedBox(
-                      height: 35,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                      padding: EdgeInsets.fromLTRB(16, topPad + 10.0, 16, 10),
+                      child: Row(
                         children: [
-                          _modePill('multi', 'Vše'),
-                          const SizedBox(width: 8),
-                          _modePill('movie', 'Filmy'),
-                          const SizedBox(width: 8),
-                          _modePill('tv', 'Seriály'),
-                          const SizedBox(width: 8),
-                          _modePill('person', 'Herci a tvůrci'),
+                          Expanded(
+                            child: CupertinoSearchTextField(
+                              controller: _ctrl,
+                              placeholder: 'Hledat filmy, seriály, herce...',
+                              placeholderStyle: const TextStyle(
+                                fontFamily: NetflixTheme.bodyFont,
+                                color: Color(0xFF8E8E93),
+                                fontSize: 15,
+                              ),
+                              style: const TextStyle(
+                                fontFamily: NetflixTheme.bodyFont,
+                                color: Color(0xFFFFFFFF),
+                                fontSize: 15,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              backgroundColor: const Color(0xCC14141A),
+                              itemColor: const Color(0xFF8E8E93),
+                              onChanged: _onQueryChanged,
+                              onSubmitted: (_) {
+                                _debounce?.cancel();
+                                _runSearch(append: false, recordHistory: true);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          const ProfileHeaderActions(),
                         ],
                       ),
                     ),
-                ],
+                    if (_activeGenre != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: GestureDetector(
+                          onTap: () {
+                            AppHaptics.light();
+                            setState(() {
+                              _activeGenre = null;
+                              _mediaResults = [];
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  CupertinoIcons.chevron_back,
+                                  color: Color(0xFF0A0A0C),
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _activeGenre!.name,
+                                  style: const TextStyle(
+                                    fontFamily: NetflixTheme.displayFont,
+                                    color: Color(0xFF0A0A0C),
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    decoration: TextDecoration.none,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      SizedBox(
+                        height: 35,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          children: [
+                            _modePill('multi', 'Vše'),
+                            const SizedBox(width: 8),
+                            _modePill('movie', 'Filmy'),
+                            const SizedBox(width: 8),
+                            _modePill('tv', 'Seriály'),
+                            const SizedBox(width: 8),
+                            _modePill('person', 'Herci a tvůrci'),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ],
