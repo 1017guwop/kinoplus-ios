@@ -83,6 +83,100 @@ class LiquidGlassBottomFade extends StatelessWidget {
   }
 }
 
+/// Spodní navigace poháněná oficiálním GPU shaderem `liquid_glass_shader: ^0.4.1`:
+/// - Křišťálově čirá kapsle bez mléčné mlhy a bez tlustých šedých okrajů (`tinting: 0.0`, `rim: false`, `edge: false`).
+/// - Klidová aktivní pilulka: tmavě kouřová (`Color(0x6608080C)`) bez rámečku a bez šedého obrysu.
+/// - Dotyk / tažení prstem: čirá zvětšovací čočka (`magnification: 1.28`) s duhovou chromatickou aberací
+///   (`dispersion: 0.75`) a živou želatinovou fyzikou (`maxStretch: 0.45`, `rubberBand: 0.25`).
+/// - Čisté ikonky i text bez jakýchkoliv stínů.
+class KinoLiquidTabBar extends StatelessWidget {
+  final int tabCount;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final List<IconData> idleIcons;
+  final List<IconData> activeIcons;
+  final List<String> labels;
+  final int refreshEpoch;
+
+  const KinoLiquidTabBar({
+    super.key,
+    required this.tabCount,
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.idleIcons,
+    required this.activeIcons,
+    required this.labels,
+    this.refreshEpoch = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassScope(
+      key: ValueKey('tab_glass_scope_$refreshEpoch'),
+      tinting: 0.0,
+      style: GlassStyle.clear,
+      theme: GlassThemeData.dark(),
+      child: LiquidTabBar(
+        key: ValueKey('liquid_tab_bar_$refreshEpoch'),
+        tabCount: tabCount,
+        selectedIndex: selectedIndex,
+        onSelected: onSelected,
+        style: GlassStyle.clear,
+        shareBackdrop: false,
+        rim: false,
+        edge: false,
+        shadows: const [],
+        metrics: LiquidTabBarMetrics.stacked.copyWith(
+          thickness: 62,
+          tabExtent: double.infinity,
+        ),
+        lens: const LiquidTabBarLens(
+          tint: Color(0x6608080C),
+          specular: 0.0,
+          dispersion: 0.75,
+          magnification: 1.28,
+          liftedExtent: 1.32,
+          liftedThickness: 1.35,
+        ),
+        motion: LiquidTabBarMotion.standard.copyWith(
+          maxStretch: 0.45,
+          rubberBand: 0.25,
+          pressedScale: 1.04,
+        ),
+        onTick: LiquidTabBar.selectionClick,
+        tabBuilder: (context, index, active) {
+          final color =
+              active ? Colors.white : Colors.white.withValues(alpha: 0.80);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                active ? activeIcons[index] : idleIcons[index],
+                color: color,
+                size: 22,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                labels[index],
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 10.5,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                  letterSpacing: -0.2,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Skleněný kontejner postavený přímo na Impeller GPU shaderu (`GlassSurface`).
 class LiquidGlassContainer extends StatelessWidget {
   final Widget child;
@@ -108,14 +202,13 @@ class LiquidGlassContainer extends StatelessWidget {
     this.shadows,
     this.shareBackdrop = false,
     this.style,
-    this.rim = true,
-    this.edge = true,
+    this.rim = false,
+    this.edge = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final effStyle =
-        style ?? (activeHighlight ? GlassStyle.regular : GlassStyle.clear);
+    final effStyle = style ?? GlassStyle.clear;
     final paddedChild =
         padding != null ? Padding(padding: padding!, child: child) : child;
 
@@ -126,17 +219,10 @@ class LiquidGlassContainer extends StatelessWidget {
       shareBackdrop: shareBackdrop,
       rim: rim,
       edge: edge,
-      shadows: shadows ??
-          const [
-            BoxShadow(
-              color: Color(0x30000000),
-              blurRadius: 16,
-              offset: Offset(0, 6),
-            ),
-          ],
+      shadows: shadows ?? const [],
       child: activeHighlight
           ? ColoredBox(
-              color: tintColor ?? const Color(0x880A0A0E),
+              color: tintColor ?? const Color(0x6608080C),
               child: paddedChild,
             )
           : (tintColor != null
@@ -282,9 +368,6 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
                             key: ValueKey(widget.icon),
                             color: Colors.white,
                             size: widget.iconSize,
-                            shadows: const [
-                              Shadow(color: Color(0x55000000), blurRadius: 6),
-                            ],
                           ),
                         ),
                         const SizedBox(width: 5),
@@ -296,9 +379,6 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
                             fontWeight: FontWeight.w700,
                             letterSpacing: -0.2,
                             decoration: TextDecoration.none,
-                            shadows: [
-                              Shadow(color: Color(0x55000000), blurRadius: 6),
-                            ],
                           ),
                         ),
                       ],
@@ -310,9 +390,6 @@ class _PlayerGlassIconButtonState extends State<PlayerGlassIconButton> {
                         key: ValueKey(widget.icon),
                         color: Colors.white,
                         size: widget.iconSize,
-                        shadows: const [
-                          Shadow(color: Color(0x55000000), blurRadius: 6),
-                        ],
                       ),
                     ),
             ),
@@ -406,9 +483,6 @@ class _PlayerGlassPillState extends State<PlayerGlassPill> {
                       widget.icon,
                       size: 14,
                       color: Colors.white,
-                      shadows: const [
-                        Shadow(color: Color(0x55000000), blurRadius: 6),
-                      ],
                     ),
                     const SizedBox(width: 5.5),
                   ],
@@ -422,9 +496,6 @@ class _PlayerGlassPillState extends State<PlayerGlassPill> {
                       fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                       letterSpacing: -0.15,
                       decoration: TextDecoration.none,
-                      shadows: const [
-                        Shadow(color: Color(0x55000000), blurRadius: 6),
-                      ],
                     ),
                   ),
                 ],
@@ -556,17 +627,11 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
             shareBackdrop: widget.shareBackdrop,
             rim: false,
             edge: false,
-            shadows: const [
-              BoxShadow(
-                color: Color(0x2A000000),
-                blurRadius: 14,
-                offset: Offset(0, 4),
-              ),
-            ],
+            shadows: const [],
             padding: EdgeInsets.zero,
             child: hasLabel
                 ? ColoredBox(
-                    color: Colors.black.withValues(alpha: 0.20),
+                    color: Colors.black.withValues(alpha: 0.22),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -600,7 +665,7 @@ class _LiquidGlassIconButtonState extends State<LiquidGlassIconButton> {
                     height: widget.size,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.black.withValues(alpha: 0.22),
+                      color: Colors.black.withValues(alpha: 0.24),
                     ),
                     alignment: Alignment.center,
                     child: Icon(
@@ -648,7 +713,7 @@ class LiquidGlassLensButton extends StatelessWidget {
   }
 }
 
-/// Plovoucí skleněná pilulka bez ostrých bílých rámečků.
+/// Plovoucí skleněná pilulka bez ostrých bílých rámečků a bez stínů.
 class LiquidGlassPill extends StatefulWidget {
   final String label;
   final bool active;
@@ -696,18 +761,12 @@ class _LiquidGlassPillState extends State<LiquidGlassPill> {
             shareBackdrop: widget.shareBackdrop,
             rim: false,
             edge: false,
-            shadows: const [
-              BoxShadow(
-                color: Color(0x28000000),
-                blurRadius: 12,
-                offset: Offset(0, 4),
-              ),
-            ],
+            shadows: const [],
             padding: EdgeInsets.zero,
             child: ColoredBox(
               color: active
-                  ? const Color(0xE0141418)
-                  : Colors.black.withValues(alpha: 0.20),
+                  ? const Color(0x9908080C)
+                  : Colors.black.withValues(alpha: 0.22),
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 7),

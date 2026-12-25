@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -379,87 +378,14 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 child: ValueListenableBuilder<int>(
                   valueListenable: LiquidGlassRefresh.epoch,
                   builder: (context, epoch, _) {
-                    return GlassScope(
-                      key: ValueKey('tab_glass_scope_$epoch'),
-                      tinting: 0.08,
-                      theme: GlassThemeData.dark(),
-                      child: LiquidTabBar(
-                        key: ValueKey('liquid_tab_bar_$epoch'),
-                        tabCount: 4,
-                        selectedIndex: _tabIndex,
-                        onSelected: _switchTab,
-                        shareBackdrop: false,
-                        rim: true,
-                        edge: true,
-                        shadows: const [
-                          BoxShadow(
-                            color: Color(0x4D000000),
-                            blurRadius: 24,
-                            offset: Offset(0, 8),
-                          ),
-                        ],
-                        metrics: LiquidTabBarMetrics.stacked.copyWith(
-                          thickness: 62,
-                          tabExtent: double.infinity,
-                        ),
-                        lens: const LiquidTabBarLens(
-                          tint: Color(0x14FFFFFF),
-                          specular: 1.0,
-                          dispersion: 0.72,
-                          magnification: 1.28,
-                          liftedExtent: 1.32,
-                          liftedThickness: 1.35,
-                        ),
-                        motion: LiquidTabBarMotion.standard.copyWith(
-                          maxStretch: 0.42,
-                          rubberBand: 0.24,
-                          pressedScale: 1.04,
-                        ),
-                        onTick: LiquidTabBar.selectionClick,
-                        tabBuilder: (context, index, active) {
-                          final color = active
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.85);
-                          const textShadows = [
-                            Shadow(
-                              color: Colors.black87,
-                              blurRadius: 4,
-                              offset: Offset(0, 1),
-                            ),
-                          ];
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                active
-                                    ? _activeIcons[index]
-                                    : _idleIcons[index],
-                                color: color,
-                                size: 22,
-                                shadows: textShadows,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                _tabLabels[index],
-                                maxLines: 1,
-                                softWrap: false,
-                                style: TextStyle(
-                                  fontFamily: NetflixTheme.bodyFont,
-                                  color: color,
-                                  fontSize: 10.5,
-                                  fontWeight: active
-                                      ? FontWeight.w700
-                                      : FontWeight.w600,
-                                  letterSpacing: -0.2,
-                                  decoration: TextDecoration.none,
-                                  shadows: textShadows,
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
+                    return KinoLiquidTabBar(
+                      tabCount: 4,
+                      selectedIndex: _tabIndex,
+                      onSelected: _switchTab,
+                      idleIcons: _idleIcons,
+                      activeIcons: _activeIcons,
+                      labels: _tabLabels,
+                      refreshEpoch: epoch,
                     );
                   },
                 ),
