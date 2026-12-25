@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
+import '../services/csfd_service.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/detail_sheet.dart';
 import '../widgets/hero_billboard.dart';
@@ -31,6 +33,8 @@ class _HomeScreenState extends State<HomeScreen> {
   // Dynamické ztmavení horní lišty: při scrollování plně neprůhledný podklad pod hodinami (09:31) i KINO+
   final ValueNotifier<double> _headerFadeNotifier = ValueNotifier<double>(0.0);
   double _lastScrollOffset = 0.0;
+  String _lastCsfdPrefetchSig = '';
+  bool _csfdPrefetchScheduled = false;
 
   List<MediaItem> _gridItems = [];
   int _gridPage = 1;
@@ -247,12 +251,70 @@ class _HomeScreenState extends State<HomeScreen> {
     return list;
   }
 
+  /// Tichá fronta do RAM cache pro prvních 10 viditelných titulů (Hero banner + TOP 10),
+  /// s rozestupem 250 ms a pouze pokud je ČSFD zapnuté a existuje vyřešená Anubis/session cookie.
+  void _scheduleVisibleCsfdPrefetch(AppState appState) {
+    if (_activeFilter != null || appState.loadingHome) return;
+    final storage = appState.storage;
+    final csfdEnabled =
+        storage.loadShowCsfdRating() || storage.loadCsfdStarRatingEnabled();
+    if (!csfdEnabled) {
+      _lastCsfdPrefetchSig = '';
+      return;
+    }
+
+    final candidates = <MediaItem>[];
+    final seen = <String>{};
+    for (final it in _buildHeroItems(appState)) {
+      if (candidates.length >= 10) break;
+      if (it.id > 0 && seen.add('${it.mediaType}:${it.id}')) {
+        candidates.add(it);
+      }
+    }
+    for (final it in appState.trending.take(10)) {
+      if (candidates.length >= 10) break;
+      if (it.id > 0 && seen.add('${it.mediaType}:${it.id}')) {
+        candidates.add(it);
+      }
+    }
+    if (candidates.isEmpty) return;
+
+    final csfdLogged = CsfdService.instance.isLoggedIn(storage);
+    final sig =
+        '${csfdLogged ? 1 : 0}|${candidates.map((e) => '${e.mediaType}:${e.id}').join(',')}';
+    if (sig == _lastCsfdPrefetchSig || _csfdPrefetchScheduled) return;
+
+    _csfdPrefetchScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _csfdPrefetchScheduled = false;
+      if (!mounted) return;
+      final hasCookie = storage.loadCsfdAuthCookies().isNotEmpty ||
+          storage
+              .loadCsfdCookies()
+              .keys
+              .any((k) => k.toLowerCase().contains('anubis'));
+      if (!hasCookie) return;
+      _lastCsfdPrefetchSig = sig;
+      unawaited(
+        CsfdService.instance.prefetchCsfdRatings(
+          storage,
+          candidates,
+          maxItems: 10,
+        ),
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final mq = MediaQuery.of(context);
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
+
+    if (appState.settings.hasTmdbKey) {
+      _scheduleVisibleCsfdPrefetch(appState);
+    }
 
     return CupertinoPageScaffold(
       backgroundColor: Colors.transparent,

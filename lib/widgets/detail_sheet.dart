@@ -210,7 +210,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         tmdbId: item.id,
       );
       if (mounted && info != null) {
-        setState(() => _csfdInfo = info);
+        setState(() {
+          _csfdInfo = info;
+          if (info.isRatingLocked) {
+            _ratingBarOpen = false;
+            _dragPreviewStars = null;
+          }
+        });
       }
     } catch (_) {
     } finally {
@@ -224,7 +230,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     int stars,
   ) async {
     final info = _csfdInfo;
-    if (info == null || _ratingBusy) return;
+    if (info == null || info.isRatingLocked || _ratingBusy) return;
     AppHaptics.medium();
     setState(() {
       _ratingBusy = true;
@@ -236,6 +242,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         info.csfdUrl,
         stars,
         cacheKey: '${item.mediaType}:${item.id}',
+        forceRefresh: true,
       );
       if (!mounted) return;
       setState(() {
@@ -251,7 +258,20 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       NetflixTheme.showIosToast(context, label);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _ratingBusy = false);
+      final refreshedCache = CsfdService.instance.getCachedTitle(
+        appState.storage,
+        mediaType: item.mediaType,
+        tmdbId: item.id,
+        requireAuth: false,
+      );
+      setState(() {
+        _ratingBusy = false;
+        if (refreshedCache != null && refreshedCache.isRatingLocked) {
+          _csfdInfo = refreshedCache;
+          _ratingBarOpen = false;
+          _dragPreviewStars = null;
+        }
+      });
       NetflixTheme.showIosToast(
         context,
         e.toString().replaceFirst('Exception: ', ''),
@@ -548,7 +568,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                       ),
                     ),
                     child: KeyedSubtree(
-                      key: ValueKey('icon_${active}_${hasLabel}_$icon'),
+                      key: ValueKey('icon_${active}_${disabled}_${hasLabel}_$icon'),
                       child: iconWidget,
                     ),
                   )
@@ -570,7 +590,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                         ),
                       ),
                       child: KeyedSubtree(
-                        key: ValueKey('label_${active}_$label'),
+                        key: ValueKey('label_${active}_${disabled}_$label'),
                         child: labelWidget,
                       ),
                     )
@@ -1276,16 +1296,19 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final csfdStarEnabled = appState.storage.loadCsfdStarRatingEnabled();
     final csfdLogged = CsfdService.instance.isLoggedIn(appState.storage);
     final csfdPct = _csfdInfo?.ratingPct;
+    final csfdRatingLocked = _csfdInfo?.isRatingLocked ?? false;
 
     final showCsfdRateTile = csfdStarEnabled &&
         csfdLogged &&
         _csfdInfo != null &&
         _csfdInfo!.csfdUrl.isNotEmpty &&
         item != null;
-    final userStars = _csfdInfo?.userStars;
-    final String? rateTileLabel = userStars == null
-        ? null
-        : (userStars == 0 ? 'Odpad!' : '$userStars');
+    final userStars = csfdRatingLocked ? null : _csfdInfo?.userStars;
+    final String? rateTileLabel = csfdRatingLocked
+        ? 'Zamčeno'
+        : (userStars == null
+            ? null
+            : (userStars == 0 ? 'Odpad!' : '$userStars'));
 
     String playLabel = 'Přehrát';
     double resumeRatio = 0.0;
@@ -1405,88 +1428,107 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 10),
                             Center(
-                              child: Wrap(
-                                spacing: 10,
-                                runSpacing: 6,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  if (showTmdb && item.rating > 0)
-                                    Text(
-                                      'TMDB ${(item.rating * 10).round()} %',
-                                      style: const TextStyle(
-                                        color: Color(0xFF30D158),
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13,
-                                        decoration: TextDecoration.none,
+                              child: AnimatedSize(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                child: Wrap(
+                                  spacing: 10,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    if (showTmdb && item.rating > 0)
+                                      Text(
+                                        'TMDB ${(item.rating * 10).round()} %',
+                                        style: const TextStyle(
+                                          color: Color(0xFF30D158),
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                          decoration: TextDecoration.none,
+                                        ),
                                       ),
-                                    ),
-                                  if (showCsfd)
-                                    AnimatedSwitcher(
-                                      duration:
-                                          const Duration(milliseconds: 220),
-                                      child: csfdPct == null
-                                          ? const SizedBox.shrink(
-                                              key: ValueKey('csfd_pct_empty'),
-                                            )
-                                          : Container(
-                                              key: ValueKey(
-                                                  'csfd_pct_$csfdPct'),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                                vertical: 2,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: _csfdBadgeColor(csfdPct),
-                                                borderRadius:
-                                                    BorderRadius.circular(5),
-                                              ),
-                                              child: Text(
-                                                'ČSFD $csfdPct %',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontWeight: FontWeight.w800,
-                                                  fontSize: 11.5,
-                                                  decoration:
-                                                      TextDecoration.none,
+                                    if (showCsfd)
+                                      AnimatedSwitcher(
+                                        duration:
+                                            const Duration(milliseconds: 240),
+                                        switchInCurve: Curves.easeOutCubic,
+                                        switchOutCurve: Curves.easeInCubic,
+                                        transitionBuilder: (child, anim) =>
+                                            FadeTransition(
+                                          opacity: anim,
+                                          child: ScaleTransition(
+                                            scale: Tween<double>(
+                                              begin: 0.88,
+                                              end: 1.0,
+                                            ).animate(anim),
+                                            child: child,
+                                          ),
+                                        ),
+                                        child: csfdPct == null
+                                            ? const SizedBox.shrink(
+                                                key: ValueKey('csfd_pct_empty'),
+                                              )
+                                            : Container(
+                                                key: ValueKey(
+                                                  'csfd_pct_$csfdPct',
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      _csfdBadgeColor(csfdPct),
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  'ČSFD $csfdPct %',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.w800,
+                                                    fontSize: 11.5,
+                                                    decoration:
+                                                        TextDecoration.none,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                    ),
-                                  if (item.year.isNotEmpty)
-                                    Text(
-                                      item.year,
-                                      style: const TextStyle(
-                                        color: Color(0xFFB5B5BD),
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w500,
-                                        decoration: TextDecoration.none,
                                       ),
-                                    ),
-                                  if (item.duration > 0)
-                                    Text(
-                                      '${(item.duration / 60).round()} min',
-                                      style: const TextStyle(
-                                        color: Color(0xFFB5B5BD),
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w500,
-                                        decoration: TextDecoration.none,
+                                    if (item.year.isNotEmpty)
+                                      Text(
+                                        item.year,
+                                        style: const TextStyle(
+                                          color: Color(0xFFB5B5BD),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          decoration: TextDecoration.none,
+                                        ),
                                       ),
-                                    ),
-                                  if (showVodLabel && vod != null)
-                                    Text(
-                                      vod.vodLabel,
-                                      style: TextStyle(
-                                        color: vod.isOnVod
-                                            ? const Color(0xFFB5B5BD)
-                                            : const Color(0xFFFFD60A),
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        decoration: TextDecoration.none,
+                                    if (item.duration > 0)
+                                      Text(
+                                        '${(item.duration / 60).round()} min',
+                                        style: const TextStyle(
+                                          color: Color(0xFFB5B5BD),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          decoration: TextDecoration.none,
+                                        ),
                                       ),
-                                    ),
-                                ],
+                                    if (showVodLabel && vod != null)
+                                      Text(
+                                        vod.vodLabel,
+                                        style: TextStyle(
+                                          color: vod.isOnVod
+                                              ? const Color(0xFFB5B5BD)
+                                              : const Color(0xFFFFD60A),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          decoration: TextDecoration.none,
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -1562,7 +1604,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 10),
 
-                            // 3 dlaždice (nebo 4 s minimalistickou hvězdičkou mezi Můj seznam a Trailer)
+                            // 3 dlaždice (nebo 4 s hvězdičkou / zamčeným stavem mezi Můj seznam a Trailer)
                             AnimatedSize(
                               duration: const Duration(milliseconds: 220),
                               curve: Curves.easeOutCubic,
@@ -1585,15 +1627,25 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                   if (showCsfdRateTile) ...[
                                     const SizedBox(width: 8),
                                     _buildActionTile(
-                                      icon: userStars != null
-                                          ? CupertinoIcons.star_fill
-                                          : CupertinoIcons.star,
+                                      icon: csfdRatingLocked
+                                          ? CupertinoIcons.lock
+                                          : (userStars != null
+                                              ? CupertinoIcons.star_fill
+                                              : CupertinoIcons.star),
                                       label: rateTileLabel,
-                                      active:
-                                          _ratingBarOpen || userStars != null,
+                                      active: !csfdRatingLocked &&
+                                          (_ratingBarOpen || userStars != null),
+                                      disabled: csfdRatingLocked,
                                       animateToggle: true,
                                       onTap: () {
                                         AppHaptics.light();
+                                        if (csfdRatingLocked) {
+                                          NetflixTheme.showIosToast(
+                                            context,
+                                            'Hodnocení tohoto titulu je na ČSFD zamčeno.',
+                                          );
+                                          return;
+                                        }
                                         setState(
                                           () =>
                                               _ratingBarOpen = !_ratingBarOpen,
@@ -1632,7 +1684,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                               ),
                             ),
 
-                            if (showCsfdRateTile)
+                            if (showCsfdRateTile && !csfdRatingLocked)
                               _buildCsfdRatingBar(appState, item),
 
                             const SizedBox(height: 10),

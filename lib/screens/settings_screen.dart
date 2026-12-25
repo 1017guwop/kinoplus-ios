@@ -41,24 +41,28 @@ class _SettingsTheme {
       backgroundColor: bg,
       child: Stack(
         children: [
-          Positioned.fill(child: bodyWidget),
+          Positioned.fill(
+            child: RepaintBoundary(child: bodyWidget),
+          ),
           Positioned(
             top: 0,
             left: 0,
             right: 0,
             child: IgnorePointer(
-              child: Container(
-                height: topPad + 64,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0xFF0A0A0C),
-                      Color(0xD90A0A0C),
-                      Color(0x000A0A0C),
-                    ],
-                    stops: [0.0, 0.65, 1.0],
+              child: RepaintBoundary(
+                child: Container(
+                  height: topPad + 64,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xFF0A0A0C),
+                        Color(0xD90A0A0C),
+                        Color(0x000A0A0C),
+                      ],
+                      stops: [0.0, 0.65, 1.0],
+                    ),
                   ),
                 ),
               ),
@@ -68,51 +72,53 @@ class _SettingsTheme {
             top: 0,
             left: 0,
             right: 0,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, 8),
-              child: SizedBox(
-                height: 40,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      // Rychlé kulaté tlačítko bez náročného shaderu / blur filtru v nečinnosti
-                      child: _Pressable(
-                        onTap: () => Navigator.of(context).pop(),
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: const BoxDecoration(
-                            color: Color(0xCC1E1E24),
-                            shape: BoxShape.circle,
+            child: RepaintBoundary(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, 8),
+                child: SizedBox(
+                  height: 40,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        // Rychlé kulaté tlačítko bez náročného shaderu / blur filtru
+                        child: _Pressable(
+                          onTap: () => Navigator.of(context).pop(),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: const BoxDecoration(
+                              color: Color(0xCC1E1E24),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              CupertinoIcons.chevron_back,
+                              color: Colors.white,
+                              size: 18,
+                            ),
                           ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            CupertinoIcons.chevron_back,
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 52),
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: NetflixTheme.displayFont,
                             color: Colors.white,
-                            size: 18,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                            decoration: TextDecoration.none,
                           ),
                         ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 52),
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: NetflixTheme.displayFont,
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.3,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -139,11 +145,19 @@ class _SettingsTheme {
         ),
       );
 
+  /// Statická skupina bez offscreen `Clip.antiAlias` vrstvy (zaoblení při stisku řeší přímo `borderRadius` řádků).
   static Widget groupCard(List<Widget> rows) {
     final children = <Widget>[];
     for (int i = 0; i < rows.length; i++) {
-      children.add(rows[i]);
-      if (i < rows.length - 1) {
+      final isFirst = i == 0;
+      final isLast = i == rows.length - 1;
+      final rowRadius = BorderRadius.vertical(
+        top: isFirst ? const Radius.circular(16) : Radius.zero,
+        bottom: isLast ? const Radius.circular(16) : Radius.zero,
+      );
+      final row = rows[i];
+      children.add(row is _GroupRowTap ? row.copyWithRadius(rowRadius) : row);
+      if (!isLast) {
         children.add(
           const Padding(
             padding: EdgeInsets.only(left: 58),
@@ -155,15 +169,16 @@ class _SettingsTheme {
         );
       }
     }
-    return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: children,
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: children,
+        ),
       ),
     );
   }
@@ -708,7 +723,20 @@ class _CardTapState extends State<_CardTap> {
 class _GroupRowTap extends StatefulWidget {
   final Widget child;
   final VoidCallback onTap;
-  const _GroupRowTap({required this.child, required this.onTap});
+  final BorderRadius borderRadius;
+
+  const _GroupRowTap({
+    required this.child,
+    required this.onTap,
+    this.borderRadius = BorderRadius.zero,
+  });
+
+  _GroupRowTap copyWithRadius(BorderRadius radius) => _GroupRowTap(
+        onTap: onTap,
+        borderRadius: radius,
+        child: child,
+      );
+
   @override
   State<_GroupRowTap> createState() => _GroupRowTapState();
 }
@@ -728,7 +756,10 @@ class _GroupRowTapState extends State<_GroupRowTap> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 110),
           constraints: const BoxConstraints(minHeight: 58),
-          color: _pressed ? _SettingsTheme.cardBgPressed : Colors.transparent,
+          decoration: BoxDecoration(
+            color: _pressed ? _SettingsTheme.cardBgPressed : Colors.transparent,
+            borderRadius: widget.borderRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           child: widget.child,
         ),
@@ -770,32 +801,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
         width: 108,
         child: Column(
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                ProfileHeaderActions.buildAvatarWidget(
-                  profile: profile,
-                  size: 76,
-                  fontSize: 24,
-                  isCircular: true,
-                  monochrome: true,
-                  showActiveBorder: profile.id == appState.activeProfile.id,
-                ),
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.94),
-                    shape: BoxShape.circle,
+            RepaintBoundary(
+              child: Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: [
+                  ProfileHeaderActions.buildAvatarWidget(
+                    profile: profile,
+                    size: 76,
+                    fontSize: 24,
+                    isCircular: true,
+                    monochrome: true,
+                    showActiveBorder: profile.id == appState.activeProfile.id,
                   ),
-                  child: const Icon(
-                    CupertinoIcons.pencil,
-                    color: _SettingsTheme.bg,
-                    size: 19,
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.94),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      CupertinoIcons.pencil,
+                      color: _SettingsTheme.bg,
+                      size: 19,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 8),
             Text(
@@ -891,13 +924,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     builder: (_) => EditProfileScreen(profileId: activeProf.id),
                   ),
                 ),
-                child: ProfileHeaderActions.buildAvatarWidget(
-                  profile: activeProf,
-                  size: 96,
-                  fontSize: 32,
-                  isCircular: true,
-                  monochrome: true,
-                  showActiveBorder: true,
+                child: RepaintBoundary(
+                  child: ProfileHeaderActions.buildAvatarWidget(
+                    profile: activeProf,
+                    size: 96,
+                    fontSize: 32,
+                    isCircular: true,
+                    monochrome: true,
+                    showActiveBorder: true,
+                  ),
                 ),
               ),
             ),
@@ -1162,39 +1197,41 @@ class _NewProfileScreenState extends State<NewProfileScreen> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _pickAndCropAvatar,
-              child: SizedBox(
-                width: 112,
-                height: 112,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.center,
-                  children: [
-                    ProfileHeaderActions.buildAvatarWidget(
-                      profile: preview,
-                      size: 98,
-                      fontSize: 34,
-                      isCircular: true,
-                      monochrome: true,
-                      showActiveBorder: true,
-                    ),
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.pencil,
-                          color: _SettingsTheme.bg,
-                          size: 16,
+              child: RepaintBoundary(
+                child: SizedBox(
+                  width: 112,
+                  height: 112,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      ProfileHeaderActions.buildAvatarWidget(
+                        profile: preview,
+                        size: 98,
+                        fontSize: 34,
+                        isCircular: true,
+                        monochrome: true,
+                        showActiveBorder: true,
+                      ),
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: const BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            CupertinoIcons.pencil,
+                            color: _SettingsTheme.bg,
+                            size: 16,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1541,39 +1578,41 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _openAvatarSheet(context, appState, profile),
-              child: SizedBox(
-                width: 112,
-                height: 112,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.center,
-                  children: [
-                    ProfileHeaderActions.buildAvatarWidget(
-                      profile: profile,
-                      size: 98,
-                      fontSize: 34,
-                      isCircular: true,
-                      monochrome: true,
-                      showActiveBorder: true,
-                    ),
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.pencil,
-                          color: _SettingsTheme.bg,
-                          size: 16,
+              child: RepaintBoundary(
+                child: SizedBox(
+                  width: 112,
+                  height: 112,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      ProfileHeaderActions.buildAvatarWidget(
+                        profile: profile,
+                        size: 98,
+                        fontSize: 34,
+                        isCircular: true,
+                        monochrome: true,
+                        showActiveBorder: true,
+                      ),
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: const BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            CupertinoIcons.pencil,
+                            color: _SettingsTheme.bg,
+                            size: 16,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1880,6 +1919,9 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
             value: _starRatingEnabled,
             onChanged: (v) async {
               await st.saveCsfdStarRatingEnabled(v);
+              if (!v && !st.loadShowCsfdRating()) {
+                CsfdService.instance.cancelPrefetch();
+              }
               if (mounted) setState(() => _starRatingEnabled = v);
             },
           ),
@@ -2976,6 +3018,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             value: showCsfd,
             onChanged: (v) async {
               await appState.storage.saveShowCsfdRating(v);
+              if (!v && !appState.storage.loadCsfdStarRatingEnabled()) {
+                CsfdService.instance.cancelPrefetch();
+              }
               if (mounted) setState(() {});
             },
           ),
@@ -2988,6 +3033,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             value: csfdStarEnabled,
             onChanged: (v) async {
               await appState.storage.saveCsfdStarRatingEnabled(v);
+              if (!v && !appState.storage.loadShowCsfdRating()) {
+                CsfdService.instance.cancelPrefetch();
+              }
               if (mounted) setState(() {});
             },
           ),
@@ -3422,7 +3470,13 @@ class _SubtitlesSettingsPageState extends State<SubtitlesSettingsPage> {
       title: 'Titulky',
       child: ListView(
         physics: const BouncingScrollPhysics(),
-        // RepaintBoundary izoluje statický náhled a posuvník od scrollovacího listu
+        padding: EdgeInsets.fromLTRB(
+          16,
+          mq.padding.top + 66,
+          16,
+          (mq.padding.bottom > 0 ? mq.padding.bottom : 20) + 28,
+        ),
+        // RepaintBoundary izoluje statický náhled od scrollovacího listu
         children: [
           RepaintBoundary(
             child: Column(
