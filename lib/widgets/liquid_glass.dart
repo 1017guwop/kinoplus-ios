@@ -53,12 +53,12 @@ class KinoLogoStyle {
   );
 }
 
-/// Ochranný tmavý gradient u spodního okraje displeje (pod plovoucí `LiquidTabBar`),
-/// aby pod kapslí nevykukoval uříznutý text nadpisů kategorií.
+/// Minimální ochranný tmavý gradient (24 px) čistě u spodní hrany pod plovoucí kapslí,
+/// aby plakáty procházely přímo pod celou křišťálově čirou skleněnou navigací.
 class LiquidGlassBottomFade extends StatelessWidget {
   final double height;
 
-  const LiquidGlassBottomFade({super.key, this.height = 95});
+  const LiquidGlassBottomFade({super.key, this.height = 24});
 
   @override
   Widget build(BuildContext context) {
@@ -72,11 +72,9 @@ class LiquidGlassBottomFade extends StatelessWidget {
               end: Alignment.bottomCenter,
               colors: [
                 Color(0x00000000),
-                Color(0x8A000000),
-                Color(0xE6000000),
-                Color(0xFF000000),
+                Color(0xA6000000),
               ],
-              stops: [0.0, 0.42, 0.78, 1.0],
+              stops: [0.0, 1.0],
             ),
           ),
         ),

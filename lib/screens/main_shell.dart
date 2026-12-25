@@ -362,12 +362,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 ),
               ),
 
-            // Tmavý ochranný gradient pod lištou, aby vlevo dole nevykukoval uříznutý nadpis Novinky
+            // Pouze 24 px u spodního okraje pod kapslí, aby plakáty procházely přímo pod celou lištou
             const Positioned(
               left: 0,
               right: 0,
               bottom: 0,
-              child: LiquidGlassBottomFade(height: 95),
+              child: LiquidGlassBottomFade(height: 24),
             ),
 
             Positioned(
@@ -381,7 +381,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                   builder: (context, epoch, _) {
                     return GlassScope(
                       key: ValueKey('tab_glass_scope_$epoch'),
-                      tinting: 0.36,
+                      tinting: 0.08,
                       theme: GlassThemeData.dark(),
                       child: LiquidTabBar(
                         key: ValueKey('liquid_tab_bar_$epoch'),
@@ -403,25 +403,26 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                           tabExtent: double.infinity,
                         ),
                         lens: const LiquidTabBarLens(
-                          tint: Color(0x28FFFFFF),
-                          specular: 0.9,
-                          dispersion: 0.55,
-                          magnification: 1.22,
-                          liftedExtent: 1.22,
-                          liftedThickness: 1.22,
+                          tint: Color(0x14FFFFFF),
+                          specular: 1.0,
+                          dispersion: 0.72,
+                          magnification: 1.28,
+                          liftedExtent: 1.32,
+                          liftedThickness: 1.35,
                         ),
                         motion: LiquidTabBarMotion.standard.copyWith(
-                          maxStretch: 0.22,
-                          rubberBand: 0.12,
+                          maxStretch: 0.42,
+                          rubberBand: 0.24,
+                          pressedScale: 1.04,
                         ),
                         onTick: LiquidTabBar.selectionClick,
                         tabBuilder: (context, index, active) {
                           final color = active
                               ? Colors.white
-                              : Colors.white.withValues(alpha: 0.78);
+                              : Colors.white.withValues(alpha: 0.85);
                           const textShadows = [
                             Shadow(
-                              color: Colors.black54,
+                              color: Colors.black87,
                               blurRadius: 4,
                               offset: Offset(0, 1),
                             ),
