@@ -135,7 +135,6 @@ class AppState extends ChangeNotifier {
     final orderedKeys = <String>[];
     final seen = <String>{};
 
-    // Nejprve lokálně dokoukané (> 90 %) seřazené od nejnovějších
     final finishedHist = history
         .where((h) =>
             h.id > 0 &&
@@ -230,7 +229,6 @@ class AppState extends ChangeNotifier {
       activeProfileId = profiles.first.id;
     }
     searchHistory = storage.loadSearchHistory();
-    // Trakt sync se při startu odkládá o 2,5 s až po načtení TMDB/loadHome (řízeno z MainShell).
   }
 
   Future<void> _updateProfileById(
@@ -384,32 +382,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Automatický denní refresh katalogu TMDB (při návratu z pozadí po >= 30 min)
+  /// Denní automatická aktualizace podle kalendářního data `YYYY-MM-DD`.
   Future<void> checkDailyAutoRefresh() async {
     if (_homeLoadInFlight || loadingHome || !settings.hasTmdbKey) return;
-    final lastMs = storage.loadTmdbLastDailySync();
-    if (lastMs <= 0) {
-      if (trending.isEmpty) {
-        unawaited(loadHome(forceRefresh: true));
-      } else {
-        await storage.saveTmdbLastDailySync(
-          DateTime.now().millisecondsSinceEpoch,
-        );
-      }
-      return;
-    }
+    final todayStr = TmdbService.todayDateString();
+    final lastDateStr = storage.loadHomeLastSyncDate();
+    final isNewCalendarDay = lastDateStr != todayStr;
 
-    final now = DateTime.now();
-    final last = DateTime.fromMillisecondsSinceEpoch(lastMs);
-    final isNewDay =
-        now.year != last.year || now.month != last.month || now.day != last.day;
-    final over24h = now.millisecondsSinceEpoch - lastMs >=
-        const Duration(hours: 24).inMilliseconds;
-
-    if (isNewDay || over24h) {
+    if (isNewCalendarDay || trending.isEmpty) {
       LogService.instance.log(
         'TMDB',
-        'Spouštím automatický denní refresh katalogu (newDay=$isNewDay, over24h=$over24h)',
+        'Automatický denní refresh katalogu (last=$lastDateStr, today=$todayStr)',
       );
       unawaited(loadHome(forceRefresh: true));
     }
@@ -424,7 +407,12 @@ class AppState extends ChangeNotifier {
 
     final sw = Stopwatch()..start();
     try {
-      final csfdFuture = _loadCsfdMatched(forceRefresh: forceRefresh);
+      final todayStr = TmdbService.todayDateString();
+      final lastDateStr = storage.loadHomeLastSyncDate();
+      final effectiveForce = forceRefresh ||
+          (lastDateStr.isNotEmpty && lastDateStr != todayStr);
+
+      final csfdFuture = _loadCsfdMatched(forceRefresh: effectiveForce);
 
       if (!settings.hasTmdbKey) {
         csfdTips = await csfdFuture;
@@ -440,7 +428,7 @@ class AppState extends ChangeNotifier {
         return;
       }
 
-      if (forceRefresh) {
+      if (effectiveForce) {
         await storage.saveTmdbListCache({});
       }
 
@@ -452,10 +440,33 @@ class AppState extends ChangeNotifier {
         csfdFuture,
       ]);
 
-      trending = (results[0] as FeedPageResult).items.take(20).toList();
+      // 1. TOP 10 Právě letí (přesně 10 unikátních západních/CZ titulů)
+      trending = (results[0] as FeedPageResult).items.take(10).toList();
+      final usedKeys = <String>{
+        for (final it in trending) it.uniqueKey,
+      };
+
+      // 2. Novinky (čerstvě vydané za posledních 90 dní)
       newReleases = (results[1] as FeedPageResult).items.take(20).toList();
-      popularMovies = (results[2] as FeedPageResult).items.take(20).toList();
-      popularTv = (results[3] as FeedPageResult).items.take(20).toList();
+      final newKeys = <String>{
+        ...usedKeys,
+        for (final it in newReleases) it.uniqueKey,
+      };
+
+      // 3. Populární filmy (deduplikované proti TOP 10 a Novinkám)
+      popularMovies = (results[2] as FeedPageResult)
+          .items
+          .where((it) => !newKeys.contains(it.uniqueKey))
+          .take(20)
+          .toList();
+
+      // 4. Populární seriály (hrané západní/CZ, deduplikované proti TOP 10)
+      popularTv = (results[3] as FeedPageResult)
+          .items
+          .where((it) => !usedKeys.contains(it.uniqueKey))
+          .take(20)
+          .toList();
+
       csfdTips = results[4] as List<MediaItem>;
 
       final heroCount = trending.length.clamp(0, 5);
@@ -482,8 +493,7 @@ class AppState extends ChangeNotifier {
                 overview: ((det['overview'] ?? '').toString().isNotEmpty)
                     ? det['overview'].toString()
                     : cand.overview,
-                rating:
-                    (det['rating'] as num?)?.toDouble() ?? cand.rating,
+                rating: (det['rating'] as num?)?.toDouble() ?? cand.rating,
                 altTitles:
                     List<String>.from((det['alt_titles'] ?? const []) as List),
                 vodInfo: VodInfo.tryParse(det['vod_info']),
@@ -516,6 +526,7 @@ class AppState extends ChangeNotifier {
         } catch (_) {}
       }
 
+      await storage.saveHomeLastSyncDate(todayStr);
       await storage.saveTmdbLastDailySync(
         DateTime.now().millisecondsSinceEpoch,
       );
@@ -565,6 +576,7 @@ class AppState extends ChangeNotifier {
       if (settings.hasTmdbKey) {
         try {
           final dubRes = await tmdb.collectDubbedReleases(settings, 'movie');
+          // Udržujeme seřazení od nejnovějších (ověřeno v tmdb_service.dart)
           dubbedReleases = dubRes.items;
           notifyListeners();
         } catch (_) {}
@@ -917,7 +929,6 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// Synchronizace Trakt.tv s in-flight zámkem `_isTraktSyncing` a 2minutovým cooldownem.
   Future<void> syncTrakt({bool silent = false, bool force = false}) async {
     if (_isTraktSyncing) return;
     if (!force &&

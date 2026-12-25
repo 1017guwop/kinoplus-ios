@@ -131,8 +131,8 @@ final class KinoPlusKSOptions: KSOptions {
         isSeekImageSubtitle = false
         registerRemoteControll = false
 
-        // Minimální přednačtený buffer 5 s na datech i Wi-Fi proti buffering zásekům,
-        // současně maxBufferDuration omezeno na 20 s pro udržení RAM pod 250 MB.
+        // Minimální startovní rezerva bufferu 5.0 s na mobilních datech i Wi-Fi,
+        // současně maxBufferDuration omezeno na 20.0 s pro udržení RAM pod 250 MB.
         if isCellular {
             probesize = 512_000
             maxAnalyzeDuration = 500_000

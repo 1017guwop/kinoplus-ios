@@ -11,7 +11,6 @@ import '../services/csfd_service.dart';
 import '../services/log_service.dart';
 import '../theme/netflix_theme.dart';
 import '../widgets/avatar_crop_screen.dart';
-import '../widgets/liquid_glass.dart';
 import '../widgets/profile_header_actions.dart';
 
 class _SettingsTheme {
@@ -78,12 +77,23 @@ class _SettingsTheme {
                   children: [
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: LiquidGlassIconButton(
-                        icon: CupertinoIcons.chevron_back,
-                        size: 38,
-                        iconSize: 18,
-                        shareBackdrop: true,
+                      // Lehké kulaté tlačítko bez Impeller shader readbacku proti JANK_CRIT v nečinnosti
+                      child: _Pressable(
                         onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: const BoxDecoration(
+                            color: Color(0xCC1E1E24),
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            CupertinoIcons.chevron_back,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                        ),
                       ),
                     ),
                     Padding(
@@ -1799,10 +1809,8 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
       );
       if (!mounted) return;
       if (ok) {
-        await st.saveCsfdStarRatingEnabled(true);
         setState(() {
           _busy = false;
-          _starRatingEnabled = true;
           _loggedIn = CsfdService.instance.isLoggedIn(st);
           _savedUsername = st.loadCsfdUsername();
         });
@@ -1868,7 +1876,7 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
             icon: CupertinoIcons.star_fill,
             title: 'Povolit hodnocení hvězdičkami na ČSFD',
             subtitle:
-                'Zobrazí dlaždici „Hodnotit“ a umožní udělovat hvězdičky přímo z detailu titulu',
+                'Zobrazí hvězdičkovou dlaždici přímo v detailu titulu (výchozí vypnuto)',
             value: _starRatingEnabled,
             onChanged: (v) async {
               await st.saveCsfdStarRatingEnabled(v);
@@ -1923,19 +1931,6 @@ class _CsfdAccountSettingsPageState extends State<CsfdAccountSettingsPage> {
                 ],
               ),
             ),
-            if (!_starRatingEnabled)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(6, 8, 6, 0),
-                child: Text(
-                  'Pro zobrazení tlačítka „Hodnotit“ v detailu filmu zapněte přepínač výše.',
-                  style: TextStyle(
-                    fontFamily: NetflixTheme.bodyFont,
-                    color: _SettingsTheme.textMuted,
-                    fontSize: 12.5,
-                    decoration: TextDecoration.none,
-                  ),
-                ),
-              ),
           ],
           _SettingsTheme.sectionHeading('Přihlášení ČSFD.cz', top: 20),
           _SettingsTheme.floatingLabelInput(
@@ -2871,6 +2866,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     final allowLandscape = appState.storage.loadAllowLandscape();
     final showTmdb = appState.storage.loadShowTmdbRating();
     final showCsfd = appState.storage.loadShowCsfdRating();
+    final csfdStarEnabled = appState.storage.loadCsfdStarRatingEnabled();
     final mq = MediaQuery.of(context);
     const langNames = {0: 'CZ dabing', 1: 'SK dabing', 2: 'Originál EN'};
     const qualNames = {0: 'Automaticky', 1: '4K UHD', 2: '1080p', 3: '720p'};
@@ -2980,6 +2976,18 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             value: showCsfd,
             onChanged: (v) async {
               await appState.storage.saveShowCsfdRating(v);
+              if (mounted) setState(() {});
+            },
+          ),
+          const SizedBox(height: 10),
+          _SettingsTheme.switchCard(
+            icon: CupertinoIcons.star_fill,
+            title: 'Povolit hodnocení hvězdičkami na ČSFD',
+            subtitle:
+                'Zobrazí hvězdičkovou dlaždici pro udělování hodnocení v detailu titulu',
+            value: csfdStarEnabled,
+            onChanged: (v) async {
+              await appState.storage.saveCsfdStarRatingEnabled(v);
               if (mounted) setState(() {});
             },
           ),
@@ -3120,45 +3128,48 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: _SettingsTheme.cardBg,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Soubor protokolu (kinoplus_log.txt)',
-                        style: TextStyle(
-                          fontFamily: NetflixTheme.bodyFont,
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      ValueListenableBuilder<String>(
-                        valueListenable: LogService.instance.sizeLabelNotifier,
-                        builder: (_, sizeStr, __) => Text(
-                          'Aktuální velikost: $sizeStr (trvalé uložení na disk)',
-                          style: const TextStyle(
+          RepaintBoundary(
+            child: Container(
+              decoration: BoxDecoration(
+                color: _SettingsTheme.cardBg,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Soubor protokolu (kinoplus_log.txt)',
+                          style: TextStyle(
                             fontFamily: NetflixTheme.bodyFont,
-                            color: _SettingsTheme.textMuted,
-                            fontSize: 12,
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                             decoration: TextDecoration.none,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        ValueListenableBuilder<String>(
+                          valueListenable:
+                              LogService.instance.sizeLabelNotifier,
+                          builder: (_, sizeStr, __) => Text(
+                            'Aktuální velikost: $sizeStr (trvalé uložení na disk)',
+                            style: const TextStyle(
+                              fontFamily: NetflixTheme.bodyFont,
+                              color: _SettingsTheme.textMuted,
+                              fontSize: 12,
+                              decoration: TextDecoration.none,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),

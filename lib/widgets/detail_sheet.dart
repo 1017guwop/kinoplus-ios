@@ -75,6 +75,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   bool _overviewExpanded = false;
 
   CsfdTitleInfo? _csfdInfo;
+  bool _csfdFetchInFlight = false;
   bool _ratingBarOpen = false;
   bool _ratingBusy = false;
   bool _didInitDeps = false;
@@ -98,7 +99,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     if (!_didInitDeps) {
       _didInitDeps = true;
       final appState = AppStateScope.of(context);
-      if (appState.storage.loadShowCsfdRating()) {
+      if (appState.storage.loadShowCsfdRating() ||
+          appState.storage.loadCsfdStarRatingEnabled()) {
         final cached = CsfdService.instance.getCachedTitle(
           appState.storage,
           mediaType: widget.mediaType,
@@ -149,16 +151,17 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   }
 
   bool _needsCsfdRefresh(AppState appState) {
-    if (_csfdInfo == null) return true;
+    if (_csfdInfo == null || _csfdInfo!.csfdUrl.isEmpty) return true;
     final csfdLogged = CsfdService.instance.isLoggedIn(appState.storage);
     return csfdLogged && !_csfdInfo!.fetchedWithAuth;
   }
 
   Future<void> _loadDetail() async {
     final appState = AppStateScope.of(context);
-    final showCsfd = appState.storage.loadShowCsfdRating();
+    final wantCsfd = appState.storage.loadShowCsfdRating() ||
+        appState.storage.loadCsfdStarRatingEnabled();
 
-    if (widget.fallback != null && showCsfd && _needsCsfdRefresh(appState)) {
+    if (widget.fallback != null && wantCsfd && _needsCsfdRefresh(appState)) {
       unawaited(_loadCsfdInfo(appState, widget.fallback!));
     }
 
@@ -177,7 +180,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
           _selectedSeason = det.seasons.first.seasonNumber;
         }
       });
-      if (showCsfd && _needsCsfdRefresh(appState)) {
+      if (wantCsfd && _needsCsfdRefresh(appState)) {
         unawaited(_loadCsfdInfo(appState, det.item));
       }
       if (widget.mediaType == 'tv' && det.seasons.isNotEmpty) {
@@ -194,6 +197,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   }
 
   Future<void> _loadCsfdInfo(AppState appState, MediaItem item) async {
+    if (_csfdFetchInFlight) return;
+    _csfdFetchInFlight = true;
     try {
       final info = await CsfdService.instance.lookupTitle(
         appState.storage,
@@ -206,7 +211,10 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       if (mounted && info != null) {
         setState(() => _csfdInfo = info);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _csfdFetchInFlight = false;
+    }
   }
 
   Future<void> _submitCsfdRating(
@@ -285,6 +293,40 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       return h;
     }
     return null;
+  }
+
+  /// Bezpečná kontrola, aby budoucí nebo čerstvě kinové filmy nikdy nezobrazovaly `Na VOD`.
+  bool _shouldShowVodLabel(MediaItem item, VodInfo? vod) {
+    if (vod == null || vod.vodLabel.isEmpty) return false;
+    if (!vod.isOnVod) return true;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    final relYear = int.tryParse(item.year.trim());
+    if (relYear != null && relYear > now.year) return false;
+
+    if (vod.vodDate.isNotEmpty) {
+      final vodDt = DateTime.tryParse(vod.vodDate.trim());
+      if (vodDt != null) {
+        final normalized = DateTime(vodDt.year, vodDt.month, vodDt.day);
+        if (normalized.isAfter(today)) return false;
+      }
+    }
+
+    if (item.releaseDate.length >= 10) {
+      final relDt = DateTime.tryParse(item.releaseDate.substring(0, 10));
+      if (relDt != null) {
+        final normalizedRel = DateTime(relDt.year, relDt.month, relDt.day);
+        if (normalizedRel.isAfter(today)) return false;
+        // Čerstvě v kinech bez potvrzeného budoucího VOD data
+        if (vod.vodDate.isEmpty && today.difference(normalizedRel).inDays < 45) {
+          return false;
+        }
+      }
+    }
+
+    return true;
   }
 
   (double, bool) _episodeProgress(
@@ -446,25 +488,32 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
 
   Widget _buildActionTile({
     required IconData icon,
-    required String label,
+    String? label,
     required VoidCallback onTap,
     bool active = false,
     bool disabled = false,
     bool animateToggle = false,
   }) {
-    final Widget iconWidget = Icon(icon, color: Colors.white, size: 20);
-    final Widget labelWidget = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 11.5,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.15,
-        decoration: TextDecoration.none,
-      ),
+    final hasLabel = label != null && label.isNotEmpty;
+    final Widget iconWidget = Icon(
+      icon,
+      color: Colors.white,
+      size: hasLabel ? 20 : 22,
     );
+    final Widget? labelWidget = hasLabel
+        ? Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.15,
+              decoration: TextDecoration.none,
+            ),
+          )
+        : null;
 
     return Expanded(
       child: Opacity(
@@ -497,33 +546,35 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                       ),
                     ),
                     child: KeyedSubtree(
-                      key: ValueKey('icon_${active}_$icon'),
+                      key: ValueKey('icon_${active}_${hasLabel}_$icon'),
                       child: iconWidget,
                     ),
                   )
                 else
                   iconWidget,
-                const SizedBox(height: 4),
-                if (animateToggle)
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 240),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (child, anim) => FadeTransition(
-                      opacity: anim,
-                      child: ScaleTransition(
-                        scale:
-                            Tween<double>(begin: 0.92, end: 1.0).animate(anim),
-                        child: child,
+                if (hasLabel && labelWidget != null) ...[
+                  const SizedBox(height: 4),
+                  if (animateToggle)
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 240),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(
+                          scale: Tween<double>(begin: 0.92, end: 1.0)
+                              .animate(anim),
+                          child: child,
+                        ),
                       ),
-                    ),
-                    child: KeyedSubtree(
-                      key: ValueKey('label_${active}_$label'),
-                      child: labelWidget,
-                    ),
-                  )
-                else
-                  labelWidget,
+                      child: KeyedSubtree(
+                        key: ValueKey('label_${active}_$label'),
+                        child: labelWidget,
+                      ),
+                    )
+                  else
+                    labelWidget,
+                ],
               ],
             ),
           ),
@@ -1150,10 +1201,10 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final isLandscape = mq.size.width > mq.size.height;
     final topPad = mq.padding.top;
     final bottomPad = mq.padding.bottom;
-    // Posun obrázku a obsahu níž o ~30 px pro více prostoru v horní části scény
     final double backdropHeight = topPad + (isLandscape ? 240.0 : 290.0);
     final double contentTop = backdropHeight - 64.0;
     final vod = item?.vodInfo;
+    final showVodLabel = item != null && _shouldShowVodLabel(item, vod);
     final isTv = (item?.mediaType ?? widget.mediaType) == 'tv';
     final hasTrailer = (_detail?.trailerKey ?? '').isNotEmpty;
     final allPeople = _detail != null
@@ -1171,12 +1222,17 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     final csfdLogged = CsfdService.instance.isLoggedIn(appState.storage);
     final csfdPct = _csfdInfo?.ratingPct;
 
-    final showCsfdRateTile =
-        csfdStarEnabled && csfdLogged && _csfdInfo != null && item != null;
+    // 4. dlaždice se zobrazí vždy, když je povoleno ČSFD hodnocení, uživatel je přihlášený a má nalezenou URL
+    final showCsfdRateTile = csfdStarEnabled &&
+        csfdLogged &&
+        _csfdInfo != null &&
+        _csfdInfo!.csfdUrl.isNotEmpty &&
+        item != null;
     final userStars = _csfdInfo?.userStars;
-    final rateLabel = userStars == null
-        ? 'Hodnotit'
-        : (userStars == 0 ? 'Odpad!' : '$userStars ★');
+    // Nehodnoceno: prázdná hvězda bez textu. Ohodnoceno: plná hvězda + `Odpad!` nebo `1`..`5`.
+    final String? rateTileLabel = userStars == null
+        ? null
+        : (userStars == 0 ? 'Odpad!' : '$userStars');
 
     String playLabel = 'Přehrát';
     double resumeRatio = 0.0;
@@ -1312,25 +1368,38 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                         decoration: TextDecoration.none,
                                       ),
                                     ),
-                                  if (showCsfd && csfdPct != null)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _csfdBadgeColor(csfdPct),
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        'ČSFD $csfdPct %',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 11.5,
-                                          decoration: TextDecoration.none,
-                                        ),
-                                      ),
+                                  if (showCsfd)
+                                    AnimatedSwitcher(
+                                      duration:
+                                          const Duration(milliseconds: 220),
+                                      child: csfdPct == null
+                                          ? const SizedBox.shrink(
+                                              key: ValueKey('csfd_pct_empty'),
+                                            )
+                                          : Container(
+                                              key: ValueKey(
+                                                  'csfd_pct_$csfdPct'),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: _csfdBadgeColor(csfdPct),
+                                                borderRadius:
+                                                    BorderRadius.circular(5),
+                                              ),
+                                              child: Text(
+                                                'ČSFD $csfdPct %',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 11.5,
+                                                  decoration:
+                                                      TextDecoration.none,
+                                                ),
+                                              ),
+                                            ),
                                     ),
                                   if (item.year.isNotEmpty)
                                     Text(
@@ -1352,7 +1421,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                         decoration: TextDecoration.none,
                                       ),
                                     ),
-                                  if (vod != null && vod.vodLabel.isNotEmpty)
+                                  if (showVodLabel && vod != null)
                                     Text(
                                       vod.vodLabel,
                                       style: TextStyle(
@@ -1440,67 +1509,74 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 10),
 
-                            // 3 dlaždice (nebo 4 s ČSFD Hodnotit přesně mezi Můj seznam a Trailer)
-                            Row(
-                              children: [
-                                _buildActionTile(
-                                  icon: inWatchlist
-                                      ? CupertinoIcons.checkmark_alt
-                                      : CupertinoIcons.plus,
-                                  label:
-                                      inWatchlist ? 'V seznamu' : 'Můj seznam',
-                                  active: inWatchlist,
-                                  animateToggle: true,
-                                  onTap: () {
-                                    AppHaptics.light();
-                                    appState.toggleWatchlist(item);
-                                  },
-                                ),
-                                if (showCsfdRateTile) ...[
-                                  const SizedBox(width: 8),
+                            // 3 dlaždice (nebo 4 s minimalistickou hvězdičkou mezi Můj seznam a Trailer)
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              child: Row(
+                                children: [
                                   _buildActionTile(
-                                    icon: userStars != null
-                                        ? CupertinoIcons.star_fill
-                                        : CupertinoIcons.star,
-                                    label: rateLabel,
-                                    active: _ratingBarOpen || userStars != null,
+                                    icon: inWatchlist
+                                        ? CupertinoIcons.checkmark_alt
+                                        : CupertinoIcons.plus,
+                                    label: inWatchlist
+                                        ? 'V seznamu'
+                                        : 'Můj seznam',
+                                    active: inWatchlist,
                                     animateToggle: true,
                                     onTap: () {
                                       AppHaptics.light();
-                                      setState(
-                                        () => _ratingBarOpen = !_ratingBarOpen,
-                                      );
+                                      appState.toggleWatchlist(item);
                                     },
                                   ),
+                                  if (showCsfdRateTile) ...[
+                                    const SizedBox(width: 8),
+                                    _buildActionTile(
+                                      icon: userStars != null
+                                          ? CupertinoIcons.star_fill
+                                          : CupertinoIcons.star,
+                                      label: rateTileLabel,
+                                      active:
+                                          _ratingBarOpen || userStars != null,
+                                      animateToggle: true,
+                                      onTap: () {
+                                        AppHaptics.light();
+                                        setState(
+                                          () =>
+                                              _ratingBarOpen = !_ratingBarOpen,
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                  SizedBox(width: showCsfdRateTile ? 8 : 10),
+                                  _buildActionTile(
+                                    icon: CupertinoIcons.film,
+                                    label: 'Trailer',
+                                    disabled: !hasTrailer,
+                                    onTap: () {
+                                      AppHaptics.light();
+                                      if (hasTrailer) {
+                                        showTrailerPlayerModal(
+                                          context,
+                                          trailerKey: _detail!.trailerKey,
+                                          title: item.title,
+                                        );
+                                      } else {
+                                        NetflixTheme.showIosToast(
+                                          context,
+                                          'Trailer není k dispozici.',
+                                        );
+                                      }
+                                    },
+                                  ),
+                                  SizedBox(width: showCsfdRateTile ? 8 : 10),
+                                  _buildActionTile(
+                                    icon: CupertinoIcons.layers,
+                                    label: 'Zdroje',
+                                    onTap: () => _openSourcesPicker(item),
+                                  ),
                                 ],
-                                SizedBox(width: showCsfdRateTile ? 8 : 10),
-                                _buildActionTile(
-                                  icon: CupertinoIcons.film,
-                                  label: 'Trailer',
-                                  disabled: !hasTrailer,
-                                  onTap: () {
-                                    AppHaptics.light();
-                                    if (hasTrailer) {
-                                      showTrailerPlayerModal(
-                                        context,
-                                        trailerKey: _detail!.trailerKey,
-                                        title: item.title,
-                                      );
-                                    } else {
-                                      NetflixTheme.showIosToast(
-                                        context,
-                                        'Trailer není k dispozici.',
-                                      );
-                                    }
-                                  },
-                                ),
-                                SizedBox(width: showCsfdRateTile ? 8 : 10),
-                                _buildActionTile(
-                                  icon: CupertinoIcons.layers,
-                                  label: 'Zdroje',
-                                  onTap: () => _openSourcesPicker(item),
-                                ),
-                              ],
+                              ),
                             ),
 
                             if (showCsfdRateTile)

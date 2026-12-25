@@ -28,7 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _homeScroll = ScrollController();
   final ScrollController _gridScroll = ScrollController();
   final ValueNotifier<bool> _filtersVisibleNotifier = ValueNotifier<bool>(true);
-  // Dynamické ztmavení horní lišty při scrollování: nahoře slabý/krátký fade, dole neprůhledná clona pod KINO+
+  // Dynamické ztmavení horní lišty: při scrollování plně neprůhledný podklad pod hodinami (09:31) i KINO+
   final ValueNotifier<double> _headerFadeNotifier = ValueNotifier<double>(0.0);
   double _lastScrollOffset = 0.0;
 
@@ -82,7 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!ctrl.hasClients) return;
     final offset = ctrl.position.pixels;
 
-    final fadeT = ((offset - 16.0) / 96.0).clamp(0.0, 1.0).toDouble();
+    final fadeT = ((offset - 8.0) / 48.0).clamp(0.0, 1.0).toDouble();
     if ((fadeT - _headerFadeNotifier.value).abs() > 0.02 ||
         fadeT == 0.0 ||
         fadeT == 1.0) {
@@ -235,14 +235,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<MediaItem> _buildHeroItems(AppState appState) {
     final list = <MediaItem>[];
-    final seen = <int>{};
+    final seen = <String>{};
     if (appState.heroItem != null) {
       list.add(appState.heroItem!);
-      seen.add(appState.heroItem!.id);
+      seen.add(appState.heroItem!.uniqueKey);
     }
     for (final it in appState.trending) {
       if (list.length >= 5) break;
-      if (seen.add(it.id)) list.add(it);
+      if (seen.add(it.uniqueKey)) list.add(it);
     }
     return list;
   }
@@ -271,6 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
               valueListenable: _filtersVisibleNotifier,
               builder: (_, filtersVisible, __) => Stack(
                 children: [
+                  // Pevný neprůsvitný tmavý podklad pod hodinami (SafeArea) a lištou KINO+ při scrollování
                   Positioned(
                     top: 0,
                     left: 0,
@@ -279,12 +280,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: ValueListenableBuilder<double>(
                         valueListenable: _headerFadeNotifier,
                         builder: (_, t, ___) {
-                          final baseAlpha = 0.28 + 0.72 * t;
-                          final midAlpha = (0.0 + 0.94 * t).clamp(0.0, 0.94);
+                          final topSolidAlpha =
+                              (0.32 + 0.68 * t).clamp(0.32, 1.0);
+                          final barAlpha = (0.0 + 1.0 * t).clamp(0.0, 1.0);
                           final fadeH = topPad +
                               (filtersVisible
-                                  ? (64.0 + 60.0 * t)
-                                  : (46.0 + 44.0 * t));
+                                  ? (106.0 + 18.0 * t)
+                                  : (62.0 + 16.0 * t));
                           return Container(
                             height: fadeH,
                             decoration: BoxDecoration(
@@ -293,14 +295,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                 end: Alignment.bottomCenter,
                                 colors: [
                                   const Color(0xFF18191E)
-                                      .withValues(alpha: baseAlpha),
+                                      .withValues(alpha: topSolidAlpha),
                                   const Color(0xFF18191E)
-                                      .withValues(alpha: midAlpha),
+                                      .withValues(alpha: barAlpha),
+                                  const Color(0xFF18191E)
+                                      .withValues(alpha: barAlpha * 0.94),
                                   const Color(0x0018191E),
                                 ],
                                 stops: [
                                   0.0,
-                                  0.50 + 0.18 * t,
+                                  (0.45 + 0.16 * t).clamp(0.0, 0.78),
+                                  (0.72 + 0.14 * t).clamp(0.0, 0.90),
                                   1.0,
                                 ],
                               ),
@@ -523,16 +528,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
-          if (appState.csfdTips.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            _buildCarousel(
-              'ČSFD TV tipy dne',
-              'home_no_key_csfd',
-              appState.csfdTips,
-              portrait: false,
-              isFirst: true,
-            ),
-          ],
         ],
       );
     }
@@ -607,7 +602,6 @@ class _HomeScreenState extends State<HomeScreen> {
               child: HeroBillboard(
                 items: heroItems,
                 onPlay: (item, heroTag) {
-                  // Přímé spuštění výběru streamu bez dodatečného ČSFD požadavku
                   if (item.mediaType == 'tv') {
                     showTitleDetailModal(
                       context,
@@ -641,10 +635,11 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Přesných 5 kategorií na obrazovce Domů
               _buildCarousel(
                 'TOP 10 Právě letí',
                 'home_top10',
-                appState.trending,
+                appState.trending.take(10).toList(),
                 rankedTop10: true,
                 isFirst: true,
               ),
@@ -665,13 +660,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 'home_poptv',
                 appState.popularTv,
               ),
-              if (appState.csfdTips.isNotEmpty)
-                _buildCarousel(
-                  'ČSFD TV tipy dne',
-                  'home_csfd',
-                  appState.csfdTips,
-                  portrait: false,
-                ),
               SizedBox(height: feedBottomHeight),
             ],
           ),

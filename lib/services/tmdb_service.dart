@@ -20,6 +20,14 @@ class TmdbService {
   static const int listCacheTtlSec = 2 * 3600;
   static const int minDubbedPageItems = 15;
 
+  static const Set<String> _westernTrendingCountries = {
+    'US', 'GB', 'CZ', 'SK', 'CA', 'FR', 'DE', 'ES', 'AU', 'IT', 'SE', 'NO', 'DK', 'PL',
+  };
+  static const Set<String> _westernTrendingLanguages = {
+    'en', 'cs', 'sk', 'fr', 'de', 'es', 'it', 'sv', 'no', 'da', 'pl',
+  };
+  static const String _discoverOriginCountries = 'US|GB|CZ|SK|CA|FR|DE|ES|AU';
+
   static final RegExp _detailPathRe =
       RegExp(r'^/(?:movie|tv)/\d+(?:/videos)?$');
   static final RegExp _multiSpaceRe = RegExp(r'\s+');
@@ -60,6 +68,11 @@ class TmdbService {
   );
 
   TmdbService(this._storage, this._webshare);
+
+  static String formatDateYmd(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  static String todayDateString() => formatDateYmd(DateTime.now());
 
   static String normalizeGenreName(String raw) {
     final trimmed = raw.trim();
@@ -155,11 +168,26 @@ class TmdbService {
     }
   }
 
+  /// Bezpečná detekce VOD stavu: budoucí nebo čerstvě kinové filmy nikdy nesmí dostat `Na VOD`.
   static VodInfo? parseVodInfo(
     Map<String, dynamic> details, {
     String mediaType = 'movie',
   }) {
     if (mediaType != 'movie') return null;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    DateTime? theatricalRelDt;
+    final relStr = (details['release_date'] ?? '').toString().trim();
+    if (relStr.length >= 10) {
+      final parsed = DateTime.tryParse(relStr.substring(0, 10));
+      if (parsed != null) {
+        theatricalRelDt = DateTime(parsed.year, parsed.month, parsed.day);
+      }
+    }
+    final isFutureTheatrical =
+        theatricalRelDt != null && theatricalRelDt.isAfter(today);
 
     final relDates = details['release_dates'];
     final results =
@@ -181,8 +209,7 @@ class TmdbService {
         if (type != 4 && type != 5) continue;
         final rawDate = (rd['release_date'] ?? '').toString().trim();
         if (rawDate.length < 10) continue;
-        final dateOnlyStr = rawDate.substring(0, 10);
-        final dt = DateTime.tryParse(dateOnlyStr);
+        final dt = DateTime.tryParse(rawDate.substring(0, 10));
         if (dt == null) continue;
         final normalized = DateTime(dt.year, dt.month, dt.day);
         if (isPref) {
@@ -194,47 +221,62 @@ class TmdbService {
     }
 
     final pool = preferredDates.isNotEmpty ? preferredDates : anyDates;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
     if (pool.isNotEmpty) {
       pool.sort();
       final earliest = pool.first;
-      final isoDate =
-          '${earliest.year}-${earliest.month.toString().padLeft(2, '0')}-${earliest.day.toString().padLeft(2, '0')}';
-      if (!earliest.isAfter(today)) {
-        return VodInfo(
-          isOnVod: true,
-          vodDate: isoDate,
-          vodLabel: 'Na VOD',
-        );
-      } else {
+      final isoDate = formatDateYmd(earliest);
+
+      if (earliest.isAfter(today) || isFutureTheatrical) {
         final dateLabel = earliest.year == now.year
             ? '${earliest.day}. ${earliest.month}.'
             : '${earliest.day}. ${earliest.month}. ${earliest.year}';
         return VodInfo(
           isOnVod: false,
           vodDate: isoDate,
-          vodLabel: 'VOD od $dateLabel',
+          vodLabel: earliest.isAfter(today)
+              ? 'VOD od $dateLabel'
+              : 'Pouze v kinech',
+        );
+      }
+
+      return VodInfo(
+        isOnVod: true,
+        vodDate: isoDate,
+        vodLabel: 'Na VOD',
+      );
+    }
+
+    if (theatricalRelDt != null) {
+      final diffDays = today.difference(theatricalRelDt).inDays;
+      if (isFutureTheatrical || diffDays <= 240) {
+        return const VodInfo(
+          isOnVod: false,
+          vodDate: '',
+          vodLabel: 'Pouze v kinech',
         );
       }
     }
-
-    final relStr = (details['release_date'] ?? '').toString().trim();
-    if (relStr.length >= 10) {
-      final relDt = DateTime.tryParse(relStr.substring(0, 10));
-      if (relDt != null) {
-        final diffDays = today.difference(relDt).inDays;
-        if (diffDays <= 240) {
-          return const VodInfo(
-            isOnVod: false,
-            vodDate: '',
-            vodLabel: 'Pouze v kinech',
-          );
-        }
-      }
-    }
     return null;
+  }
+
+  static bool _isWesternTrendingItem(Map<String, dynamic> r) {
+    final mtype = (r['media_type'] ?? '').toString();
+    if (mtype != 'movie' && mtype != 'tv') return false;
+    if ((r['poster_path'] ?? '').toString().isEmpty) return false;
+
+    final origLang = (r['original_language'] ?? '').toString().toLowerCase();
+    final rawCountries = r['origin_country'];
+    final countries = (rawCountries is List)
+        ? rawCountries.map((c) => c.toString().toUpperCase()).toList()
+        : const <String>[];
+
+    if (countries.isNotEmpty) {
+      return countries.any(_westernTrendingCountries.contains);
+    }
+    if (mtype == 'tv') {
+      return false;
+    }
+    return _westernTrendingLanguages.contains(origLang);
   }
 
   /// Preferuje grafické PNG logo z TMDB: cs -> en -> bez jazyka -> sk
@@ -1132,6 +1174,7 @@ class TmdbService {
         .toList();
   }
 
+  /// Čerstvě vydané západní/české filmy s ověřeným českým dabingem (`CZ`), seřazené od nejnovějších.
   Future<FeedPageResult> collectDubbedReleases(
     AppSettings settings,
     String mediaType, {
@@ -1146,11 +1189,8 @@ class TmdbService {
     final dateField =
         mediaType == 'movie' ? 'primary_release_date' : 'first_air_date';
     final now = DateTime.now();
-    String fmtDate(DateTime d) =>
-        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-    final todayStr = fmtDate(now);
-    final nineMonthsAgo = fmtDate(now.subtract(const Duration(days: 275)));
+    final todayStr = formatDateYmd(now);
+    final nineMonthsAgo = formatDateYmd(now.subtract(const Duration(days: 275)));
 
     final collected = <MediaItem>[];
     final seenIds = <int>{};
@@ -1164,9 +1204,13 @@ class TmdbService {
         '/discover/$mediaType',
         queryParams: {
           'language': 'cs-CZ',
-          'sort_by': 'popularity.desc',
+          if (mediaType == 'movie') 'region': 'US',
+          'sort_by': '$dateField.desc',
           '$dateField.gte': nineMonthsAgo,
           '$dateField.lte': todayStr,
+          'with_origin_country': _discoverOriginCountries,
+          if (mediaType == 'movie') 'without_genres': '99',
+          'vote_count.gte': mediaType == 'movie' ? '20' : '15',
           'page': curTmdbPage.toString(),
         },
       );
@@ -1196,6 +1240,8 @@ class TmdbService {
       curTmdbPage++;
     }
 
+    collected.sort((a, b) => b.releaseDate.compareTo(a.releaseDate));
+
     final nextTmdb = curTmdbPage + 1;
     return FeedPageResult(
       items: collected,
@@ -1204,6 +1250,36 @@ class TmdbService {
       nextTmdbPage: nextTmdb <= totalPages ? nextTmdb : null,
       hasNext: nextTmdb <= totalPages,
     );
+  }
+
+  /// Reálný americký/západní týdenní trending (`/trending/all/week`) oříznutý na přesně 10 unikátních titulů.
+  Future<List<MediaItem>> fetchWesternTop10Trending(
+    AppSettings settings,
+  ) async {
+    final unique = <MediaItem>[];
+    final seen = <String>{};
+
+    for (int page = 1; page <= 2 && unique.length < 10; page++) {
+      final data = await fetchTmdb(
+        settings,
+        '/trending/all/week',
+        queryParams: {
+          'language': 'cs-CZ',
+          'region': 'US',
+          'page': page.toString(),
+        },
+      );
+      final results = ((data['results'] ?? const []) as List)
+          .whereType<Map<String, dynamic>>();
+      for (final r in results) {
+        if (!_isWesternTrendingItem(r)) continue;
+        final item = normalizeItem(r, forcedType: r['media_type'].toString());
+        if (item.id <= 0 || !seen.add(item.uniqueKey)) continue;
+        unique.add(item);
+        if (unique.length >= 10) break;
+      }
+    }
+    return unique;
   }
 
   Future<FeedPageResult> fetchFeed(
@@ -1226,24 +1302,68 @@ class TmdbService {
     final dateField =
         mediaType == 'movie' ? 'primary_release_date' : 'first_air_date';
     final now = DateTime.now();
-    String fmtDate(DateTime d) =>
-        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-    final todayStr = fmtDate(now);
+    final todayStr = formatDateYmd(now);
 
     late Map<String, dynamic> data;
     if (feed == 'trending') {
+      final top10 = await fetchWesternTop10Trending(settings);
+      return FeedPageResult(
+        items: top10,
+        page: 1,
+        totalPages: 1,
+        hasNext: false,
+      );
+    } else if (feed == 'new_releases') {
+      // Čerstvě vydané filmy z posledních 90 dnů (západní/CZ produkce, bez dokumentů a budoucích trailerů)
+      final ninetyDaysAgo = formatDateYmd(now.subtract(const Duration(days: 90)));
       data = await fetchTmdb(
         settings,
-        '/trending/$mediaType/week',
+        '/discover/movie',
+        queryParams: {
+          'language': 'cs-CZ',
+          'region': 'US',
+          'sort_by': 'primary_release_date.desc',
+          'primary_release_date.lte': todayStr,
+          'primary_release_date.gte': ninetyDaysAgo,
+          'vote_count.gte': '50',
+          'with_origin_country': _discoverOriginCountries,
+          'without_genres': '99',
+          'page': page.toString(),
+        },
+      );
+    } else if (feed == 'on_the_air') {
+      data = await fetchTmdb(
+        settings,
+        '/tv/on_the_air',
         queryParams: {'language': 'cs-CZ', 'page': page.toString()},
       );
-    } else if (feed == 'new_releases' || feed == 'on_the_air') {
-      final ep = (mediaType == 'movie' && feed == 'new_releases')
-          ? '/movie/now_playing'
-          : '/tv/on_the_air';
-      final params = {'language': 'cs-CZ', 'page': page.toString()};
-      if (feed == 'new_releases') params['region'] = 'CZ';
-      data = await fetchTmdb(settings, ep, queryParams: params);
+    } else if (feed == 'popular' && mediaType == 'movie') {
+      data = await fetchTmdb(
+        settings,
+        '/discover/movie',
+        queryParams: {
+          'language': 'cs-CZ',
+          'region': 'US',
+          'sort_by': 'popularity.desc',
+          'vote_count.gte': '250',
+          'primary_release_date.lte': todayStr,
+          'with_origin_country': _discoverOriginCountries,
+          'page': page.toString(),
+        },
+      );
+    } else if (feed == 'popular' && mediaType == 'tv') {
+      data = await fetchTmdb(
+        settings,
+        '/discover/tv',
+        queryParams: {
+          'language': 'cs-CZ',
+          'sort_by': 'popularity.desc',
+          'vote_count.gte': '150',
+          'without_genres': '10763,10764,10767',
+          'with_origin_country': _discoverOriginCountries,
+          'page': page.toString(),
+        },
+      );
     } else if (feed == 'top_rated') {
       data = await fetchTmdb(
         settings,
@@ -1278,7 +1398,7 @@ class TmdbService {
         },
       );
     } else if (feed == 'genre' && genreId.isNotEmpty) {
-      final twoYearsAgo = fmtDate(now.subtract(const Duration(days: 730)));
+      final twoYearsAgo = formatDateYmd(now.subtract(const Duration(days: 730)));
       data = await fetchTmdb(
         settings,
         '/discover/$mediaType',

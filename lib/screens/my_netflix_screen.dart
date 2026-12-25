@@ -330,7 +330,6 @@ class _MyNetflixScreenState extends State<MyNetflixScreen> {
                                 AppHaptics.medium();
                                 var toDelete = Set<String>.from(selected);
                                 if (isHistory) {
-                                  // Smažeme všechny epizody patřící vybranému seskupenému seriálu
                                   final tvIdsToRemove = items
                                       .where((it) =>
                                           selected.contains(keyOf(it)) &&
@@ -384,34 +383,37 @@ class _MyNetflixScreenState extends State<MyNetflixScreen> {
 
   Widget _segItem(int idx, String label, AppState appState) {
     final active = _segment == idx;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        AppHaptics.selection();
-        setState(() => _segment = idx);
-        if (idx == 2) {
-          unawaited(appState.hydrateWatchedItemsIfNeeded());
-        }
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 14),
-        decoration: BoxDecoration(
-          color: active ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          softWrap: false,
-          style: TextStyle(
-            color: active ? const Color(0xFF0A0A0C) : Colors.white,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-            fontSize: 13,
-            letterSpacing: -0.2,
-            decoration: TextDecoration.none,
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          AppHaptics.selection();
+          setState(() => _segment = idx);
+          if (idx == 2) {
+            unawaited(appState.hydrateWatchedItemsIfNeeded());
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: active ? const Color(0xFF0A0A0C) : Colors.white,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              fontSize: 13,
+              letterSpacing: -0.2,
+              decoration: TextDecoration.none,
+            ),
           ),
         ),
       ),
@@ -600,7 +602,6 @@ class _MyNetflixScreenState extends State<MyNetflixScreen> {
 
     final groupedHistory = _groupHistoryBySeries(appState.history);
     final watchedItems = appState.watchedCatalogItems;
-    final watchedTotalCount = appState.allWatchedUniqueKeys.length;
 
     final activeList = _segment == 0
         ? groupedHistory
@@ -745,110 +746,99 @@ class _MyNetflixScreenState extends State<MyNetflixScreen> {
               left: 0,
               right: 0,
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, topPad + 10.0, 16, 10),
+                padding: EdgeInsets.only(top: topPad + 10.0, bottom: 10),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Můj profil',
-                          style: TextStyle(
-                            fontFamily: NetflixTheme.displayFont,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
-                            color: Color(0xFFFFFFFF),
-                            decoration: TextDecoration.none,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Můj profil',
+                            style: TextStyle(
+                              fontFamily: NetflixTheme.displayFont,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                              color: Color(0xFFFFFFFF),
+                              decoration: TextDecoration.none,
+                            ),
                           ),
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (canClearActive) ...[
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => _openSelectiveDeleteSheet(
-                                  context,
-                                  title: _segment == 0
-                                      ? 'Rozkoukané'
-                                      : 'Chci vidět',
-                                  items: activeList,
-                                  isHistory: _segment == 0,
-                                  onConfirmDelete: _segment == 0
-                                      ? appState.removeHistoryKeys
-                                      : appState.removeWatchlistKeys,
-                                ),
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 6,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (canClearActive) ...[
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _openSelectiveDeleteSheet(
+                                    context,
+                                    title: _segment == 0
+                                        ? 'Rozkoukané'
+                                        : 'Chci vidět',
+                                    items: activeList,
+                                    isHistory: _segment == 0,
+                                    onConfirmDelete: _segment == 0
+                                        ? appState.removeHistoryKeys
+                                        : appState.removeWatchlistKeys,
                                   ),
-                                  child: Text(
-                                    'Vymazat',
-                                    style: TextStyle(
-                                      color: Color(0xFFB5B5BD),
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      decoration: TextDecoration.none,
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 6,
+                                    ),
+                                    child: Text(
+                                      'Vymazat',
+                                      style: TextStyle(
+                                        color: Color(0xFFB5B5BD),
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        decoration: TextDecoration.none,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
+                                const SizedBox(width: 8),
+                              ],
+                              const ProfileHeaderActions(),
                             ],
-                            const ProfileHeaderActions(),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    // Horizontálně posuvný pás přepínacích pilulek na Liquid Glass podkladu
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: GlassSurface(
-                        borderRadius: BorderRadius.circular(999),
-                        padding: EdgeInsets.zero,
-                        style: GlassStyle.clear,
-                        shareBackdrop: true,
-                        rim: false,
-                        edge: false,
-                        shadows: const [
-                          BoxShadow(
-                            color: Color(0x28000000),
-                            blurRadius: 12,
-                            offset: Offset(0, 4),
                           ),
                         ],
-                        child: ColoredBox(
-                          color: Colors.black.withValues(alpha: 0.24),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.all(3),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _segItem(
-                                  0,
-                                  'Rozkoukané (${groupedHistory.length})',
-                                  appState,
-                                ),
-                                const SizedBox(width: 4),
-                                _segItem(
-                                  1,
-                                  'Chci vidět (${appState.watchlist.length})',
-                                  appState,
-                                ),
-                                const SizedBox(width: 4),
-                                _segItem(
-                                  2,
-                                  'Zhlédnuté ($watchedTotalCount)',
-                                  appState,
-                                ),
-                              ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    // Symetrické rovnoměrně rozložené záložky bez čísel v závorkách
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: GlassSurface(
+                          borderRadius: BorderRadius.circular(999),
+                          padding: EdgeInsets.zero,
+                          style: GlassStyle.clear,
+                          shareBackdrop: true,
+                          rim: false,
+                          edge: false,
+                          shadows: const [
+                            BoxShadow(
+                              color: Color(0x28000000),
+                              blurRadius: 12,
+                              offset: Offset(0, 4),
+                            ),
+                          ],
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.24),
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: Row(
+                                children: [
+                                  _segItem(0, 'Rozkoukané', appState),
+                                  _segItem(1, 'Chci vidět', appState),
+                                  _segItem(2, 'Zhlédnuté', appState),
+                                ],
+                              ),
                             ),
                           ),
                         ),

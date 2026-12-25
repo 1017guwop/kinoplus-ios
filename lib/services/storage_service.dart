@@ -25,6 +25,7 @@ class StorageService {
   static const _kWatchedEpisodes = 'kinoplus_watched_episodes_v1';
   static const _kAllowLandscape = 'kinoplus_allow_landscape_v1';
   static const _kTmdbLastDailySync = 'tmdb_last_daily_sync';
+  static const _kHomeLastSyncDate = 'kinoplus_home_last_sync_date_v1';
   static const _kShowPrefs = 'kinoplus_show_prefs_v1';
 
   static const _kTmdbCache = 'kinoplus_tmdb_cache_v2';
@@ -35,7 +36,7 @@ class StorageService {
   static const _kCsfdCookies = 'kinoplus_csfd_cookies_v1';
   static const _kPtSession = 'kinoplus_prehrajto_session_v1';
 
-  // Nezávislé přepínače hodnocení v Nastavení aplikace (výchozí true)
+  // Nezávislé přepínače hodnocení v Nastavení aplikace (výchozí true pro %, false pro hvězdičky)
   static const _kShowTmdbRating = 'kinoplus_show_tmdb_rating_v1';
   static const _kShowCsfdRating = 'kinoplus_show_csfd_rating_v1';
 
@@ -59,6 +60,11 @@ class StorageService {
     _prefs = await SharedPreferences.getInstance();
     allowLandscapeNotifier.value = _prefs.getBool(_kAllowLandscape) ?? false;
   }
+
+  // --- Denní datum poslední aktualizace katalogu na Domů (`YYYY-MM-DD`) ---
+  String loadHomeLastSyncDate() => _prefs.getString(_kHomeLastSyncDate) ?? '';
+  Future<void> saveHomeLastSyncDate(String yyyymmdd) =>
+      _prefs.setString(_kHomeLastSyncDate, yyyymmdd);
 
   // --- Nezávislé přepínače zobrazení hodnocení v Nastavení aplikace ---
   bool loadShowTmdbRating() => _prefs.getBool(_kShowTmdbRating) ?? true;
@@ -123,13 +129,12 @@ class StorageService {
     }
   }
 
-  // --- Přepínač hodnocení hvězdičkami na ČSFD (v Nastavení účtu -> ČSFD.cz) ---
+  // --- Přepínač hodnocení hvězdičkami na ČSFD (výchozí false = vypnuto) ---
   bool loadCsfdStarRatingEnabled() =>
       _prefs.getBool(_kCsfdStarRatingEnabled) ?? false;
   Future<void> saveCsfdStarRatingEnabled(bool enabled) =>
       _prefs.setBool(_kCsfdStarRatingEnabled, enabled);
 
-  // Zpětná kompatibilita pro kód volající loadCsfdEnabled
   bool loadCsfdEnabled() => loadCsfdStarRatingEnabled();
   Future<void> saveCsfdEnabled(bool enabled) =>
       saveCsfdStarRatingEnabled(enabled);
@@ -570,6 +575,7 @@ class StorageService {
       _prefs.remove(_kCsfdCookies),
       _prefs.remove(_kCsfdMatchCache),
       _prefs.remove(_kPtSession),
+      _prefs.remove(_kHomeLastSyncDate),
     ]);
   }
 }

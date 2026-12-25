@@ -45,6 +45,175 @@ enum _SubFontMode {
   const _SubFontMode(this.label);
 }
 
+/// Lehké tmavé poloprůhledné prvky HUD bez `BackdropFilter` bluru nad živou Metal video vrstvou (120 FPS bez záseků).
+class _PlayerHudSurface extends StatelessWidget {
+  final Widget child;
+  final double borderRadius;
+  final EdgeInsetsGeometry? padding;
+
+  const _PlayerHudSurface({
+    required this.child,
+    this.borderRadius = 22,
+    this.padding,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: const Color(0xB8000000),
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: const Color(0x26FFFFFF),
+          width: 0.7,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _PlayerHudIconButton extends StatefulWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  final double size;
+  final double iconSize;
+
+  const _PlayerHudIconButton({
+    required this.icon,
+    required this.onTap,
+    this.size = 38,
+    this.iconSize = 18,
+  });
+
+  @override
+  State<_PlayerHudIconButton> createState() => _PlayerHudIconButtonState();
+}
+
+class _PlayerHudIconButtonState extends State<_PlayerHudIconButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: () {
+        AppHaptics.light();
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 0.92 : 1.0,
+        duration: const Duration(milliseconds: 100),
+        curve: Curves.easeOutCubic,
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: _pressed ? const Color(0xCC18181C) : const Color(0xB8000000),
+            border: Border.all(
+              color: const Color(0x26FFFFFF),
+              width: 0.7,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            widget.icon,
+            color: Colors.white,
+            size: widget.iconSize,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayerHudPill extends StatefulWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final EdgeInsetsGeometry padding;
+
+  const _PlayerHudPill({
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.icon,
+    this.padding = const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+  });
+
+  @override
+  State<_PlayerHudPill> createState() => _PlayerHudPillState();
+}
+
+class _PlayerHudPillState extends State<_PlayerHudPill> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.active;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTap: () {
+        AppHaptics.selection();
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 0.94 : 1.0,
+        duration: const Duration(milliseconds: 100),
+        curve: Curves.easeOutCubic,
+        child: Container(
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: active
+                ? const Color(0xD61C1C22)
+                : (_pressed ? const Color(0xCC18181C) : const Color(0xB8000000)),
+            border: Border.all(
+              color: active ? const Color(0x4DFFFFFF) : const Color(0x26FFFFFF),
+              width: 0.7,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.icon != null) ...[
+                Icon(
+                  widget.icon,
+                  size: 14,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 5.5),
+              ],
+              Text(
+                widget.label,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                  letterSpacing: -0.15,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class KsAudioTrack {
   final String id;
   final String? title;
@@ -235,7 +404,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     reverseCurve: Curves.easeOutCubic,
   );
 
-  // Odložení inicializace nativní KSPlayer Metal textury o 180 ms po přechodové animaci
+  // Odložení inicializace nativní KSPlayer Metal textury o 320 ms po dokončení CupertinoPageRoute animace
   bool _mountPlatformView = false;
   bool _pipSupported = false;
   bool _startingSystemPip = false;
@@ -420,8 +589,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _pendingResumeSec = pip.position.inSeconds;
     }
 
-    // Odložíme vytvoření nativní Metal textury o 180 ms po dokončení přechodu route (eliminuje úvodní JANK_CRIT)
-    Future<void>.delayed(const Duration(milliseconds: 180), () {
+    Future<void>.delayed(const Duration(milliseconds: 320), () {
       if (_disposed || !mounted || _activeInstanceId != _instanceId) return;
       setState(() => _mountPlatformView = true);
     });
@@ -1347,7 +1515,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     unawaited(_initNativePip());
 
     _resetHudTimer();
-    // Periodické ukládání na disk max. 1× za 30 s proti 8s mikro-zásekům UI
     _saveTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (_disposed || _activeInstanceId != _instanceId) return;
       _saveLocalProgress();
@@ -2343,7 +2510,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
         card = ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 288, maxHeight: maxH),
-          child: PlayerGlassSurface(
+          child: _PlayerHudSurface(
             borderRadius: 24,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: SingleChildScrollView(
@@ -2555,7 +2722,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         card = SizedBox(
           width: (mq.size.width * 0.64).clamp(320.0, 500.0),
           height: (mq.size.height * 0.72).clamp(220.0, 320.0),
-          child: PlayerGlassSurface(
+          child: _PlayerHudSurface(
             borderRadius: 24,
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -2584,15 +2751,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                           color: Colors.white.withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.06),
-                            width: 0.5,
+                            color: const Color(0x26FFFFFF),
+                            width: 0.6,
                           ),
                         ),
                         onSubmitted: (_) => _runTitulkySearch(),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    PlayerGlassIconButton(
+                    _PlayerHudIconButton(
                       icon: CupertinoIcons.search,
                       size: 36,
                       iconSize: 16,
@@ -2601,7 +2768,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       },
                     ),
                     const SizedBox(width: 6),
-                    PlayerGlassIconButton(
+                    _PlayerHudIconButton(
                       icon: CupertinoIcons.xmark,
                       size: 36,
                       iconSize: 15,
@@ -2735,7 +2902,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
         card = SizedBox(
           width: (mq.size.width * 0.56).clamp(320.0, 440.0),
-          child: PlayerGlassSurface(
+          child: _PlayerHudSurface(
             borderRadius: 24,
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
             child: Column(
@@ -2751,7 +2918,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                     ),
                     const SizedBox(width: 8),
-                    PlayerGlassIconButton(
+                    _PlayerHudIconButton(
                       icon: CupertinoIcons.xmark,
                       size: 32,
                       iconSize: 14,
@@ -2785,7 +2952,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: PlayerGlassPill(
+                            child: _PlayerHudPill(
                               label: step == 0.0
                                   ? '0.0s'
                                   : '${step > 0 ? '+' : ''}${step}s',
@@ -2922,7 +3089,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
         card = SizedBox(
           width: 300,
-          child: PlayerGlassSurface(
+          child: _PlayerHudSurface(
             borderRadius: 22,
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
             child: Column(
@@ -2936,7 +3103,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         (r) => Expanded(
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 2),
-                            child: PlayerGlassPill(
+                            child: _PlayerHudPill(
                               label: '${r == 1.0 ? '1' : r}x',
                               active: _playbackSpeed == r,
                               padding: const EdgeInsets.symmetric(vertical: 7),
@@ -2961,7 +3128,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       (60, false, '60 min'),
                       if (widget.ctx.mediaType == 'tv') (0, true, 'Konec dílu'),
                     ])
-                      PlayerGlassPill(
+                      _PlayerHudPill(
                         label: opt.$3,
                         active: _sleepMinutes == opt.$1 &&
                             _sleepAtEpisodeEnd == opt.$2,
@@ -2989,7 +3156,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         );
         card = SizedBox(
           width: 282,
-          child: PlayerGlassSurface(
+          child: _PlayerHudSurface(
             borderRadius: 22,
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
             child: Column(
@@ -3029,7 +3196,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: PlayerGlassPill(
+                          child: _PlayerHudPill(
                             label: preset.$2,
                             active: (_videoScale - preset.$1).abs() < 0.03,
                             padding: const EdgeInsets.symmetric(vertical: 7),
@@ -3109,8 +3276,8 @@ class _PlayerScreenState extends State<PlayerScreen>
           color: (color ?? Colors.white).withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(5),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.06),
-            width: 0.5,
+            color: const Color(0x26FFFFFF),
+            width: 0.6,
           ),
         ),
         child: Text(
@@ -3197,7 +3364,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Nativní video UiKitView
           Positioned.fill(
             child: ClipRect(
               child: AnimatedScale(
@@ -3217,7 +3383,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // 2. Titulky
           if (!_isSystemPipActive)
             Positioned(
               left: 24,
@@ -3239,7 +3404,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 3. Syrový Listener
           Positioned.fill(
             child: Listener(
               behavior: HitTestBehavior.opaque,
@@ -3276,7 +3440,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // 4. Načítací indikátor
           if (_showBufferingIndicator &&
               _isBuffering &&
               _dragAxis != _DragAxis.horizontal &&
@@ -3287,7 +3450,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 5. Outplayer seek indikátor
           Positioned(
             top: mq.padding.top + (controlsInteractive ? 56.0 : 14.0),
             left: mq.padding.left + 16.0,
@@ -3300,7 +3462,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     valueListenable: _seekIndicatorTargetNotifier,
                     builder: (_, target, ___) {
                       final effTarget = target ?? _positionNotifier.value;
-                      return PlayerGlassSurface(
+                      return _PlayerHudSurface(
                         borderRadius: 16,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -3359,7 +3521,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
 
-          // 6. Rychlost 2.0x boost
           if (_isSpeedBoostActive)
             const Positioned(
               top: 24,
@@ -3367,7 +3528,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               right: 0,
               child: Center(
                 child: IgnorePointer(
-                  child: PlayerGlassSurface(
+                  child: _PlayerHudSurface(
                     borderRadius: 999,
                     padding: EdgeInsets.symmetric(horizontal: 16, vertical: 7),
                     child: Text(
@@ -3385,12 +3546,11 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 7. Indikátor jasu a hlasitosti
           if (_dragAxis == _DragAxis.verticalLeft ||
               _dragAxis == _DragAxis.verticalRight)
             Center(
               child: IgnorePointer(
-                child: PlayerGlassSurface(
+                child: _PlayerHudSurface(
                   borderRadius: 16,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -3447,7 +3607,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_zoomBadgeText != null)
             Center(
               child: IgnorePointer(
-                child: PlayerGlassSurface(
+                child: _PlayerHudSurface(
                   borderRadius: 999,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
@@ -3479,7 +3639,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           if (_centerToastLabel != null)
             Center(
               child: IgnorePointer(
-                child: PlayerGlassSurface(
+                child: _PlayerHudSurface(
                   borderRadius: 999,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
@@ -3506,7 +3666,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 8. Centrální HUD
           AnimatedBuilder(
             animation: _hudFade,
             builder: (context, _) {
@@ -3554,7 +3713,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               ),
                               child: Row(
                                 children: [
-                                  PlayerGlassIconButton(
+                                  _PlayerHudIconButton(
                                     icon: CupertinoIcons.chevron_back,
                                     size: 36,
                                     iconSize: 18,
@@ -3593,21 +3752,21 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       ],
                                     ),
                                   ),
-                                  PlayerGlassIconButton(
+                                  _PlayerHudIconButton(
                                     icon: CupertinoIcons.rectangle_on_rectangle,
                                     size: 36,
                                     iconSize: 16,
                                     onTap: _handlePipButton,
                                   ),
                                   const SizedBox(width: 7),
-                                  PlayerGlassIconButton(
+                                  _PlayerHudIconButton(
                                     icon: Icons.airplay_rounded,
                                     size: 36,
                                     iconSize: 17,
                                     onTap: _handleAirPlayButton,
                                   ),
                                   const SizedBox(width: 7),
-                                  PlayerGlassIconButton(
+                                  _PlayerHudIconButton(
                                     icon: CupertinoIcons.lock_open,
                                     size: 36,
                                     iconSize: 16,
@@ -3621,7 +3780,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     },
                                   ),
                                   const SizedBox(width: 7),
-                                  PlayerGlassIconButton(
+                                  _PlayerHudIconButton(
                                     icon: CupertinoIcons.layers,
                                     size: 36,
                                     iconSize: 16,
@@ -3641,14 +3800,14 @@ class _PlayerScreenState extends State<PlayerScreen>
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                PlayerGlassIconButton(
+                                _PlayerHudIconButton(
                                   icon: CupertinoIcons.gobackward_10,
                                   size: 50,
                                   iconSize: 23,
                                   onTap: () => _seekImmediateRelative(-10),
                                 ),
                                 const SizedBox(width: 28),
-                                PlayerGlassIconButton(
+                                _PlayerHudIconButton(
                                   icon: _isPlaying
                                       ? CupertinoIcons.pause_fill
                                       : CupertinoIcons.play_fill,
@@ -3657,7 +3816,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   onTap: () => unawaited(_togglePlayPause()),
                                 ),
                                 const SizedBox(width: 28),
-                                PlayerGlassIconButton(
+                                _PlayerHudIconButton(
                                   icon: CupertinoIcons.goforward_10,
                                   size: 50,
                                   iconSize: 23,
@@ -3790,7 +3949,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          PlayerGlassPill(
+                                          _PlayerHudPill(
                                             label: 'Zvuk a titulky',
                                             icon: CupertinoIcons.captions_bubble,
                                             active: _activePopover ==
@@ -3805,7 +3964,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                                 _ActivePopover.audioSubs),
                                           ),
                                           const SizedBox(width: 8),
-                                          PlayerGlassPill(
+                                          _PlayerHudPill(
                                             label: _sleepMinutes > 0 ||
                                                     _sleepAtEpisodeEnd
                                                 ? '${_playbackSpeed}x • ☾'
@@ -3823,7 +3982,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       ),
                                       if (_appState
                                           .settings.enablePinchToZoom)
-                                        PlayerGlassPill(
+                                        _PlayerHudPill(
                                           label: _zoomButtonLabel(),
                                           icon: CupertinoIcons
                                               .arrow_up_left_arrow_down_right,
@@ -3849,10 +4008,8 @@ class _PlayerScreenState extends State<PlayerScreen>
             },
           ),
 
-          // 9. Popovery
           _buildActivePopoverLayer(context),
 
-          // 10. Bílo-skleněná pilulka „Přeskočit intro ▶“
           if (_showSkipIntro &&
               !_isLocked &&
               _dragAxis == _DragAxis.none &&
@@ -3895,7 +4052,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 11. Bílo-skleněná pilulka „Další epizoda (S{s} E{e+1}) ▶“
           if (_showNextEpisodePill &&
               !_showSkipIntro &&
               !_isLocked &&
@@ -3939,7 +4095,6 @@ class _PlayerScreenState extends State<PlayerScreen>
               ),
             ),
 
-          // 12. Tlačítko odemknutí
           if (_isLocked)
             Positioned(
               top: mq.padding.top + 14.0,
@@ -3955,7 +4110,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ignoring: !_showControls,
                       child: FadeTransition(
                         opacity: _hudFade,
-                        child: PlayerGlassPill(
+                        child: _PlayerHudPill(
                           label: 'Odemknout',
                           icon: CupertinoIcons.lock_fill,
                           active: false,
