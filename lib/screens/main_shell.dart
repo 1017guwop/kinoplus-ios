@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_shader/liquid_glass_shader.dart';
 
 import '../models/models.dart';
 import '../services/app_state.dart';
@@ -26,6 +27,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   );
 
   int _tabIndex = 0;
+  int? _pendingTabIndex;
 
   bool _pipControlsVisible = true;
   bool _pipTop = false;
@@ -38,34 +40,25 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   bool _isInBackground = false;
   Timer? _startupTraktTimer;
 
+  static const List<IconData> _idleIcons = [
+    CupertinoIcons.house,
+    CupertinoIcons.flame,
+    CupertinoIcons.search,
+    CupertinoIcons.person,
+  ];
+
+  static const List<IconData> _activeIcons = [
+    CupertinoIcons.house_fill,
+    CupertinoIcons.flame_fill,
+    CupertinoIcons.search,
+    CupertinoIcons.person_fill,
+  ];
+
   static const List<String> _tabLabels = [
     'Domů',
     'Novinky',
     'Hledat',
     'Můj profil',
-  ];
-
-  static const List<LiquidGlassTabItem> _navItems = [
-    LiquidGlassTabItem(
-      icon: CupertinoIcons.house,
-      activeIcon: CupertinoIcons.house_fill,
-      label: 'Domů',
-    ),
-    LiquidGlassTabItem(
-      icon: CupertinoIcons.flame,
-      activeIcon: CupertinoIcons.flame_fill,
-      label: 'Novinky',
-    ),
-    LiquidGlassTabItem(
-      icon: CupertinoIcons.search,
-      activeIcon: CupertinoIcons.search,
-      label: 'Hledat',
-    ),
-    LiquidGlassTabItem(
-      icon: CupertinoIcons.person,
-      activeIcon: CupertinoIcons.person_fill,
-      label: 'Můj profil',
-    ),
   ];
 
   @override
@@ -154,9 +147,16 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   }
 
   void _switchTab(int idx) {
-    if (_tabIndex == idx) return;
-    LogService.instance.setScreen(_tabLabels[idx]);
-    setState(() => _tabIndex = idx);
+    if (_tabIndex == idx || _pendingTabIndex == idx) return;
+    _pendingTabIndex = idx;
+    AppHaptics.light();
+    // Bezpečný post-frame callback zabraňující pádu uvnitř _LiquidTabBarState._release
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingTabIndex = null;
+      if (!mounted || _tabIndex == idx) return;
+      LogService.instance.setScreen(_tabLabels[idx]);
+      setState(() => _tabIndex = idx);
+    });
   }
 
   Future<void> _maximizePip() async {
@@ -362,19 +362,105 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 ),
               ),
 
-            Positioned(
+            // Tmavý ochranný gradient pod lištou, aby vlevo dole nevykukoval uříznutý nadpis Novinky
+            const Positioned(
               left: 0,
               right: 0,
               bottom: 0,
+              child: LiquidGlassBottomFade(height: 95),
+            ),
+
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: (bottomPad > 0.0 ? bottomPad : 12.0).toDouble(),
               child: RepaintBoundary(
                 key: _navBarBoundaryKey,
-                child: LiquidGlassTabBar(
-                  items: _navItems,
-                  currentIndex: _tabIndex,
-                  onChanged: _switchTab,
-                  height: 62,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  includeBottomFade: true,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: LiquidGlassRefresh.epoch,
+                  builder: (context, epoch, _) {
+                    return GlassScope(
+                      key: ValueKey('tab_glass_scope_$epoch'),
+                      tinting: 0.36,
+                      theme: GlassThemeData.dark(),
+                      child: LiquidTabBar(
+                        key: ValueKey('liquid_tab_bar_$epoch'),
+                        tabCount: 4,
+                        selectedIndex: _tabIndex,
+                        onSelected: _switchTab,
+                        shareBackdrop: false,
+                        rim: true,
+                        edge: true,
+                        shadows: const [
+                          BoxShadow(
+                            color: Color(0x4D000000),
+                            blurRadius: 24,
+                            offset: Offset(0, 8),
+                          ),
+                        ],
+                        metrics: LiquidTabBarMetrics.stacked.copyWith(
+                          thickness: 62,
+                          tabExtent: double.infinity,
+                        ),
+                        lens: const LiquidTabBarLens(
+                          tint: Color(0x28FFFFFF),
+                          specular: 0.9,
+                          dispersion: 0.55,
+                          magnification: 1.22,
+                          liftedExtent: 1.22,
+                          liftedThickness: 1.22,
+                        ),
+                        motion: LiquidTabBarMotion.standard.copyWith(
+                          maxStretch: 0.22,
+                          rubberBand: 0.12,
+                        ),
+                        onTick: LiquidTabBar.selectionClick,
+                        tabBuilder: (context, index, active) {
+                          final color = active
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.78);
+                          const textShadows = [
+                            Shadow(
+                              color: Colors.black54,
+                              blurRadius: 4,
+                              offset: Offset(0, 1),
+                            ),
+                          ];
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                active
+                                    ? _activeIcons[index]
+                                    : _idleIcons[index],
+                                color: color,
+                                size: 22,
+                                shadows: textShadows,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _tabLabels[index],
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontFamily: NetflixTheme.bodyFont,
+                                  color: color,
+                                  fontSize: 10.5,
+                                  fontWeight: active
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  letterSpacing: -0.2,
+                                  decoration: TextDecoration.none,
+                                  shadows: textShadows,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
