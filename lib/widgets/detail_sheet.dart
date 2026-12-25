@@ -64,6 +64,9 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   static const MethodChannel _mediaChannel =
       MethodChannel('cz.kinoplus/ios_media');
 
+  final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<double> _topBarFadeNotifier = ValueNotifier<double>(0.0);
+
   MediaDetail? _detail;
   bool _loading = true;
   String? _error;
@@ -78,13 +81,21 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   bool _csfdFetchInFlight = false;
   bool _ratingBarOpen = false;
   bool _ratingBusy = false;
-  int? _dragPreviewStars;
+
+  /// Stav hodnocení jednotlivých epizod (`s{season}e{episode}` -> `CsfdTitleInfo`).
+  final Map<String, CsfdTitleInfo> _episodeCsfdRatings = {};
+  final Set<int> _loadedSeasonRatings = {};
+  String? _openEpisodeKey;
+  String? _episodeRatingBusyKey;
+  String? _episodeRatingLoadingKey;
+
   bool _didInitDeps = false;
   Timer? _prewarmTimer;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     LogService.instance.setScreen(
       'Detail: ${widget.fallback?.title ?? '${widget.mediaType}:${widget.tmdbId}'}',
     );
@@ -92,6 +103,15 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       _loadDetail();
       _schedulePrewarm();
     });
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final offset = _scrollController.position.pixels;
+    final t = ((offset - 8.0) / 110.0).clamp(0.0, 1.0).toDouble();
+    if ((t - _topBarFadeNotifier.value).abs() > 0.02 || t == 0.0 || t == 1.0) {
+      _topBarFadeNotifier.value = t;
+    }
   }
 
   @override
@@ -118,6 +138,9 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
   @override
   void dispose() {
     _prewarmTimer?.cancel();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _topBarFadeNotifier.dispose();
     super.dispose();
   }
 
@@ -214,9 +237,14 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
           _csfdInfo = info;
           if (info.isRatingLocked) {
             _ratingBarOpen = false;
-            _dragPreviewStars = null;
           }
         });
+        if (item.mediaType == 'tv' &&
+            appState.storage.loadCsfdStarRatingEnabled() &&
+            CsfdService.instance.isLoggedIn(appState.storage) &&
+            _episodes.isNotEmpty) {
+          unawaited(_loadSeasonEpisodeRatings(appState, _selectedSeason));
+        }
       }
     } catch (_) {
     } finally {
@@ -224,23 +252,47 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     }
   }
 
+  Future<void> _loadSeasonEpisodeRatings(AppState appState, int seasonNum) async {
+    if (_loadedSeasonRatings.contains(seasonNum)) return;
+    final csfdUrl = _csfdInfo?.csfdUrl ?? '';
+    if (csfdUrl.isEmpty) return;
+    if (!appState.storage.loadCsfdStarRatingEnabled() ||
+        !CsfdService.instance.isLoggedIn(appState.storage)) {
+      return;
+    }
+    _loadedSeasonRatings.add(seasonNum);
+    try {
+      final ratings = await CsfdService.instance.getSeasonEpisodeRatings(
+        appState.storage,
+        seriesCsfdUrl: csfdUrl,
+        tmdbId: widget.tmdbId,
+        season: seasonNum,
+      );
+      if (!mounted || ratings.isEmpty) return;
+      setState(() {
+        for (final entry in ratings.entries) {
+          _episodeCsfdRatings['s${seasonNum}e${entry.key}'] = entry.value;
+        }
+      });
+    } catch (_) {
+      _loadedSeasonRatings.remove(seasonNum);
+    }
+  }
+
   Future<void> _submitCsfdRating(
     AppState appState,
     MediaItem item,
-    int stars,
+    int rating100,
   ) async {
     final info = _csfdInfo;
     if (info == null || info.isRatingLocked || _ratingBusy) return;
     AppHaptics.medium();
-    setState(() {
-      _ratingBusy = true;
-      _dragPreviewStars = null;
-    });
+    setState(() => _ratingBusy = true);
     try {
       final updated = await CsfdService.instance.rateTitle(
         appState.storage,
         info.csfdUrl,
-        stars,
+        rating100,
         cacheKey: '${item.mediaType}:${item.id}',
         forceRefresh: true,
       );
@@ -250,12 +302,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         _ratingBusy = false;
         _ratingBarOpen = false;
       });
-      final label = stars < 0
+      final labelText = CsfdTitleInfo.formatRating100(rating100);
+      final toast = rating100 < 0
           ? 'Hodnocení ČSFD smazáno'
-          : (stars == 0
+          : (rating100 == 0
               ? 'Ohodnoceno na ČSFD: Odpad!'
-              : 'Ohodnoceno na ČSFD: $stars ★');
-      NetflixTheme.showIosToast(context, label);
+              : 'Ohodnoceno na ČSFD: $labelText ★');
+      NetflixTheme.showIosToast(context, toast);
     } catch (e) {
       if (!mounted) return;
       final refreshedCache = CsfdService.instance.getCachedTitle(
@@ -269,9 +322,110 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         if (refreshedCache != null && refreshedCache.isRatingLocked) {
           _csfdInfo = refreshedCache;
           _ratingBarOpen = false;
-          _dragPreviewStars = null;
         }
       });
+      NetflixTheme.showIosToast(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _toggleEpisodeRatingBar(
+    AppState appState,
+    MediaItem item,
+    TvEpisode ep,
+  ) async {
+    AppHaptics.light();
+    final epKey = 's${ep.season}e${ep.episode}';
+    if (_openEpisodeKey == epKey) {
+      setState(() => _openEpisodeKey = null);
+      return;
+    }
+
+    setState(() {
+      _openEpisodeKey = epKey;
+      final ramCached = CsfdService.instance
+          .getCachedEpisodeRating(item.id, ep.season, ep.episode);
+      if (ramCached != null) {
+        _episodeCsfdRatings[epKey] = ramCached;
+      }
+    });
+
+    final csfdUrl = _csfdInfo?.csfdUrl ?? '';
+    if (csfdUrl.isEmpty) return;
+
+    final existing = _episodeCsfdRatings[epKey];
+    if (existing != null && existing.fetchedWithAuth) return;
+
+    setState(() => _episodeRatingLoadingKey = epKey);
+    try {
+      final fetched = await CsfdService.instance.getEpisodeRating(
+        appState.storage,
+        seriesCsfdUrl: csfdUrl,
+        tmdbId: item.id,
+        season: ep.season,
+        episode: ep.episode,
+        episodeTitle: ep.name,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (_episodeRatingLoadingKey == epKey) {
+          _episodeRatingLoadingKey = null;
+        }
+        if (fetched != null) {
+          _episodeCsfdRatings[epKey] = fetched;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (_episodeRatingLoadingKey == epKey) {
+          _episodeRatingLoadingKey = null;
+        }
+      });
+    }
+  }
+
+  Future<void> _submitEpisodeRating(
+    AppState appState,
+    MediaItem item,
+    TvEpisode ep,
+    int rating100,
+  ) async {
+    final csfdUrl = _csfdInfo?.csfdUrl ?? '';
+    final epKey = 's${ep.season}e${ep.episode}';
+    if (csfdUrl.isEmpty || _episodeRatingBusyKey != null) return;
+    AppHaptics.medium();
+    setState(() => _episodeRatingBusyKey = epKey);
+    try {
+      final updated = await CsfdService.instance.rateEpisode(
+        appState.storage,
+        seriesCsfdUrl: csfdUrl,
+        tmdbId: item.id,
+        season: ep.season,
+        episode: ep.episode,
+        episodeTitle: ep.name,
+        rating: rating100,
+        forceRefresh: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _episodeCsfdRatings[epKey] = updated;
+        _episodeRatingBusyKey = null;
+        _openEpisodeKey = null;
+      });
+      final labelText = CsfdTitleInfo.formatRating100(rating100);
+      final toast = rating100 < 0
+          ? 'Hodnocení S${ep.season}E${ep.episode} smazáno'
+          : (rating100 == 0
+              ? 'S${ep.season}E${ep.episode}: Odpad!'
+              : 'S${ep.season}E${ep.episode}: $labelText ★');
+      NetflixTheme.showIosToast(context, toast);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _episodeRatingBusyKey = null);
       NetflixTheme.showIosToast(
         context,
         e.toString().replaceFirst('Exception: ', ''),
@@ -285,6 +439,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     setState(() {
       _selectedSeason = seasonNum;
       _loadingEpisodes = true;
+      _openEpisodeKey = null;
     });
     try {
       final eps = await appState.tmdb.getTvSeasonEpisodes(
@@ -296,7 +451,20 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
       setState(() {
         _episodes = eps;
         _loadingEpisodes = false;
+        for (final ep in eps) {
+          final cached = CsfdService.instance
+              .getCachedEpisodeRating(widget.tmdbId, ep.season, ep.episode);
+          if (cached != null) {
+            _episodeCsfdRatings['s${ep.season}e${ep.episode}'] = cached;
+          }
+        }
       });
+      if (_csfdInfo != null &&
+          _csfdInfo!.csfdUrl.isNotEmpty &&
+          appState.storage.loadCsfdStarRatingEnabled() &&
+          CsfdService.instance.isLoggedIn(appState.storage)) {
+        unawaited(_loadSeasonEpisodeRatings(appState, seasonNum));
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingEpisodes = false);
@@ -457,6 +625,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     return const Color(0xFF48484A);
   }
 
+  static IconData _starIconForRating100(int? rating100) {
+    if (rating100 == null) return CupertinoIcons.star;
+    if (rating100 == 0) return CupertinoIcons.star_fill;
+    if ((rating100 % 20) != 0) return CupertinoIcons.star_lefthalf_fill;
+    return CupertinoIcons.star_fill;
+  }
+
   Widget _buildFallbackTitle(String title) {
     return Text(
       title,
@@ -510,32 +685,29 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
 
   Widget _buildActionTile({
     required IconData icon,
-    String? label,
+    required String label,
     required VoidCallback onTap,
     bool active = false,
     bool disabled = false,
     bool animateToggle = false,
   }) {
-    final hasLabel = label != null && label.isNotEmpty;
     final Widget iconWidget = Icon(
       icon,
       color: Colors.white,
-      size: hasLabel ? 20 : 22,
+      size: 20,
     );
-    final Widget? labelWidget = hasLabel
-        ? Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.15,
-              decoration: TextDecoration.none,
-            ),
-          )
-        : null;
+    final Widget labelWidget = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.15,
+        decoration: TextDecoration.none,
+      ),
+    );
 
     return Expanded(
       child: Opacity(
@@ -568,265 +740,37 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                       ),
                     ),
                     child: KeyedSubtree(
-                      key: ValueKey('icon_${active}_${disabled}_${hasLabel}_$icon'),
+                      key: ValueKey('icon_${active}_${disabled}_$icon'),
                       child: iconWidget,
                     ),
                   )
                 else
                   iconWidget,
-                if (hasLabel && labelWidget != null) ...[
-                  const SizedBox(height: 4),
-                  if (animateToggle)
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 240),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      transitionBuilder: (child, anim) => FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale:
-                              Tween<double>(begin: 0.92, end: 1.0).animate(anim),
-                          child: child,
-                        ),
+                const SizedBox(height: 4),
+                if (animateToggle)
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: ScaleTransition(
+                        scale:
+                            Tween<double>(begin: 0.92, end: 1.0).animate(anim),
+                        child: child,
                       ),
-                      child: KeyedSubtree(
-                        key: ValueKey('label_${active}_${disabled}_$label'),
-                        child: labelWidget,
-                      ),
-                    )
-                  else
-                    labelWidget,
-                ],
+                    ),
+                    child: KeyedSubtree(
+                      key: ValueKey('label_${active}_${disabled}_$label'),
+                      child: labelWidget,
+                    ),
+                  )
+                else
+                  labelWidget,
               ],
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  int _starFromDragDx(double dx, double totalWidth) {
-    if (totalWidth <= 0) return 1;
-    final ratio = (dx / totalWidth).clamp(0.0, 0.9999);
-    return (ratio * 5).floor() + 1;
-  }
-
-  Widget _buildCsfdRatingBar(AppState appState, MediaItem item) {
-    final currentStars = _csfdInfo?.userStars;
-    final shownStars = _dragPreviewStars ?? currentStars;
-
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 250),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
-            child: child,
-          ),
-        ),
-        child: !_ratingBarOpen
-            ? const SizedBox.shrink(key: ValueKey('csfd_bar_closed'))
-            : Padding(
-                key: const ValueKey('csfd_bar_open'),
-                padding: const EdgeInsets.only(top: 10),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _actionTileBg,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      width: 0.6,
-                    ),
-                  ),
-                  child: _ratingBusy
-                      ? const SizedBox(
-                          height: 36,
-                          child: Center(
-                            child: CupertinoActivityIndicator(radius: 11),
-                          ),
-                        )
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => _submitCsfdRating(
-                                appState,
-                                item,
-                                currentStars == 0 ? -1 : 0,
-                              ),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 160),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 7,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: shownStars == 0
-                                      ? Colors.white
-                                      : Colors.white.withValues(alpha: 0.10),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  'Odpad!',
-                                  style: TextStyle(
-                                    color: shownStars == 0
-                                        ? _bgBlack
-                                        : Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    decoration: TextDecoration.none,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // Řada 5 celých hvězdiček s klepnutím i plynulým tažením prstem
-                            Expanded(
-                              child: LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final rowWidth = constraints.maxWidth;
-                                  return GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onHorizontalDragStart: (d) {
-                                      final next = _starFromDragDx(
-                                          d.localPosition.dx, rowWidth);
-                                      HapticFeedback.selectionClick();
-                                      setState(() => _dragPreviewStars = next);
-                                    },
-                                    onHorizontalDragUpdate: (d) {
-                                      final next = _starFromDragDx(
-                                          d.localPosition.dx, rowWidth);
-                                      if (next != _dragPreviewStars) {
-                                        HapticFeedback.selectionClick();
-                                        setState(
-                                            () => _dragPreviewStars = next);
-                                      }
-                                    },
-                                    onHorizontalDragEnd: (_) {
-                                      final chosen = _dragPreviewStars;
-                                      if (chosen != null) {
-                                        _submitCsfdRating(
-                                            appState, item, chosen);
-                                      }
-                                    },
-                                    onHorizontalDragCancel: () {
-                                      if (_dragPreviewStars != null) {
-                                        setState(
-                                            () => _dragPreviewStars = null);
-                                      }
-                                    },
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: List.generate(5, (idx) {
-                                        final starVal = idx + 1;
-                                        final filled = shownStars != null &&
-                                            shownStars >= starVal;
-                                        return GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () => _submitCsfdRating(
-                                            appState,
-                                            item,
-                                            currentStars == starVal
-                                                ? -1
-                                                : starVal,
-                                          ),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 4.5,
-                                              vertical: 4,
-                                            ),
-                                            child: AnimatedScale(
-                                              scale: filled ? 1.12 : 1.0,
-                                              duration: const Duration(
-                                                  milliseconds: 140),
-                                              curve: Curves.easeOutBack,
-                                              child: Icon(
-                                                filled
-                                                    ? CupertinoIcons.star_fill
-                                                    : CupertinoIcons.star,
-                                                color: filled
-                                                    ? Colors.white
-                                                    : Colors.white60,
-                                                size: 24,
-                                              ),
-                                            ),
-                                          ),
-                                        );
-                                      }),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (currentStars != null) ...[
-                                  GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => _submitCsfdRating(
-                                      appState,
-                                      item,
-                                      -1,
-                                    ),
-                                    child: Container(
-                                      width: 30,
-                                      height: 30,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0x33FF453A),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        CupertinoIcons.trash,
-                                        color: Color(0xFFFF6961),
-                                        size: 14,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    AppHaptics.light();
-                                    setState(() {
-                                      _dragPreviewStars = null;
-                                      _ratingBarOpen = false;
-                                    });
-                                  },
-                                  child: Container(
-                                    width: 30,
-                                    height: 30,
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.10),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(
-                                      CupertinoIcons.xmark,
-                                      color: Colors.white70,
-                                      size: 14,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                ),
-              ),
       ),
     );
   }
@@ -986,7 +930,11 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
     );
   }
 
-  Widget _buildEpisodesSection(AppState appState, MediaItem item) {
+  Widget _buildEpisodesSection(
+    AppState appState,
+    MediaItem item, {
+    required bool showEpCsfdControls,
+  }) {
     if (_detail?.seasons.isEmpty ?? true) return const SizedBox.shrink();
     return RepaintBoundary(
       child: Column(
@@ -1048,140 +996,281 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                     children: _episodes.map((ep) {
                       final (epRatio, watched) =
                           _episodeProgress(appState, item.id, ep);
+                      final epKey = 's${ep.season}e${ep.episode}';
+                      final epInfo = _episodeCsfdRatings[epKey];
+                      final epLocked = epInfo?.isRatingLocked ?? false;
+                      final epRating100 =
+                          epLocked ? null : epInfo?.effectiveRating100;
+                      final epRatingLabel =
+                          CsfdTitleInfo.formatRating100(epRating100);
+                      final isPickerOpen =
+                          showEpCsfdControls && _openEpisodeKey == epKey;
+                      final isPickerBusy = _episodeRatingBusyKey == epKey ||
+                          _episodeRatingLoadingKey == epKey;
+
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _playEpisode(ep),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: SizedBox(
-                                  width: 136,
-                                  height: 76,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      if (ep.still.isNotEmpty)
-                                        CachedNetworkImage(
-                                          imageUrl: ep.still,
-                                          memCacheWidth: 360,
-                                          maxWidthDiskCache: 450,
-                                          filterQuality: FilterQuality.low,
-                                          fit: BoxFit.cover,
-                                          fadeInDuration:
-                                              const Duration(milliseconds: 140),
-                                          errorWidget: (_, __, ___) =>
-                                              Image.asset(
-                                            'assets/fanart.jpg',
-                                            fit: BoxFit.cover,
-                                            cacheWidth: 360,
-                                            filterQuality: FilterQuality.low,
-                                          ),
-                                        )
-                                      else
-                                        Image.asset(
-                                          'assets/fanart.jpg',
-                                          fit: BoxFit.cover,
-                                          cacheWidth: 360,
-                                          filterQuality: FilterQuality.low,
-                                        ),
-                                      Center(
-                                        child: Container(
-                                          padding: const EdgeInsets.all(7),
-                                          decoration: BoxDecoration(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.62),
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: const Icon(
-                                            CupertinoIcons.play_fill,
-                                            color: Colors.white,
-                                            size: 15,
-                                          ),
-                                        ),
-                                      ),
-                                      if (epRatio > 0.01)
-                                        Positioned(
-                                          left: 0,
-                                          right: 0,
-                                          bottom: 0,
-                                          child: LinearProgressIndicator(
-                                            value: epRatio,
-                                            minHeight: 3.0,
-                                            backgroundColor: Colors.white24,
-                                            valueColor:
-                                                const AlwaysStoppedAnimation<
-                                                    Color>(Colors.white),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            '${ep.episode}. ${ep.name}',
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 14,
-                                              decoration: TextDecoration.none,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _playEpisode(ep),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: SizedBox(
+                                      width: 136,
+                                      height: 76,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          if (ep.still.isNotEmpty)
+                                            CachedNetworkImage(
+                                              imageUrl: ep.still,
+                                              memCacheWidth: 360,
+                                              maxWidthDiskCache: 450,
+                                              filterQuality: FilterQuality.low,
+                                              fit: BoxFit.cover,
+                                              fadeInDuration: const Duration(
+                                                milliseconds: 140,
+                                              ),
+                                              errorWidget: (_, __, ___) =>
+                                                  Image.asset(
+                                                'assets/fanart.jpg',
+                                                fit: BoxFit.cover,
+                                                cacheWidth: 360,
+                                                filterQuality: FilterQuality.low,
+                                              ),
+                                            )
+                                          else
+                                            Image.asset(
+                                              'assets/fanart.jpg',
+                                              fit: BoxFit.cover,
+                                              cacheWidth: 360,
+                                              filterQuality: FilterQuality.low,
+                                            ),
+                                          Center(
+                                            child: Container(
+                                              padding: const EdgeInsets.all(7),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black
+                                                    .withValues(alpha: 0.62),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                CupertinoIcons.play_fill,
+                                                color: Colors.white,
+                                                size: 15,
+                                              ),
                                             ),
                                           ),
+                                          if (epRatio > 0.01)
+                                            Positioned(
+                                              left: 0,
+                                              right: 0,
+                                              bottom: 0,
+                                              child: LinearProgressIndicator(
+                                                value: epRatio,
+                                                minHeight: 3.0,
+                                                backgroundColor: Colors.white24,
+                                                valueColor:
+                                                    const AlwaysStoppedAnimation<
+                                                        Color>(Colors.white),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '${ep.episode}. ${ep.name}',
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                  decoration:
+                                                      TextDecoration.none,
+                                                ),
+                                              ),
+                                            ),
+                                            if (watched)
+                                              const Padding(
+                                                padding: EdgeInsets.only(
+                                                  left: 6,
+                                                ),
+                                                child: Icon(
+                                                  CupertinoIcons
+                                                      .checkmark_alt_circle_fill,
+                                                  size: 16,
+                                                  color: Color(0xFF30D158),
+                                                ),
+                                              ),
+                                          ],
                                         ),
-                                        if (watched)
-                                          const Padding(
-                                            padding: EdgeInsets.only(left: 6),
-                                            child: Icon(
-                                              CupertinoIcons
-                                                  .checkmark_alt_circle_fill,
-                                              size: 16,
-                                              color: Color(0xFF30D158),
+                                        if (ep.runtimeMin > 0 ||
+                                            showEpCsfdControls)
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 1),
+                                            child: Row(
+                                              children: [
+                                                if (ep.runtimeMin > 0)
+                                                  Text(
+                                                    '${ep.runtimeMin} min',
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF8E8E93),
+                                                      fontSize: 12,
+                                                      decoration:
+                                                          TextDecoration.none,
+                                                    ),
+                                                  ),
+                                                const Spacer(),
+                                                if (showEpCsfdControls)
+                                                  GestureDetector(
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTap: () {
+                                                      if (epLocked) {
+                                                        AppHaptics.light();
+                                                        NetflixTheme
+                                                            .showIosToast(
+                                                          context,
+                                                          'Hodnocení tohoto dílu je na ČSFD zamčeno.',
+                                                        );
+                                                        return;
+                                                      }
+                                                      _toggleEpisodeRatingBar(
+                                                        appState,
+                                                        item,
+                                                        ep,
+                                                      );
+                                                    },
+                                                    child: Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 3,
+                                                      ),
+                                                      child: Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          Icon(
+                                                            epLocked
+                                                                ? CupertinoIcons
+                                                                    .lock
+                                                                : _starIconForRating100(
+                                                                    epRating100,
+                                                                  ),
+                                                            size: epRating100 ==
+                                                                    null
+                                                                ? 15
+                                                                : 14,
+                                                            color: epRating100 ==
+                                                                    null
+                                                                ? Colors.white38
+                                                                : Colors.white,
+                                                          ),
+                                                          if (epRatingLabel !=
+                                                              null) ...[
+                                                            const SizedBox(
+                                                              width: 4,
+                                                            ),
+                                                            Text(
+                                                              epRatingLabel,
+                                                              style:
+                                                                  const TextStyle(
+                                                                color: Colors
+                                                                    .white,
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                decoration:
+                                                                    TextDecoration
+                                                                        .none,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        if (ep.overview.isNotEmpty)
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 3),
+                                            child: Text(
+                                              ep.overview,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Color(0xFF8E8E93),
+                                                fontSize: 12.5,
+                                                height: 1.35,
+                                                decoration: TextDecoration.none,
+                                              ),
                                             ),
                                           ),
                                       ],
                                     ),
-                                    if (ep.runtimeMin > 0)
-                                      Text(
-                                        '${ep.runtimeMin} min',
-                                        style: const TextStyle(
-                                          color: Color(0xFF8E8E93),
-                                          fontSize: 12,
-                                          decoration: TextDecoration.none,
-                                        ),
-                                      ),
-                                    if (ep.overview.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 4),
-                                        child: Text(
-                                          ep.overview,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Color(0xFF8E8E93),
-                                            fontSize: 12.5,
-                                            height: 1.35,
-                                            decoration: TextDecoration.none,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              alignment: Alignment.topCenter,
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 220),
+                                child: !isPickerOpen
+                                    ? SizedBox.shrink(
+                                        key: ValueKey('ep_bar_closed_$epKey'),
+                                      )
+                                    : Padding(
+                                        key: ValueKey('ep_bar_open_$epKey'),
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: _CsfdStarPickerBar(
+                                          currentRating100: epRating100,
+                                          busy: isPickerBusy,
+                                          headerLabel:
+                                              'S${ep.season}E${ep.episode} · ${ep.name}',
+                                          onSelect: (r100) =>
+                                              _submitEpisodeRating(
+                                            appState,
+                                            item,
+                                            ep,
+                                            r100,
+                                          ),
+                                          onClose: () {
+                                            AppHaptics.light();
+                                            setState(
+                                              () => _openEpisodeKey = null,
+                                            );
+                                          },
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ],
                         ),
                       );
                     }).toList(),
@@ -1303,12 +1392,11 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
         _csfdInfo != null &&
         _csfdInfo!.csfdUrl.isNotEmpty &&
         item != null;
-    final userStars = csfdRatingLocked ? null : _csfdInfo?.userStars;
-    final String? rateTileLabel = csfdRatingLocked
+    final int? userRating100 =
+        csfdRatingLocked ? null : _csfdInfo?.effectiveRating100;
+    final String rateTileLabel = csfdRatingLocked
         ? 'Zamčeno'
-        : (userStars == null
-            ? null
-            : (userStars == 0 ? 'Odpad!' : '$userStars'));
+        : (CsfdTitleInfo.formatRating100(userRating100) ?? 'Hodnocení');
 
     String playLabel = 'Přehrát';
     double resumeRatio = 0.0;
@@ -1380,6 +1468,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
             )
           else if (item != null)
             CustomScrollView(
+              controller: _scrollController,
               cacheExtent: 400,
               physics: const BouncingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
@@ -1604,7 +1693,7 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
                             const SizedBox(height: 10),
 
-                            // 3 dlaždice (nebo 4 s hvězdičkou / zamčeným stavem mezi Můj seznam a Trailer)
+                            // 3 dlaždice (nebo 4 se zarovnaným popiskem „Hodnocení“ mezi Můj seznam a Trailer)
                             AnimatedSize(
                               duration: const Duration(milliseconds: 220),
                               curve: Curves.easeOutCubic,
@@ -1629,12 +1718,13 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                     _buildActionTile(
                                       icon: csfdRatingLocked
                                           ? CupertinoIcons.lock
-                                          : (userStars != null
-                                              ? CupertinoIcons.star_fill
-                                              : CupertinoIcons.star),
+                                          : _starIconForRating100(
+                                              userRating100,
+                                            ),
                                       label: rateTileLabel,
                                       active: !csfdRatingLocked &&
-                                          (_ratingBarOpen || userStars != null),
+                                          (_ratingBarOpen ||
+                                              userRating100 != null),
                                       disabled: csfdRatingLocked,
                                       animateToggle: true,
                                       onTap: () {
@@ -1685,7 +1775,52 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                             ),
 
                             if (showCsfdRateTile && !csfdRatingLocked)
-                              _buildCsfdRatingBar(appState, item),
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 250),
+                                curve: Curves.easeOutCubic,
+                                alignment: Alignment.topCenter,
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 250),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  transitionBuilder: (child, anim) =>
+                                      FadeTransition(
+                                    opacity: anim,
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: 0.92,
+                                        end: 1.0,
+                                      ).animate(anim),
+                                      child: child,
+                                    ),
+                                  ),
+                                  child: !_ratingBarOpen
+                                      ? const SizedBox.shrink(
+                                          key: ValueKey('csfd_bar_closed'),
+                                        )
+                                      : Padding(
+                                          key: const ValueKey('csfd_bar_open'),
+                                          padding:
+                                              const EdgeInsets.only(top: 10),
+                                          child: _CsfdStarPickerBar(
+                                            currentRating100: userRating100,
+                                            busy: _ratingBusy,
+                                            onSelect: (r100) =>
+                                                _submitCsfdRating(
+                                              appState,
+                                              item,
+                                              r100,
+                                            ),
+                                            onClose: () {
+                                              AppHaptics.light();
+                                              setState(
+                                                () => _ratingBarOpen = false,
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                ),
+                              ),
 
                             const SizedBox(height: 10),
 
@@ -1717,6 +1852,8 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
                                           child: _buildEpisodesSection(
                                             appState,
                                             item,
+                                            showEpCsfdControls:
+                                                showCsfdRateTile,
                                           ),
                                         )
                                       : KeyedSubtree(
@@ -1774,25 +1911,40 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
               ],
             ),
 
-          // Jemný a kratší horní gradient pod stavovým řádkem (~50 % světlejší než dříve)
+          // Dynamická ochrana stavového řádku iPhonu (hodiny / 5G / baterie):
+          // nahoře jemný stín, při scrollování plně neprůhledný tmavý podklad pod SafeArea.
           Positioned(
             top: 0,
             left: 0,
             right: 0,
             child: IgnorePointer(
-              child: Container(
-                height: topPad + 24.0,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.black.withValues(alpha: 0.42),
-                      Colors.black.withValues(alpha: 0.18),
-                      Colors.transparent,
-                    ],
-                    stops: const [0.0, 0.58, 1.0],
-                  ),
+              child: RepaintBoundary(
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _topBarFadeNotifier,
+                  builder: (_, t, __) {
+                    final topSolidAlpha = (0.52 + 0.48 * t).clamp(0.52, 1.0);
+                    final midAlpha = (0.24 + 0.72 * t).clamp(0.24, 0.96);
+                    final fadeHeight = topPad + 30.0 + (22.0 * t);
+                    return Container(
+                      height: fadeHeight,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            _bgBlack.withValues(alpha: topSolidAlpha),
+                            _bgBlack.withValues(alpha: midAlpha),
+                            _bgBlack.withValues(alpha: 0.0),
+                          ],
+                          stops: [
+                            0.0,
+                            (0.45 + 0.25 * t).clamp(0.45, 0.70),
+                            1.0,
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -1822,6 +1974,282 @@ class _TitleDetailScreenState extends State<_TitleDetailScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Kompaktní výběr hodnocení ČSFD s plnou podporou půlhvězdiček (`0,5` až `5,0` + `Odpad!`)
+/// klepnutím na levou/pravou polovinu hvězdy i plynulým tažením prstem.
+class _CsfdStarPickerBar extends StatefulWidget {
+  final int? currentRating100;
+  final bool busy;
+  final String? headerLabel;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onClose;
+
+  const _CsfdStarPickerBar({
+    required this.currentRating100,
+    required this.busy,
+    this.headerLabel,
+    required this.onSelect,
+    required this.onClose,
+  });
+
+  @override
+  State<_CsfdStarPickerBar> createState() => _CsfdStarPickerBarState();
+}
+
+class _CsfdStarPickerBarState extends State<_CsfdStarPickerBar> {
+  static const Color _bgBlack = Color(0xFF0A0A0C);
+  static const Color _tileBg = Color(0xCC1E1E24);
+  static const double _starCellWidth = 34.0;
+
+  int? _dragPreviewRating100;
+
+  int _rating100FromDragDx(double dx, double totalWidth) {
+    if (totalWidth <= 0) return 10;
+    final ratio = (dx / totalWidth).clamp(0.0, 0.9999);
+    final step = (ratio * 10).floor() + 1;
+    return (step * 10).clamp(10, 100);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = widget.currentRating100;
+    final shown = _dragPreviewRating100 ?? current;
+    final previewText = _dragPreviewRating100 != null
+        ? CsfdTitleInfo.formatRating100(_dragPreviewRating100)
+        : null;
+    final showTopLine =
+        previewText != null || (widget.headerLabel?.isNotEmpty ?? false);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: _tileBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.12),
+          width: 0.6,
+        ),
+      ),
+      child: widget.busy
+          ? const SizedBox(
+              height: 36,
+              child: Center(
+                child: CupertinoActivityIndicator(radius: 11),
+              ),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showTopLine)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        if (widget.headerLabel?.isNotEmpty ?? false)
+                          Expanded(
+                            child: Text(
+                              widget.headerLabel!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFB5B5BD),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                decoration: TextDecoration.none,
+                              ),
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        if (previewText != null)
+                          Text(
+                            '$previewText ★',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              decoration: TextDecoration.none,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        setState(() => _dragPreviewRating100 = null);
+                        widget.onSelect(current == 0 ? -1 : 0);
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: shown == 0
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'Odpad!',
+                          style: TextStyle(
+                            color: shown == 0 ? _bgBlack : Colors.white70,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Přesná šířka 5 hvězdiček pro přesné tažení i klepnutí na levou/pravou polovinu
+                    SizedBox(
+                      width: _starCellWidth * 5,
+                      height: 36,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragStart: (d) {
+                          final next = _rating100FromDragDx(
+                            d.localPosition.dx,
+                            _starCellWidth * 5,
+                          );
+                          HapticFeedback.selectionClick();
+                          setState(() => _dragPreviewRating100 = next);
+                        },
+                        onHorizontalDragUpdate: (d) {
+                          final next = _rating100FromDragDx(
+                            d.localPosition.dx,
+                            _starCellWidth * 5,
+                          );
+                          if (next != _dragPreviewRating100) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _dragPreviewRating100 = next);
+                          }
+                        },
+                        onHorizontalDragEnd: (_) {
+                          final chosen = _dragPreviewRating100;
+                          setState(() => _dragPreviewRating100 = null);
+                          if (chosen != null) {
+                            widget.onSelect(chosen);
+                          }
+                        },
+                        onHorizontalDragCancel: () {
+                          if (_dragPreviewRating100 != null) {
+                            setState(() => _dragPreviewRating100 = null);
+                          }
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(5, (idx) {
+                            final fullVal = (idx + 1) * 20;
+                            final halfVal = fullVal - 10;
+                            final isFull = shown != null && shown >= fullVal;
+                            final isHalf = !isFull &&
+                                shown != null &&
+                                shown >= halfVal;
+                            return GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapUp: (details) {
+                                final isLeftHalf = details.localPosition.dx <
+                                    (_starCellWidth / 2);
+                                final chosen100 =
+                                    isLeftHalf ? halfVal : fullVal;
+                                setState(() => _dragPreviewRating100 = null);
+                                widget.onSelect(
+                                  current == chosen100 ? -1 : chosen100,
+                                );
+                              },
+                              child: SizedBox(
+                                width: _starCellWidth,
+                                height: 36,
+                                child: Center(
+                                  child: AnimatedScale(
+                                    scale: isFull
+                                        ? 1.12
+                                        : (isHalf ? 1.07 : 1.0),
+                                    duration:
+                                        const Duration(milliseconds: 140),
+                                    curve: Curves.easeOutBack,
+                                    child: Icon(
+                                      isFull
+                                          ? CupertinoIcons.star_fill
+                                          : (isHalf
+                                              ? CupertinoIcons
+                                                  .star_lefthalf_fill
+                                              : CupertinoIcons.star),
+                                      color: (isFull || isHalf)
+                                          ? Colors.white
+                                          : Colors.white60,
+                                      size: 24,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (current != null) ...[
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              setState(() => _dragPreviewRating100 = null);
+                              widget.onSelect(-1);
+                            },
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: const BoxDecoration(
+                                color: Color(0x33FF453A),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                CupertinoIcons.trash,
+                                color: Color(0xFFFF6961),
+                                size: 13.5,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            setState(() => _dragPreviewRating100 = null);
+                            widget.onClose();
+                          },
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.10),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.xmark,
+                              color: Colors.white70,
+                              size: 13.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
     );
   }
 }

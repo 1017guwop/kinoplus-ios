@@ -251,7 +251,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return list;
   }
 
-  /// Tichá fronta do RAM cache pro prvních 10 viditelných titulů (Hero banner + TOP 10),
+  /// Tichá fronta do RAM cache pro až 25 viditelných titulů z obrazovky Domů
+  /// (Hero banner, TOP 10, Novinky, Novinky dabované, Populární filmy, Populární seriály),
   /// s rozestupem 250 ms a pouze pokud je ČSFD zapnuté a existuje vyřešená Anubis/session cookie.
   void _scheduleVisibleCsfdPrefetch(AppState appState) {
     if (_activeFilter != null || appState.loadingHome) return;
@@ -265,18 +266,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final candidates = <MediaItem>[];
     final seen = <String>{};
-    for (final it in _buildHeroItems(appState)) {
-      if (candidates.length >= 10) break;
-      if (it.id > 0 && seen.add('${it.mediaType}:${it.id}')) {
-        candidates.add(it);
+    void addFrom(Iterable<MediaItem> source) {
+      for (final it in source) {
+        if (candidates.length >= 25) return;
+        if (it.id > 0 && seen.add('${it.mediaType}:${it.id}')) {
+          candidates.add(it);
+        }
       }
     }
-    for (final it in appState.trending.take(10)) {
-      if (candidates.length >= 10) break;
-      if (it.id > 0 && seen.add('${it.mediaType}:${it.id}')) {
-        candidates.add(it);
-      }
-    }
+
+    addFrom(_buildHeroItems(appState));
+    addFrom(appState.trending.take(10));
+    addFrom(appState.newReleases);
+    addFrom(appState.dubbedReleases);
+    addFrom(appState.popularMovies);
+    addFrom(appState.popularTv);
     if (candidates.isEmpty) return;
 
     final csfdLogged = CsfdService.instance.isLoggedIn(storage);
@@ -299,7 +303,7 @@ class _HomeScreenState extends State<HomeScreen> {
         CsfdService.instance.prefetchCsfdRatings(
           storage,
           candidates,
-          maxItems: 10,
+          maxItems: 25,
         ),
       );
     });
